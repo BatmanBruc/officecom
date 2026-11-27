@@ -1,0 +1,51 @@
+package domain
+
+import (
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+)
+
+// User — клиент, инженер, менеджер или администратор компании.
+//
+// Сотрудники (engineer, manager, admin) создаются администратором или
+// менеджером; клиенты регистрируются самостоятельно. Пароль хранится только в
+// виде bcrypt-хеша.
+type User struct {
+	ID         uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
+	Role       Role      `gorm:"type:varchar(20);not null;index;check:role IN ('client','engineer','manager','admin')" json:"role"`
+	LastName   string    `gorm:"size:100;not null;default:''" json:"last_name"`
+	FirstName  string    `gorm:"size:100;not null;default:''" json:"first_name"`
+	MiddleName string    `gorm:"size:100;not null;default:''" json:"middle_name"`
+	Email      string    `gorm:"size:255;not null;uniqueIndex" json:"email"`
+	Phone      string    `gorm:"size:32" json:"phone"`
+	PasswordHash string  `gorm:"size:255;not null" json:"-"`
+	IsActive     bool    `gorm:"not null;default:true" json:"is_active"`
+
+	// Competencies — услуги, которые инженер имеет право выполнять.
+	Competencies []Service `gorm:"many2many:engineer_competencies;" json:"competencies,omitempty"`
+
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// DisplayName возвращает ФИО для интерфейса и истории заказа.
+func (u User) DisplayName() string {
+	parts := make([]string, 0, 3)
+	for _, part := range []string{u.LastName, u.FirstName, u.MiddleName} {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			parts = append(parts, trimmed)
+		}
+	}
+	return strings.Join(parts, " ")
+}
+
+// BeforeCreate назначает UUID, если он не задан явно.
+func (u *User) BeforeCreate(*gorm.DB) error {
+	if u.ID == uuid.Nil {
+		u.ID = uuid.New()
+	}
+	return nil
+}

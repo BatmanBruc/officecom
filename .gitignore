@@ -1,0 +1,36 @@
+# OS / IDE
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+
+# Локальные кэши инструментов (в т.ч. при работе в песочнице)
+.gopath/
+.gocache/
+.npm-cache/
+.tmp/
+
+# Backend
+backend/.env
+backend/bin/
+backend/coverage.out
+backend/*.exe
+
+# Frontend
+frontend/.env
+frontend/.env.*.local
+frontend/node_modules/
+frontend/dist/
+frontend/dev-dist/
+frontend/android/.gradle/
+frontend/android/build/
+frontend/android/app/build/
+frontend/ios/App/Pods/
+frontend/ios/App/App/public/
+frontend/ios/App/App.xcworkspace/xcuserdata/
+frontend/ios/App/App.xcodeproj/xcuserdata/
+
+# Logs
+*.log
+npm-debug.log*

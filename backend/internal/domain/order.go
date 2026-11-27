@@ -1,0 +1,148 @@
+package domain
+
+import (
+	"crypto/rand"
+	"encoding/base64"
+	"time"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+)
+
+// Order — заказ-корзина, содержащий одну или несколько услуг.
+//
+// Позиции заказа (OrderItem) хранят снимок названия услуги, выбранных опций и
+// цены: изменение каталога не должно менять уже созданные заказы.
+type Order struct {
+	ID uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
+
+	// PublicToken — секрет публичной ссылки для гостевого просмотра.
+	PublicToken string `gorm:"size:64;not null;uniqueIndex" json:"public_token"`
+
+	ClientID *uuid.UUID `gorm:"type:uuid;index" json:"client_id,omitempty"`
+	Client   *User      `gorm:"foreignKey:ClientID;constraint:OnUpdate:CASCADE,OnDelete:SET NULL;" json:"client,omitempty"`
+
+	ManagerID *uuid.UUID `gorm:"type:uuid;index" json:"manager_id,omitempty"`
+	Manager   *User      `gorm:"foreignKey:ManagerID;constraint:OnUpdate:CASCADE,OnDelete:SET NULL;" json:"manager,omitempty"`
+
+	EngineerID *uuid.UUID `gorm:"type:uuid;index" json:"engineer_id,omitempty"`
+	Engineer   *User      `gorm:"foreignKey:EngineerID;constraint:OnUpdate:CASCADE,OnDelete:SET NULL;" json:"engineer,omitempty"`
+
+	// Items — позиции корзины.
+	Items []OrderItem `gorm:"foreignKey:OrderID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;" json:"items"`
+
+	FulfillmentType FulfillmentType `gorm:"type:varchar(20);not null;check:fulfillment_type IN ('pickup','remote','delivery')" json:"fulfillment_type"`
+	Address         string          `gorm:"size:500" json:"address"`
+
+	ContactName  string     `gorm:"size:200;not null" json:"contact_name"`
+	ContactPhone string     `gorm:"size:32;not null" json:"contact_phone"`
+	Comment      string     `gorm:"type:text" json:"comment"`
+	IsAsap       bool       `gorm:"not null;default:false" json:"is_asap"`
+	DueDate      *time.Time `json:"due_date,omitempty"`
+
+	Status OrderStatus `gorm:"type:varchar(20);not null;default:'new';index;check:status IN ('new','in_progress','completed','canceled')" json:"status"`
+
+	PaymentMethod PaymentMethod `gorm:"type:varchar(20);not null;default:'cash';check:payment_method IN ('cash','online')" json:"payment_method"`
+	PaymentStatus PaymentStatus `gorm:"type:varchar(20);not null;default:'unpaid';check:payment_status IN ('unpaid','paid','refunded')" json:"payment_status"`
+
+	// TotalPrice — сумма всех позиций в копейках.
+	TotalPrice int64      `gorm:"not null;default:0" json:"total_price"`
+	Currency   string     `gorm:"size:3;not null;default:'RUB'" json:"currency"`
+	PaidAt     *time.Time `json:"paid_at,omitempty"`
+
+	StatusHistory []OrderStatusHistory `gorm:"foreignKey:OrderID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;" json:"status_history,omitempty"`
+
+	CreatedAt time.Time `gorm:"index" json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// BeforeCreate назначает UUID и публичный токен.
+func (o *Order) BeforeCreate(*gorm.DB) error {
+	if o.ID == uuid.Nil {
+		o.ID = uuid.New()
+	}
+	if o.PublicToken == "" {
+		token, err := NewPublicToken()
+		if err != nil {
+			return err
+		}
+		o.PublicToken = token
+	}
+	return nil
+}
+
+// OrderItem — одна услуга в заказе-корзине.
+type OrderItem struct {
+	ID      uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
+	OrderID uuid.UUID `gorm:"type:uuid;not null;index" json:"order_id"`
+
+	ServiceID uuid.UUID `gorm:"type:uuid;not null;index" json:"service_id"`
+	Service   *Service  `gorm:"constraint:OnUpdate:CASCADE,OnDelete:RESTRICT;" json:"service,omitempty"`
+
+	// Снимок каталожных данных на момент оформления.
+	ServiceName     string `gorm:"size:200;not null" json:"service_name"`
+	TechnicalDocURL string `gorm:"size:500" json:"technical_doc_url"`
+
+	// Options — выбранные опции услуги (снимок, JSONB).
+	Options SelectedOptions `gorm:"type:jsonb;not null;default:'[]'" json:"options"`
+
+	Quantity int `gorm:"not null;default:1;check:quantity > 0" json:"quantity"`
+
+	// UnitPrice — цена за единицу с учётом опций, TotalPrice — за всю позицию.
+	UnitPrice  int64 `gorm:"not null;default:0" json:"unit_price"`
+	TotalPrice int64 `gorm:"not null;default:0" json:"total_price"`
+
+	// WorkDone и CompletedAt заполняются, когда услуга по позиции выполнена.
+	WorkDone    string     `gorm:"type:text" json:"work_done"`
+	CompletedAt *time.Time `json:"completed_at"`
+
+	Position int `gorm:"not null;default:0" json:"position"`
+
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// BeforeCreate назначает UUID, если он не задан явно.
+func (i *OrderItem) BeforeCreate(*gorm.DB) error {
+	if i.ID == uuid.Nil {
+		i.ID = uuid.New()
+	}
+	return nil
+}
+
+// RecalculateTotal пересчитывает стоимость позиции.
+func (i *OrderItem) RecalculateTotal() {
+	i.TotalPrice = i.UnitPrice * int64(i.Quantity)
+}
+
+// RecalculateTotal пересчитывает стоимость всех позиций и заказа.
+func (o *Order) RecalculateTotal() {
+	var total int64
+	for index := range o.Items {
+		o.Items[index].RecalculateTotal()
+		total += o.Items[index].TotalPrice
+	}
+	o.TotalPrice = total
+}
+
+// NewPublicToken возвращает криптостойкий токен публичной ссылки (32 байта).
+func NewPublicToken() (string, error) {
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(buf), nil
+}
+
+// OrderStatusHistory — запись таймлайна заказа.
+type OrderStatusHistory struct {
+	ID      uint        `gorm:"primaryKey" json:"id"`
+	OrderID uuid.UUID   `gorm:"type:uuid;not null;index" json:"order_id"`
+	Status  OrderStatus `gorm:"type:varchar(20);not null" json:"status"`
+	Comment string      `gorm:"type:text" json:"comment"`
+
+	ChangedByID *uuid.UUID `gorm:"type:uuid;index" json:"changed_by_id,omitempty"`
+	ChangedBy   *User      `gorm:"foreignKey:ChangedByID;constraint:OnUpdate:CASCADE,OnDelete:SET NULL;" json:"changed_by,omitempty"`
+
+	CreatedAt time.Time `json:"created_at"`
+}

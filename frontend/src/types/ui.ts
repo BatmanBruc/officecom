@@ -1,0 +1,16 @@
+export type BadgeTone = 'neutral' | 'info' | 'success' | 'warning' | 'danger'
+
+export type IconName =
+  | 'orders'
+  | 'plus'
+  | 'catalog'
+  | 'team'
+  | 'shield'
+  | 'user'
+  | 'logout'
+  | 'arrow-left'
+  | 'calendar'
+  | 'wallet'
+  | 'info'
+  | 'close'
+  | 'check'

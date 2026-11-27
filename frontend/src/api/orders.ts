@@ -1,0 +1,86 @@
+import type {
+  AssignOrderPayload,
+  CancelOrderPayload,
+  CompleteOrderPayload,
+  CreateOrderPayload,
+  Order,
+  OrderListParams,
+  Paginated,
+  PublicOrder,
+  UpdateOrderPayload,
+} from '@/types'
+import { http } from './client'
+
+export interface PaymentInit {
+  payment_url: string
+  payment_id: string
+}
+
+export const ordersApi = {
+  async list(params: OrderListParams = {}): Promise<Paginated<Order>> {
+    const { data } = await http.get<Paginated<Order>>('/orders', { params })
+    return data
+  },
+
+  async get(id: string): Promise<Order> {
+    const { data } = await http.get<Order>(`/orders/${id}`)
+    return data
+  },
+
+  async create(payload: CreateOrderPayload): Promise<Order> {
+    const { data } = await http.post<Order>('/orders', payload)
+    return data
+  },
+
+  async update(id: string, payload: UpdateOrderPayload): Promise<Order> {
+    const { data } = await http.patch<Order>(`/orders/${id}`, payload)
+    return data
+  },
+
+  async claim(id: string): Promise<Order> {
+    const { data } = await http.post<Order>(`/orders/${id}/claim`)
+    return data
+  },
+
+  async take(id: string): Promise<Order> {
+    const { data } = await http.post<Order>(`/orders/${id}/take`)
+    return data
+  },
+
+  async assign(id: string, payload: AssignOrderPayload): Promise<Order> {
+    const { data } = await http.post<Order>(`/orders/${id}/assign`, payload)
+    return data
+  },
+
+  async complete(id: string, payload: CompleteOrderPayload = {}): Promise<Order> {
+    const { data } = await http.post<Order>(`/orders/${id}/complete`, payload)
+    return data
+  },
+
+  async completeItem(orderId: string, itemId: string, workDone: string): Promise<Order> {
+    const { data } = await http.post<Order>(`/orders/${orderId}/items/${itemId}/complete`, {
+      work_done: workDone,
+    })
+    return data
+  },
+
+  async cancel(id: string, payload: CancelOrderPayload = {}): Promise<Order> {
+    const { data } = await http.post<Order>(`/orders/${id}/cancel`, payload)
+    return data
+  },
+
+  async confirmPayment(id: string): Promise<Order> {
+    const { data } = await http.post<Order>(`/orders/${id}/confirm-payment`)
+    return data
+  },
+
+  async initiatePayment(id: string): Promise<PaymentInit> {
+    const { data } = await http.post<PaymentInit>(`/orders/${id}/payment`)
+    return data
+  },
+
+  async publicGet(token: string): Promise<PublicOrder> {
+    const { data } = await http.get<PublicOrder>(`/public/orders/${token}`)
+    return data
+  },
+}

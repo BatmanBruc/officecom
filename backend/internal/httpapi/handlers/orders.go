@@ -1,0 +1,590 @@
+package handlers
+
+import (
+	"context"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+
+	"officecom/backend/internal/auth"
+	"officecom/backend/internal/domain"
+	"officecom/backend/internal/httpapi/middleware"
+	"officecom/backend/internal/httpapi/response"
+	"officecom/backend/internal/repository"
+	"officecom/backend/internal/service"
+)
+
+// OrderManagementService — операции заказов, подключённые к HTTP-слою.
+type OrderManagementService interface {
+	Create(ctx context.Context, input service.CreateOrderInput) (*domain.Order, error)
+	List(ctx context.Context, input service.ListOrdersInput) ([]domain.Order, int64, error)
+	Get(ctx context.Context, actorID uuid.UUID, role domain.Role, orderID uuid.UUID) (*domain.Order, error)
+	Update(ctx context.Context, input service.UpdateOrderInput) (*domain.Order, error)
+	Take(ctx context.Context, actorID uuid.UUID, role domain.Role, orderID uuid.UUID) (*domain.Order, error)
+	Assign(
+		ctx context.Context,
+		actorID uuid.UUID,
+		role domain.Role,
+		orderID, engineerID uuid.UUID,
+	) (*domain.Order, error)
+	Complete(
+		ctx context.Context,
+		actorID uuid.UUID,
+		role domain.Role,
+		orderID uuid.UUID,
+		comment string,
+	) (*domain.Order, error)
+	CompleteItem(
+		ctx context.Context,
+		actorID uuid.UUID,
+		role domain.Role,
+		orderID, itemID uuid.UUID,
+		workDone string,
+	) (*domain.Order, error)
+	Cancel(
+		ctx context.Context,
+		actorID uuid.UUID,
+		role domain.Role,
+		orderID uuid.UUID,
+		comment string,
+	) (*domain.Order, error)
+	ConfirmPayment(ctx context.Context, actorID uuid.UUID, role domain.Role, orderID uuid.UUID) (*domain.Order, error)
+	GetPublic(ctx context.Context, token string) (*service.PublicOrder, error)
+}
+
+// OrderManagementHandler — обработчики заказов.
+type OrderManagementHandler struct {
+	orders OrderManagementService
+}
+
+// NewOrderManagementHandler создаёт обработчик заказов.
+func NewOrderManagementHandler(orders OrderManagementService) *OrderManagementHandler {
+	return &OrderManagementHandler{orders: orders}
+}
+
+type createOrderRequest struct {
+	ClientID        *uuid.UUID             `json:"client_id"`
+	EngineerID      *uuid.UUID             `json:"engineer_id"`
+	Items           []createOrderItemInput `json:"items"`
+	ContactName     string                 `json:"contact_name"`
+	ContactPhone    string                 `json:"contact_phone"`
+	FulfillmentType domain.FulfillmentType `json:"fulfillment_type"`
+	Address         string                 `json:"address"`
+	Comment         string                 `json:"comment"`
+	IsAsap          bool                   `json:"is_asap"`
+	DueDate         *time.Time             `json:"due_date"`
+	PaymentMethod   domain.PaymentMethod   `json:"payment_method"`
+}
+
+type createOrderItemInput struct {
+	ServiceID uuid.UUID         `json:"service_id"`
+	Options   map[string]string `json:"options"`
+	Quantity  int               `json:"quantity"`
+}
+
+type updateOrderRequest struct {
+	Status          *domain.OrderStatus     `json:"status"`
+	Items           *[]createOrderItemInput `json:"items"`
+	ContactName     *string                 `json:"contact_name"`
+	ContactPhone    *string                 `json:"contact_phone"`
+	FulfillmentType *domain.FulfillmentType `json:"fulfillment_type"`
+	Address         *string                 `json:"address"`
+	Comment         *string                 `json:"comment"`
+	IsAsap          *bool                   `json:"is_asap"`
+	DueDate         *time.Time              `json:"due_date"`
+}
+
+type assignOrderRequest struct {
+	EngineerID string `json:"engineer_id"`
+}
+
+type completeOrderRequest struct {
+	Comment string `json:"comment"`
+}
+
+type completeOrderItemRequest struct {
+	WorkDone string `json:"work_done"`
+}
+
+type cancelOrderRequest struct {
+	Comment string `json:"comment"`
+}
+
+// List — GET /orders.
+func (h *OrderManagementHandler) List(c *gin.Context) {
+	if h.unavailable(c) {
+		return
+	}
+	claims, ok := middleware.CurrentClaims(c)
+	if !ok {
+		response.Error(c, http.StatusUnauthorized, "unauthorized", "Требуется авторизация")
+		return
+	}
+
+	var status *domain.OrderStatus
+	if raw := strings.TrimSpace(c.Query("status")); raw != "" {
+		parsed := domain.OrderStatus(raw)
+		if !parsed.Valid() {
+			response.Error(c, http.StatusBadRequest, "invalid_request", "Некорректный статус")
+			return
+		}
+		status = &parsed
+	}
+
+	clientID, ok := optionalUUIDQuery(c, "client_id")
+	if !ok {
+		return
+	}
+	engineerID, ok := optionalUUIDQuery(c, "engineer_id")
+	if !ok {
+		return
+	}
+	serviceID, ok := optionalUUIDQuery(c, "service_id")
+	if !ok {
+		return
+	}
+
+	var isAsap *bool
+	if raw := strings.TrimSpace(c.Query("is_asap")); raw != "" {
+		parsed, err := strconv.ParseBool(raw)
+		if err != nil {
+			response.Error(c, http.StatusBadRequest, "invalid_request", "is_asap должен быть true или false")
+			return
+		}
+		isAsap = &parsed
+	}
+
+	page := 1
+	if raw := strings.TrimSpace(c.Query("page")); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 1 {
+			response.Error(c, http.StatusBadRequest, "invalid_request", "page должен быть положительным числом")
+			return
+		}
+		page = parsed
+	}
+
+	limit := 20
+	if raw := strings.TrimSpace(c.Query("limit")); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 1 || parsed > 100 {
+			response.Error(c, http.StatusBadRequest, "invalid_request", "limit должен быть от 1 до 100")
+			return
+		}
+		limit = parsed
+	}
+
+	orders, total, err := h.orders.List(c.Request.Context(), service.ListOrdersInput{
+		ActorID:    claims.UserID,
+		ActorRole:  claims.Role,
+		Status:     status,
+		ClientID:   clientID,
+		EngineerID: engineerID,
+		ServiceID:  serviceID,
+		IsAsap:     isAsap,
+		Page: repository.Page{
+			Offset: (page - 1) * limit,
+			Limit:  limit,
+		},
+	})
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	if orders == nil {
+		orders = []domain.Order{}
+	}
+
+	response.JSON(c, http.StatusOK, gin.H{
+		"items": orders,
+		"total": total,
+		"page":  page,
+		"limit": limit,
+	})
+}
+
+// Create — POST /orders.
+func (h *OrderManagementHandler) Create(c *gin.Context) {
+	if h.unavailable(c) {
+		return
+	}
+	claims, ok := middleware.CurrentClaims(c)
+	if !ok {
+		response.Error(c, http.StatusUnauthorized, "unauthorized", "Требуется авторизация")
+		return
+	}
+
+	var request createOrderRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "Некорректный JSON")
+		return
+	}
+
+	items := make([]service.CreateOrderItemInput, 0, len(request.Items))
+	for _, item := range request.Items {
+		items = append(items, service.CreateOrderItemInput{
+			ServiceID: item.ServiceID,
+			Options:   item.Options,
+			Quantity:  item.Quantity,
+		})
+	}
+
+	order, err := h.orders.Create(c.Request.Context(), service.CreateOrderInput{
+		ActorID:         claims.UserID,
+		ActorRole:       claims.Role,
+		ClientID:        request.ClientID,
+		EngineerID:      request.EngineerID,
+		Items:           items,
+		ContactName:     request.ContactName,
+		ContactPhone:    request.ContactPhone,
+		FulfillmentType: request.FulfillmentType,
+		Address:         request.Address,
+		Comment:         request.Comment,
+		IsAsap:          request.IsAsap,
+		DueDate:         request.DueDate,
+		PaymentMethod:   request.PaymentMethod,
+	})
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+
+	response.JSON(c, http.StatusCreated, order)
+}
+
+// Get — GET /orders/:orderID.
+func (h *OrderManagementHandler) Get(c *gin.Context) {
+	if h.unavailable(c) {
+		return
+	}
+	claims, ok := middleware.CurrentClaims(c)
+	if !ok {
+		response.Error(c, http.StatusUnauthorized, "unauthorized", "Требуется авторизация")
+		return
+	}
+	orderID, ok := orderIDParam(c)
+	if !ok {
+		return
+	}
+
+	order, err := h.orders.Get(c.Request.Context(), claims.UserID, claims.Role, orderID)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	response.JSON(c, http.StatusOK, order)
+}
+
+// Update — PATCH /orders/:orderID.
+func (h *OrderManagementHandler) Update(c *gin.Context) {
+	if h.unavailable(c) {
+		return
+	}
+	claims, ok := middleware.CurrentClaims(c)
+	if !ok {
+		response.Error(c, http.StatusUnauthorized, "unauthorized", "Требуется авторизация")
+		return
+	}
+	orderID, ok := orderIDParam(c)
+	if !ok {
+		return
+	}
+
+	var request updateOrderRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "Некорректный JSON")
+		return
+	}
+	if request.Status != nil {
+		response.Error(
+			c,
+			http.StatusUnprocessableEntity,
+			"validation_error",
+			"Статус меняется отдельными действиями: take/assign/complete/cancel",
+		)
+		return
+	}
+
+	var items *[]service.CreateOrderItemInput
+	if request.Items != nil {
+		converted := make([]service.CreateOrderItemInput, 0, len(*request.Items))
+		for _, item := range *request.Items {
+			converted = append(converted, service.CreateOrderItemInput{
+				ServiceID: item.ServiceID,
+				Options:   item.Options,
+				Quantity:  item.Quantity,
+			})
+		}
+		items = &converted
+	}
+
+	order, err := h.orders.Update(c.Request.Context(), service.UpdateOrderInput{
+		ActorID:         claims.UserID,
+		ActorRole:       claims.Role,
+		OrderID:         orderID,
+		Items:           items,
+		ContactName:     request.ContactName,
+		ContactPhone:    request.ContactPhone,
+		FulfillmentType: request.FulfillmentType,
+		Address:         request.Address,
+		Comment:         request.Comment,
+		IsAsap:          request.IsAsap,
+		DueDate:         request.DueDate,
+	})
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	response.JSON(c, http.StatusOK, order)
+}
+
+// Take — POST /orders/:orderID/take.
+func (h *OrderManagementHandler) Take(c *gin.Context) {
+	if h.unavailable(c) {
+		return
+	}
+	claims, orderID, ok := h.actorAndOrder(c)
+	if !ok {
+		return
+	}
+
+	order, err := h.orders.Take(c.Request.Context(), claims.UserID, claims.Role, orderID)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	response.JSON(c, http.StatusOK, order)
+}
+
+// Assign — POST /orders/:orderID/assign.
+func (h *OrderManagementHandler) Assign(c *gin.Context) {
+	if h.unavailable(c) {
+		return
+	}
+	claims, orderID, ok := h.actorAndOrder(c)
+	if !ok {
+		return
+	}
+
+	var request assignOrderRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "Некорректный JSON")
+		return
+	}
+	engineerID, err := uuid.Parse(strings.TrimSpace(request.EngineerID))
+	if err != nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "Некорректный engineer_id")
+		return
+	}
+
+	order, err := h.orders.Assign(
+		c.Request.Context(),
+		claims.UserID,
+		claims.Role,
+		orderID,
+		engineerID,
+	)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	response.JSON(c, http.StatusOK, order)
+}
+
+// Complete — POST /orders/:orderID/complete.
+func (h *OrderManagementHandler) Complete(c *gin.Context) {
+	if h.unavailable(c) {
+		return
+	}
+	claims, orderID, ok := h.actorAndOrder(c)
+	if !ok {
+		return
+	}
+
+	var request completeOrderRequest
+	if !bindOptionalJSON(c, &request) {
+		return
+	}
+
+	order, err := h.orders.Complete(
+		c.Request.Context(),
+		claims.UserID,
+		claims.Role,
+		orderID,
+		request.Comment,
+	)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	response.JSON(c, http.StatusOK, order)
+}
+
+// CompleteItem — POST /orders/:orderID/items/:itemID/complete.
+func (h *OrderManagementHandler) CompleteItem(c *gin.Context) {
+	if h.unavailable(c) {
+		return
+	}
+	claims, orderID, ok := h.actorAndOrder(c)
+	if !ok {
+		return
+	}
+	itemID, err := uuid.Parse(c.Param("itemID"))
+	if err != nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "Некорректный идентификатор услуги")
+		return
+	}
+
+	var request completeOrderItemRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "Некорректный JSON")
+		return
+	}
+
+	order, err := h.orders.CompleteItem(
+		c.Request.Context(),
+		claims.UserID,
+		claims.Role,
+		orderID,
+		itemID,
+		request.WorkDone,
+	)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	response.JSON(c, http.StatusOK, order)
+}
+
+// Cancel — POST /orders/:orderID/cancel.
+func (h *OrderManagementHandler) Cancel(c *gin.Context) {
+	if h.unavailable(c) {
+		return
+	}
+	claims, orderID, ok := h.actorAndOrder(c)
+	if !ok {
+		return
+	}
+
+	var request cancelOrderRequest
+	if !bindOptionalJSON(c, &request) {
+		return
+	}
+
+	order, err := h.orders.Cancel(
+		c.Request.Context(),
+		claims.UserID,
+		claims.Role,
+		orderID,
+		request.Comment,
+	)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	response.JSON(c, http.StatusOK, order)
+}
+
+// ConfirmPayment — POST /orders/:orderID/confirm-payment.
+func (h *OrderManagementHandler) ConfirmPayment(c *gin.Context) {
+	if h.unavailable(c) {
+		return
+	}
+	claims, orderID, ok := h.actorAndOrder(c)
+	if !ok {
+		return
+	}
+
+	order, err := h.orders.ConfirmPayment(c.Request.Context(), claims.UserID, claims.Role, orderID)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	response.JSON(c, http.StatusOK, order)
+}
+
+// Public — GET /public/orders/:token.
+func (h *OrderManagementHandler) Public(c *gin.Context) {
+	if h.unavailable(c) {
+		return
+	}
+
+	order, err := h.orders.GetPublic(c.Request.Context(), c.Param("token"))
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	response.JSON(c, http.StatusOK, order)
+}
+
+// PayOrder — клиент инициирует онлайн-оплату.
+func PayOrder(c *gin.Context) {
+	notImplementedAction(c, "оплатить заказ")
+}
+
+func (h *OrderManagementHandler) unavailable(c *gin.Context) bool {
+	if h.orders == nil {
+		response.Error(c, http.StatusServiceUnavailable, "not_configured", "Сервис заказов недоступен")
+		return true
+	}
+	return false
+}
+
+func (h *OrderManagementHandler) actorAndOrder(c *gin.Context) (*auth.Claims, uuid.UUID, bool) {
+	claims, ok := middleware.CurrentClaims(c)
+	if !ok {
+		response.Error(c, http.StatusUnauthorized, "unauthorized", "Требуется авторизация")
+		return nil, uuid.Nil, false
+	}
+	orderID, ok := orderIDParam(c)
+	if !ok {
+		return nil, uuid.Nil, false
+	}
+	return claims, orderID, true
+}
+
+func orderIDParam(c *gin.Context) (uuid.UUID, bool) {
+	orderID, err := uuid.Parse(c.Param("orderID"))
+	if err != nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "Некорректный идентификатор заказа")
+		return uuid.Nil, false
+	}
+	return orderID, true
+}
+
+func optionalUUIDQuery(c *gin.Context, name string) (*uuid.UUID, bool) {
+	raw := strings.TrimSpace(c.Query(name))
+	if raw == "" {
+		return nil, true
+	}
+	parsed, err := uuid.Parse(raw)
+	if err != nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "Некорректный "+name)
+		return nil, false
+	}
+	return &parsed, true
+}
+
+func bindOptionalJSON(c *gin.Context, dst any) bool {
+	if c.Request.ContentLength == 0 {
+		return true
+	}
+	if err := c.ShouldBindJSON(dst); err != nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "Некорректный JSON")
+		return false
+	}
+	return true
+}
+
+func notImplementedAction(c *gin.Context, action string) {
+	response.Error(
+		c,
+		http.StatusNotImplemented,
+		"not_implemented",
+		"Действие «"+action+"» ещё не реализовано",
+	)
+}

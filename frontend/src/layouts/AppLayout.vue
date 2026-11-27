@@ -1,0 +1,172 @@
+<script setup lang="ts">
+import { computed } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+
+import AppBrand from '@/components/ui/AppBrand.vue'
+import AppIcon from '@/components/ui/AppIcon.vue'
+import { ROLE_LABELS } from '@/constants/roles'
+import { useAuthStore } from '@/stores/auth'
+import type { IconName } from '@/types/ui'
+
+interface NavItem {
+  label: string
+  to: string
+  icon: IconName
+}
+
+const auth = useAuthStore()
+const route = useRoute()
+const router = useRouter()
+
+const navItems = computed<NavItem[]>(() => {
+  switch (auth.role) {
+    case 'manager':
+      return [
+        { label: 'Заказы', to: '/orders', icon: 'orders' },
+        { label: 'Каталог', to: '/catalog', icon: 'catalog' },
+        { label: 'Команда', to: '/team', icon: 'team' },
+        { label: 'Пользователи', to: '/users', icon: 'user' },
+      ]
+    case 'engineer':
+      return [{ label: 'Задачи', to: '/orders', icon: 'orders' }]
+    case 'admin':
+      return [
+        { label: 'Заказы', to: '/orders', icon: 'orders' },
+        { label: 'Каталог', to: '/catalog', icon: 'catalog' },
+        { label: 'Команда', to: '/team', icon: 'team' },
+        { label: 'Пользователи', to: '/users', icon: 'shield' },
+      ]
+    case 'client':
+      return [
+        { label: 'Мои заказы', to: '/orders', icon: 'orders' },
+        { label: 'Новый заказ', to: '/orders/new', icon: 'plus' },
+      ]
+    default:
+      return []
+  }
+})
+
+const mobileItems = computed<NavItem[]>(() => [
+  ...navItems.value,
+  { label: 'Профиль', to: '/profile', icon: 'user' },
+])
+
+function isActive(item: NavItem): boolean {
+  if (item.to === '/orders') {
+    return route.path === '/orders' || (route.path.startsWith('/orders/') && route.path !== '/orders/new')
+  }
+  return route.path === item.to || route.path.startsWith(`${item.to}/`)
+}
+
+async function onLogout(): Promise<void> {
+  await auth.logout()
+  await router.replace({ name: 'login' })
+}
+</script>
+
+<template>
+  <div class="min-h-dvh bg-slate-50">
+    <!-- Десктопная навигация -->
+    <aside
+      class="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r border-slate-200 bg-white lg:flex"
+    >
+      <div class="flex h-20 items-center px-6">
+        <AppBrand />
+      </div>
+
+      <nav class="flex-1 space-y-1 px-3 py-4" aria-label="Основная навигация">
+        <RouterLink
+          v-for="item in navItems"
+          :key="item.to"
+          :to="item.to"
+          class="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition"
+          :class="
+            isActive(item)
+              ? 'bg-brand-50 text-brand-700'
+              : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+          "
+        >
+          <AppIcon :name="item.icon" class="size-5" />
+          {{ item.label }}
+        </RouterLink>
+      </nav>
+
+      <div class="border-t border-slate-200 p-3">
+        <RouterLink
+          to="/profile"
+          class="flex items-center gap-3 rounded-xl p-2 transition hover:bg-slate-50"
+        >
+          <span
+            class="flex size-9 shrink-0 items-center justify-center rounded-full bg-brand-100 text-xs font-semibold text-brand-700"
+          >
+            {{ auth.initials }}
+          </span>
+          <span class="min-w-0 flex-1">
+            <span class="block truncate text-sm font-medium text-slate-900">
+              {{ auth.displayName }}
+            </span>
+            <span class="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500">
+              {{ auth.role ? ROLE_LABELS[auth.role] : 'Гость' }}
+            </span>
+          </span>
+        </RouterLink>
+
+        <a-button
+          type="text"
+          block
+          class="!mt-1 !flex !h-auto !items-center !justify-start !gap-3 !px-3 !py-2 !text-sm !font-medium !text-slate-500 hover:!bg-slate-50 hover:!text-slate-900"
+          @click="onLogout"
+        >
+        <template #icon><AppIcon name="logout" class="size-5" /></template>
+          Выйти
+        </a-button>
+      </div>
+    </aside>
+
+    <!-- Мобильная шапка -->
+    <header
+      class="sticky top-0 z-20 flex h-16 items-center justify-between border-b border-slate-200 bg-white/90 px-4 backdrop-blur lg:hidden"
+    >
+      <AppBrand />
+      <div class="flex items-center gap-2">
+        <RouterLink
+          to="/profile"
+          class="flex size-9 items-center justify-center rounded-full bg-brand-100 text-xs font-semibold text-brand-700"
+          :aria-label="`Профиль: ${auth.displayName}`"
+        >
+          {{ auth.initials }}
+        </RouterLink>
+      </div>
+    </header>
+
+    <div class="lg:pl-64">
+      <main
+        class="mx-auto w-full max-w-6xl px-4 pb-safe-nav pt-6 sm:px-6 lg:px-8 lg:pb-12 lg:pt-10"
+      >
+        <slot />
+      </main>
+    </div>
+
+    <!-- Мобильная нижняя навигация -->
+    <nav
+      class="safe-bottom fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur lg:hidden"
+      aria-label="Нижняя навигация"
+    >
+      <div
+        class="grid"
+        :style="{ gridTemplateColumns: `repeat(${mobileItems.length}, minmax(0, 1fr))` }"
+      >
+        <RouterLink
+          v-for="item in mobileItems"
+          :key="item.to"
+          :to="item.to"
+          class="flex flex-col items-center gap-1 py-2.5 text-[11px] font-medium transition"
+          :class="isActive(item) ? 'text-brand-600' : 'text-slate-500'"
+        >
+          <AppIcon :name="item.icon" class="size-5" />
+          {{ item.label }}
+        </RouterLink>
+      </div>
+    </nav>
+  </div>
+</template>

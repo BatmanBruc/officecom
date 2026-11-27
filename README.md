@@ -1,0 +1,118 @@
+# OfficeCom Manager
+
+Приложение для IT-компании: заказы на услуги, роли **клиент / менеджер / инженер /
+администратор**, компетенции инженеров и публичная ссылка на статус заказа.
+
+Монорепозиторий:
+
+```
+backend/    Go + PostgreSQL + GORM
+frontend/   Vue 3 + TypeScript + Tailwind CSS + Capacitor, все роли
+docs/       анализ предметной области и контракт API
+```
+
+Отдельной админки больше нет: её функции перенесены в единый frontend.
+
+## Статус
+
+- **Backend** — PostgreSQL, миграции, JWT-авторизация, пользователи и компетенции,
+  каталог услуг, заказы, публичная карточка, первый администратор, очистка токенов.
+- **Frontend** — подключён к API: вход/регистрация, заказы, каталог, команда,
+  компетенции, пользователи, действия по ролям, публичная страница.
+- **Осталось** — уведомления, онлайн-оплата, почтовая доставка сброса пароля,
+  интеграционные и e2e-тесты.
+
+## Быстрый старт
+
+### 1. PostgreSQL
+
+```bash
+docker compose up -d db
+```
+
+### 2. Backend
+
+```bash
+cd backend
+cp .env.example .env
+go run ./cmd/migrate
+go run ./cmd/create-admin -email admin@example.com -password 'change-me-please' -last-name 'Администратор' -first-name 'Системный'
+go run ./cmd/api
+```
+
+Проверка:
+
+```bash
+curl http://localhost:8080/healthz
+curl http://localhost:8080/readyz
+```
+
+### 3. Frontend
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+Откройте http://localhost:5173. Вход — под любым созданным пользователем:
+администратором, менеджером, инженером или клиентом. Публичная карточка заказа
+открывается по ссылке `/order/:token` без входа.
+
+### 4. Всё в Docker
+
+```bash
+docker compose up -d --build
+```
+
+Поднимаются БД, API и frontend. Frontend доступен на
+`http://localhost:5175`, API — на `http://localhost:8080`.
+
+Перезапуск всех сервисов:
+
+```bash
+docker compose restart
+```
+
+## Порты
+
+| Сервис | Адрес |
+| --- | --- |
+| Frontend (Vite) | http://localhost:5173 |
+| Frontend (Docker) | http://localhost:5175 |
+| Backend API | http://localhost:8080 |
+| PostgreSQL | localhost:5432 |
+
+## Роли
+
+- **Клиент** — регистрируется сам, создаёт заказы и следит за статусом.
+- **Менеджер** — ведёт заказы, каталог, команду и может создавать клиентов,
+  менеджеров и инженеров.
+- **Инженер** — выполняет назначенные заказы по своим компетенциям.
+- **Администратор** — полный доступ; управляет пользователями, каталогом и
+  заказами. Создаётся только CLI `cmd/create-admin`, не через API.
+
+## Документация
+
+- [Анализ предметной области](docs/analysis.md)
+- [Контракт API v1](docs/api.md)
+- [Backlog](docs/backlog.md)
+- [Backend README](backend/README.md)
+- [Frontend README](frontend/README.md)
+
+## Дальше
+
+1. Уведомления: обработчики и генерация при событиях заказа.
+2. Онлайн-оплата и вебхуки.
+3. Приглашения сотрудников, верификация email, почтовая доставка.
+4. Интеграционные тесты и CI.
+
+## Разработка
+
+```bash
+# backend
+cd backend && go test ./... && go vet ./...
+
+# frontend
+cd frontend && npm run typecheck && npm run build
+```

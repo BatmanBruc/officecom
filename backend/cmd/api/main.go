@@ -1,0 +1,113 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"officecom/backend/internal/auth"
+	"officecom/backend/internal/config"
+	"officecom/backend/internal/database"
+	"officecom/backend/internal/httpapi/router"
+	"officecom/backend/internal/logging"
+	"officecom/backend/internal/repository"
+	"officecom/backend/internal/service"
+)
+
+func main() {
+	if err := run(); err != nil {
+		slog.Error("api stopped with error", "error", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+
+	log := logging.New(cfg)
+	slog.SetDefault(log)
+	log.Info("starting officecom api", "env", cfg.Env, "addr", cfg.HTTPAddr)
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	db, err := database.Open(ctx, cfg, log)
+	if err != nil {
+		return err
+	}
+
+	repos := repository.New(db)
+	orderService := service.NewOrderService(
+		repos.Orders,
+		repos.Users,
+		repos.Services,
+		repos.Competencies,
+	)
+	catalogService := service.NewCatalogService(repos.Services)
+	tokens := auth.NewManager(cfg.JWTSecret, cfg.AccessTokenTTL)
+	userService := service.NewUserService(
+		tokens,
+		repos.Users,
+		repos.RefreshTokens,
+		repos.PasswordResetTokens,
+		repos.Competencies,
+		cfg.RefreshTokenTTL,
+		cfg.PasswordResetTTL,
+	)
+
+	tokenCleaner := service.NewTokenCleaner(
+		repos.RefreshTokens,
+		repos.PasswordResetTokens,
+		cfg.TokenCleanupInterval,
+		log,
+	)
+	go tokenCleaner.Run(ctx)
+
+	srv := &http.Server{
+		Addr: cfg.HTTPAddr,
+		Handler: router.New(cfg, db, log, router.Dependencies{
+			Auth:           tokens,
+			AuthService:    userService,
+			UserManagement: userService,
+			Catalog:        catalogService,
+			Orders:         orderService,
+			OrderClaim:     orderService,
+		}),
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+
+	serverErr := make(chan error, 1)
+	go func() {
+		log.Info("http server listening", "addr", cfg.HTTPAddr)
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			serverErr <- err
+		}
+	}()
+
+	select {
+	case <-ctx.Done():
+		log.Info("shutdown signal received")
+	case err := <-serverErr:
+		return err
+	}
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		return err
+	}
+
+	log.Info("server stopped")
+	return nil
+}
