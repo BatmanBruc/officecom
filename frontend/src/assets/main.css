@@ -21,6 +21,7 @@
 @layer base {
   html {
     @apply scroll-smooth;
+    font-size: 18px;
   }
 
   body {

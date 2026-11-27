@@ -14,10 +14,23 @@ const layouts = {
 
 const route = useRoute()
 const layout = computed(() => layouts[route.meta.layout ?? 'app'])
+
+const antdTheme = {
+  token: {
+    fontSize: 16,
+    fontSizeSM: 14,
+    fontSizeLG: 18,
+    controlHeight: 38,
+    controlHeightSM: 30,
+    controlHeightLG: 44,
+  },
+}
 </script>
 
 <template>
-  <component :is="layout">
-    <RouterView />
-  </component>
+  <a-config-provider :theme="antdTheme">
+    <component :is="layout">
+      <RouterView />
+    </component>
+  </a-config-provider>
 </template>

@@ -17,11 +17,12 @@ import AppTextarea from '@/components/ui/AppTextarea.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import {
   FULFILLMENT_LABELS,
+  ORDER_STATUS_META,
   PAYMENT_METHOD_LABELS,
   PAYMENT_STATUS_META,
 } from '@/constants/orders'
 import { useAuthStore } from '@/stores/auth'
-import type { Order, OrderItem, Service, User } from '@/types'
+import type { Order, OrderItem, OrderStatus, Service, User } from '@/types'
 import { errorText } from '@/utils/errors'
 import { formatDate, formatDateTime, formatPersonName, formatPrice, shortId } from '@/utils/format'
 
@@ -55,6 +56,13 @@ interface EditableItem {
   options: Record<string, string>
   quantity: number
   unitPrice: number
+}
+
+const STATUS_TIMELINE_COLORS: Record<OrderStatus, string> = {
+  new: '#3b82f6',
+  in_progress: '#f59e0b',
+  completed: '#10b981',
+  canceled: '#94a3b8',
 }
 
 const canManage = computed(() => auth.role === 'manager' || auth.role === 'admin')
@@ -416,7 +424,7 @@ const canTake = computed(() => {
               >
                 <p class="text-xs font-medium text-emerald-800">Что сделано</p>
                 <p class="mt-0.5 whitespace-pre-line text-xs text-emerald-900">{{ item.work_done }}</p>
-                <p class="mt-1 text-[11px] text-emerald-700">{{ formatDate(item.completed_at) }}</p>
+                <p class="mt-1 text-xs text-emerald-700">{{ formatDate(item.completed_at) }}</p>
               </div>
               <AppButton
                 v-else-if="canMarkItems"
@@ -464,23 +472,30 @@ const canTake = computed(() => {
 
         <AppCard>
           <div class="border-b border-slate-100 px-5 py-4">
-            <h2 class="text-sm font-semibold text-slate-900">История</h2>
+            <h2 class="text-base font-semibold text-slate-900">История</h2>
           </div>
-          <ol class="space-y-3 px-5 py-4">
-            <li v-for="entry in order.status_history" :key="entry.id" class="flex gap-3">
-              <div class="flex flex-col items-center">
-                <StatusBadge :status="entry.status" />
-                <span class="mt-1 h-full w-px bg-slate-200" />
-              </div>
-              <div class="min-w-0 pb-2">
-                <p class="text-sm text-slate-700">{{ entry.comment }}</p>
-                <p class="mt-0.5 text-xs text-slate-400">
-                  {{ formatDate(entry.created_at) }}
-                  <template v-if="entry.changed_by"> · {{ formatPersonName(entry.changed_by) }}</template>
+          <div class="px-5 py-5">
+            <a-timeline>
+              <a-timeline-item
+                v-for="entry in order.status_history"
+                :key="entry.id"
+                :color="STATUS_TIMELINE_COLORS[entry.status]"
+              >
+                <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <span class="text-base font-semibold text-slate-900">
+                    {{ ORDER_STATUS_META[entry.status].label }}
+                  </span>
+                  <span class="text-sm text-slate-500">{{ formatDate(entry.created_at) }}</span>
+                </div>
+                <p v-if="entry.comment" class="mt-1.5 whitespace-pre-line text-base leading-6 text-slate-700">
+                  {{ entry.comment }}
                 </p>
-              </div>
-            </li>
-          </ol>
+                <p v-if="entry.changed_by" class="mt-1 text-sm text-slate-500">
+                  {{ formatPersonName(entry.changed_by) }}
+                </p>
+              </a-timeline-item>
+            </a-timeline>
+          </div>
         </AppCard>
       </div>
 

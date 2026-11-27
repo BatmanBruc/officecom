@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { message } from 'antdv-next'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 
@@ -215,22 +216,27 @@ function removeItem(key: string): void {
   cartItems.value = cartItems.value.filter((item) => item.key !== key)
 }
 
+function showError(text: string): void {
+  error.value = text
+  message.error(text)
+}
+
 async function submit(): Promise<void> {
   error.value = ''
   if (cartItems.value.length === 0) {
-    error.value = 'Добавьте хотя бы одну услугу'
+    showError('Добавьте хотя бы одну услугу')
     return
   }
   if (!form.contactName.trim() || !form.contactPhone.trim()) {
-    error.value = 'Укажите контактное лицо и телефон'
+    showError('Укажите контактное лицо и телефон')
     return
   }
   if (isDelivery.value && !form.address.trim()) {
-    error.value = 'Для доставки нужен адрес'
+    showError('Для доставки нужен адрес')
     return
   }
   if (canManageOrders.value && !form.clientId) {
-    error.value = 'Выберите клиента'
+    showError('Выберите клиента')
     return
   }
 
@@ -257,7 +263,7 @@ async function submit(): Promise<void> {
     })
     await router.push({ name: 'order-detail', params: { id: order.id } })
   } catch (e) {
-    error.value = errorText(e, 'Не удалось создать заказ')
+    showError(errorText(e, 'Не удалось создать заказ'))
   } finally {
     saving.value = false
   }

@@ -297,7 +297,7 @@ async function toggleActive(service: Service): Promise<void> {
             <div class="flex items-start justify-between gap-4">
               <div class="min-w-0">
                 <h2 class="truncate text-sm font-semibold text-slate-900">{{ service.name }}</h2>
-                <p class="mt-0.5 font-mono text-[11px] text-slate-400">{{ service.slug }}</p>
+                <p class="mt-0.5 font-mono text-xs text-slate-400">{{ service.slug }}</p>
               </div>
               <AppBadge :tone="service.is_active ? 'success' : 'neutral'" dot>
                 {{ service.is_active ? 'Активна' : 'Неактивна' }}

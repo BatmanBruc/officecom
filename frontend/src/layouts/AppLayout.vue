@@ -160,7 +160,7 @@ async function onLogout(): Promise<void> {
           v-for="item in mobileItems"
           :key="item.to"
           :to="item.to"
-          class="flex flex-col items-center gap-1 py-2.5 text-[11px] font-medium transition"
+          class="flex flex-col items-center gap-1 py-2.5 text-xs font-medium transition"
           :class="isActive(item) ? 'text-brand-600' : 'text-slate-500'"
         >
           <AppIcon :name="item.icon" class="size-5" />
