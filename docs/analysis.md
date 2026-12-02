@@ -283,18 +283,25 @@ erDiagram
 ```mermaid
 stateDiagram-v2
     [*] --> new: создан
-    new --> in_progress: «К работе»
-    in_progress --> completed: выполнен
-    new --> canceled: отмена
-    in_progress --> canceled: отмена
-    completed --> [*]
-    canceled --> [*]
+    new --> ready_for_work
+    ready_for_work --> in_work
+    waiting --> in_work
+    in_work --> ready
+    ready --> issued
+    issued --> return_from_client
+    return_from_client --> in_work
+    new --> return_to_client
+    in_work --> return_to_client
 ```
 
-- `new` — «Новый», виден инженерам с подходящей компетенцией.
-- `in_progress` — «В работе», назначен инженер.
-- `completed` — «Выполнен».
-- `canceled` — «Отменён».
+- `1 new` — «Новый».
+- `3 ready_for_work` — «Готов к работе».
+- `4 waiting` — «Ожидает».
+- `5 return_to_client` — «Возврат клиенту».
+- `6 issued` — «Отдан».
+- `7 ready` — «Готов».
+- `8 return_from_client` — «Возврат от клиента».
+- `9 in_work` — «В работе».
 
 Оплата:
 

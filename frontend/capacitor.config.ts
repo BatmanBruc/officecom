@@ -7,9 +7,12 @@ const config: CapacitorConfig = {
   backgroundColor: '#f8fafc',
   server: {
     androidScheme: 'https',
+    // Только для разработки: API сейчас работает по HTTP.
+    // В production используйте HTTPS и уберите cleartext.
+    cleartext: true,
   },
   android: {
-    allowMixedContent: false,
+    allowMixedContent: true,
   },
 }
 

@@ -11,5 +11,5 @@ const meta = computed(() => ORDER_STATUS_META[props.status])
 </script>
 
 <template>
-  <AppBadge :tone="meta.tone" dot>{{ meta.label }}</AppBadge>
+  <AppBadge :tone="meta.tone" dot>{{ meta.code }} · {{ meta.label }}</AppBadge>
 </template>

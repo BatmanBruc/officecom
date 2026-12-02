@@ -1,0 +1,30 @@
+package domain
+
+import (
+	"time"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+)
+
+// Product — комплектующая картриджа.
+type Product struct {
+	ID uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
+
+	Barcode      string  `gorm:"size:13;not null;uniqueIndex" json:"barcode"`
+	Name         string  `gorm:"size:200;not null;index" json:"name"`
+	Price        float64 `gorm:"type:numeric(12,2);not null;default:0" json:"price"`
+	Manufacturer string  `gorm:"size:200;index" json:"manufacturer"`
+	Vendor       string  `gorm:"size:200;index" json:"vendor"`
+
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// BeforeCreate назначает UUID, если он не задан явно.
+func (c *Product) BeforeCreate(*gorm.DB) error {
+	if c.ID == uuid.Nil {
+		c.ID = uuid.New()
+	}
+	return nil
+}

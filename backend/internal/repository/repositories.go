@@ -13,6 +13,11 @@ type Repositories struct {
 	Notifications       NotificationRepository
 	RefreshTokens       RefreshTokenRepository
 	PasswordResetTokens PasswordResetTokenRepository
+	Products            ProductRepository
+	Actions             ActionRepository
+	EquipmentTypes      EquipmentTypeRepository
+	Equipment           EquipmentRepository
+	ClientEquipment     ClientEquipmentRepository
 }
 
 // New создаёт набор GORM-репозиториев.
@@ -27,5 +32,10 @@ func New(db *gorm.DB) *Repositories {
 		Notifications:       newNotificationRepository(db),
 		RefreshTokens:       newRefreshTokenRepository(db),
 		PasswordResetTokens: newPasswordResetTokenRepository(db),
+		Products:            newProductRepository(db),
+		Actions:             newActionRepository(db),
+		EquipmentTypes:      newEquipmentTypeRepository(db),
+		Equipment:           newEquipmentRepository(db),
+		ClientEquipment:     newClientEquipmentRepository(db),
 	}
 }

@@ -18,9 +18,11 @@ type Service struct {
 	Description     string    `gorm:"type:text" json:"description"`
 	TechnicalDocURL string    `gorm:"size:500" json:"technical_doc_url"`
 
-	// BasePrice — базовая цена в копейках.
-	BasePrice int64  `gorm:"not null;default:0" json:"base_price"`
-	Currency  string `gorm:"size:3;not null;default:'RUB'" json:"currency"`
+	// BasePrice — базовая цена в рублях.
+	BasePrice float64 `gorm:"type:numeric(12,2);not null;default:0" json:"base_price"`
+	// WithoutPrice — цена не задана и определяется при оформлении.
+	WithoutPrice bool   `gorm:"not null;default:false" json:"without_price"`
+	Currency     string `gorm:"size:3;not null;default:'RUB'" json:"currency"`
 
 	// Options — схема опций услуги. Пример:
 	//   [{"key":"model","label":"Модель","type":"select","required":true,

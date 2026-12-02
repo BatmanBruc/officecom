@@ -38,9 +38,9 @@ type ServiceOption struct {
 
 // ServiceOptionChoice — допустимое значение опции типа select.
 type ServiceOptionChoice struct {
-	Value      string `json:"value"`
-	Label      string `json:"label"`
-	PriceDelta int64  `json:"price_delta,omitempty"`
+	Value      string  `json:"value"`
+	Label      string  `json:"label"`
+	PriceDelta float64 `json:"price_delta,omitempty"`
 }
 
 // ServiceOptions — схема опций услуги. Хранится в services.options (jsonb).
@@ -138,11 +138,11 @@ func (o ServiceOptions) Validate() error {
 // Label и ValueLabel сохраняются как снимок: если каталог изменится, история
 // заказа останется читаемой.
 type SelectedOption struct {
-	Key        string `json:"key"`
-	Label      string `json:"label"`
-	Value      string `json:"value"`
-	ValueLabel string `json:"value_label,omitempty"`
-	PriceDelta int64  `json:"price_delta,omitempty"`
+	Key        string  `json:"key"`
+	Label      string  `json:"label"`
+	Value      string  `json:"value"`
+	ValueLabel string  `json:"value_label,omitempty"`
+	PriceDelta float64 `json:"price_delta,omitempty"`
 }
 
 // SelectedOptions — выбранные опции позиции заказа. Хранится в
@@ -191,8 +191,8 @@ func (SelectedOptions) GormDataType() string {
 }
 
 // PriceDeltaTotal — суммарная надбавка к базовой цене за выбранные опции.
-func (o SelectedOptions) PriceDeltaTotal() int64 {
-	var total int64
+func (o SelectedOptions) PriceDeltaTotal() float64 {
+	var total float64
 	for _, option := range o {
 		total += option.PriceDelta
 	}

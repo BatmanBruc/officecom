@@ -1,7 +1,12 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onMounted, onUnmounted } from 'vue'
 import { useRoute } from 'vue-router'
 
+import {
+  installBarcodeScanner,
+  onBarcode,
+  uninstallBarcodeScanner,
+} from '@/composables/barcodeScanner'
 import AppLayout from '@/layouts/AppLayout.vue'
 import AuthLayout from '@/layouts/AuthLayout.vue'
 import BlankLayout from '@/layouts/BlankLayout.vue'
@@ -25,6 +30,20 @@ const antdTheme = {
     controlHeightLG: 44,
   },
 }
+
+let unsubscribeBarcode: (() => void) | null = null
+
+onMounted(() => {
+  installBarcodeScanner()
+  unsubscribeBarcode = onBarcode((code) => {
+    console.info('[barcode]', code)
+  })
+})
+
+onUnmounted(() => {
+  unsubscribeBarcode?.()
+  uninstallBarcodeScanner()
+})
 </script>
 
 <template>

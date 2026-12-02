@@ -8,12 +8,14 @@
   },
   "scripts": {
     "dev": "vite",
-    "build": "vue-tsc -b && vite build",
+    "build": "vite build && vue-tsc -b",
     "preview": "vite preview",
     "typecheck": "vue-tsc -b",
     "cap:sync": "npm run build && cap sync",
     "cap:add:android": "cap add android",
-    "cap:open:android": "cap open android"
+    "cap:open:android": "cap open android",
+    "apk": "node scripts/build-apk.mjs",
+    "apk:release": "node scripts/build-apk.mjs release"
   },
   "dependencies": {
     "@capacitor/core": "^8.6.2",
@@ -32,6 +34,7 @@
     "@vue/tsconfig": "^0.9.1",
     "tailwindcss": "^4.3.5",
     "typescript": "~5.9.3",
+    "unplugin-vue-router": "^0.19.2",
     "vite": "^8.3.8",
     "vue-tsc": "^3.3.14"
   }

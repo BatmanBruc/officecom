@@ -41,6 +41,9 @@ type OrderFilter struct {
 	EngineerID *uuid.UUID
 	ServiceID  *uuid.UUID
 	IsAsap     *bool
+	Search     string
+	DateFrom   *time.Time
+	DateTo     *time.Time
 	Page       Page
 }
 
@@ -49,6 +52,63 @@ type NotificationFilter struct {
 	UnreadOnly bool
 	OrderID    *uuid.UUID
 	Page       Page
+}
+
+// ProductFilter — фильтр списка комплектующих.
+type ProductFilter struct {
+	Search string
+	Page   Page
+}
+
+// ActionFilter — фильтр списка действий.
+type ActionFilter struct {
+	Search string
+	Page   Page
+}
+
+// EquipmentFilter — фильтр списка экземпляров оборудования.
+type EquipmentFilter struct {
+	TypeID *uint64
+	Search string
+	Page   Page
+}
+
+// ClientEquipmentFilter — фильтр оборудования клиентов.
+type ClientEquipmentFilter struct {
+	ClientID    *uuid.UUID
+	EquipmentID *uint64
+	Search      string
+	Page        Page
+}
+
+// EquipmentTypeRepository — доступ к типам оборудования и их схеме.
+type EquipmentTypeRepository interface {
+	CreateType(ctx context.Context, equipmentType *domain.EquipmentType) error
+	ListTypes(ctx context.Context) ([]domain.EquipmentType, error)
+	FindTypeByID(ctx context.Context, id uint64) (*domain.EquipmentType, error)
+	FindTypeByCode(ctx context.Context, code string) (*domain.EquipmentType, error)
+	CreateField(ctx context.Context, field *domain.EquipmentTypeField) error
+	FindFieldByID(ctx context.Context, id uint64) (*domain.EquipmentTypeField, error)
+	SetFieldActive(ctx context.Context, id uint64, active bool) error
+	CreateOption(ctx context.Context, option *domain.EquipmentFieldOption) error
+	FindOptionByID(ctx context.Context, id uint64) (*domain.EquipmentFieldOption, error)
+	ListOptions(ctx context.Context, fieldID uint64, activeOnly bool) ([]domain.EquipmentFieldOption, error)
+}
+
+// EquipmentRepository — доступ к экземплярам оборудования.
+type EquipmentRepository interface {
+	Create(ctx context.Context, equipment *domain.Equipment) error
+	Update(ctx context.Context, equipment *domain.Equipment) error
+	FindByID(ctx context.Context, id uint64) (*domain.Equipment, error)
+	List(ctx context.Context, filter EquipmentFilter) ([]domain.Equipment, int64, error)
+}
+
+// ClientEquipmentRepository — доступ к оборудованию клиентов.
+type ClientEquipmentRepository interface {
+	Create(ctx context.Context, item *domain.ClientEquipment) error
+	FindByID(ctx context.Context, id uint64) (*domain.ClientEquipment, error)
+	List(ctx context.Context, filter ClientEquipmentFilter) ([]domain.ClientEquipment, int64, error)
+	Delete(ctx context.Context, id uint64) error
 }
 
 // UserRepository — доступ к пользователям.
@@ -80,6 +140,9 @@ type OrderRepository interface {
 	Create(ctx context.Context, order *domain.Order) error
 	Update(ctx context.Context, order *domain.Order) error
 	UpdateItem(ctx context.Context, item *domain.OrderItem) error
+	UpdateItemPrice(ctx context.Context, item *domain.OrderItem, orderTotal float64) error
+	UpdateItemService(ctx context.Context, item *domain.OrderItem, orderTotal float64) error
+	UpdateEquipment(ctx context.Context, order *domain.Order) error
 	UpdateWithItems(ctx context.Context, order *domain.Order) error
 	UpdateWithHistory(ctx context.Context, order *domain.Order, history *domain.OrderStatusHistory) error
 	FindByID(ctx context.Context, id uuid.UUID) (*domain.Order, error)
@@ -129,4 +192,24 @@ type PasswordResetTokenRepository interface {
 	MarkUsed(ctx context.Context, id uuid.UUID, at time.Time) error
 	InvalidateForUser(ctx context.Context, userID uuid.UUID, at time.Time) (int64, error)
 	DeleteExpired(ctx context.Context, before time.Time) (int64, error)
+}
+
+// ProductRepository — доступ к комплектующим.
+type ProductRepository interface {
+	Create(ctx context.Context, product *domain.Product) error
+	Update(ctx context.Context, product *domain.Product) error
+	FindByID(ctx context.Context, id uuid.UUID) (*domain.Product, error)
+	FindByBarcode(ctx context.Context, barcode string) (*domain.Product, error)
+	List(ctx context.Context, filter ProductFilter) ([]domain.Product, int64, error)
+	Delete(ctx context.Context, id uuid.UUID) error
+}
+
+// ActionRepository — доступ к действиям обслуживания.
+type ActionRepository interface {
+	Create(ctx context.Context, action *domain.Action) error
+	Update(ctx context.Context, action *domain.Action) error
+	FindByID(ctx context.Context, id uuid.UUID) (*domain.Action, error)
+	FindByBarcode(ctx context.Context, barcode string) (*domain.Action, error)
+	List(ctx context.Context, filter ActionFilter) ([]domain.Action, int64, error)
+	Delete(ctx context.Context, id uuid.UUID) error
 }

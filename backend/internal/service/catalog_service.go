@@ -41,7 +41,8 @@ type CreateServiceInput struct {
 	Name            string
 	Description     string
 	TechnicalDocURL string
-	BasePrice       int64
+	BasePrice       float64
+	WithoutPrice    bool
 	Currency        string
 	Options         domain.ServiceOptions
 	IsActive        *bool
@@ -57,7 +58,8 @@ type UpdateServiceInput struct {
 	Name            *string
 	Description     *string
 	TechnicalDocURL *string
-	BasePrice       *int64
+	BasePrice       *float64
+	WithoutPrice    *bool
 	Currency        *string
 	Options         *domain.ServiceOptions
 	IsActive        *bool
@@ -131,6 +133,9 @@ func (s *CatalogService) CreateService(
 	if input.BasePrice < 0 {
 		return nil, invalid("цена услуги не может быть отрицательной")
 	}
+	if input.WithoutPrice {
+		input.BasePrice = 0
+	}
 	currency, err := normalizeCurrency(input.Currency)
 	if err != nil {
 		return nil, err
@@ -151,6 +156,7 @@ func (s *CatalogService) CreateService(
 		Description:     strings.TrimSpace(input.Description),
 		TechnicalDocURL: strings.TrimSpace(input.TechnicalDocURL),
 		BasePrice:       input.BasePrice,
+		WithoutPrice:    input.WithoutPrice,
 		Currency:        currency,
 		Options:         input.Options,
 		IsActive:        isActive,
@@ -178,7 +184,8 @@ func (s *CatalogService) UpdateService(
 
 	if input.Slug == nil && input.Name == nil && input.Description == nil &&
 		input.TechnicalDocURL == nil && input.BasePrice == nil && input.Currency == nil &&
-		input.Options == nil && input.IsActive == nil && input.SortOrder == nil {
+		input.WithoutPrice == nil && input.Options == nil && input.IsActive == nil &&
+		input.SortOrder == nil {
 		return nil, invalid("нет полей для изменения")
 	}
 
@@ -212,6 +219,12 @@ func (s *CatalogService) UpdateService(
 			return nil, invalid("цена услуги не может быть отрицательной")
 		}
 		service.BasePrice = *input.BasePrice
+	}
+	if input.WithoutPrice != nil {
+		service.WithoutPrice = *input.WithoutPrice
+		if service.WithoutPrice {
+			service.BasePrice = 0
+		}
 	}
 	if input.Currency != nil {
 		currency, err := normalizeCurrency(*input.Currency)

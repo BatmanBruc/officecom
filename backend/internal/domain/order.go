@@ -16,6 +16,13 @@ import (
 type Order struct {
 	ID uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
 
+	// ExternalID — технический номер записи из внешней системы.
+	ExternalID string `gorm:"size:64;index" json:"external_id,omitempty"`
+	// Number — человекочитаемый номер заказа.
+	Number string `gorm:"size:32;index" json:"number,omitempty"`
+	// Master — мастер, назначенный во внешней системе.
+	Master string `gorm:"size:200" json:"master"`
+
 	// PublicToken — секрет публичной ссылки для гостевого просмотра.
 	PublicToken string `gorm:"size:64;not null;uniqueIndex" json:"public_token"`
 
@@ -31,6 +38,9 @@ type Order struct {
 	// Items — позиции корзины.
 	Items []OrderItem `gorm:"foreignKey:OrderID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;" json:"items"`
 
+	// Equipment — оборудование, которое клиент передал для выполнения заказа.
+	Equipment []OrderEquipment `gorm:"foreignKey:OrderID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;" json:"equipment"`
+
 	FulfillmentType FulfillmentType `gorm:"type:varchar(20);not null;check:fulfillment_type IN ('pickup','remote','delivery')" json:"fulfillment_type"`
 	Address         string          `gorm:"size:500" json:"address"`
 
@@ -40,13 +50,15 @@ type Order struct {
 	IsAsap       bool       `gorm:"not null;default:false" json:"is_asap"`
 	DueDate      *time.Time `json:"due_date,omitempty"`
 
-	Status OrderStatus `gorm:"type:varchar(20);not null;default:'new';index;check:status IN ('new','in_progress','completed','canceled')" json:"status"`
+	Status OrderStatus `gorm:"type:varchar(20);not null;default:'new';index;check:status IN ('new','ready_for_work','waiting','return_to_client','issued','ready','return_from_client','in_work')" json:"status"`
+	// StatusCode — числовой код статуса для API и фронтенда.
+	StatusCode int `gorm:"-" json:"status_code"`
 
 	PaymentMethod PaymentMethod `gorm:"type:varchar(20);not null;default:'cash';check:payment_method IN ('cash','online')" json:"payment_method"`
 	PaymentStatus PaymentStatus `gorm:"type:varchar(20);not null;default:'unpaid';check:payment_status IN ('unpaid','paid','refunded')" json:"payment_status"`
 
-	// TotalPrice — сумма всех позиций в копейках.
-	TotalPrice int64      `gorm:"not null;default:0" json:"total_price"`
+	// TotalPrice — сумма всех позиций в рублях.
+	TotalPrice float64    `gorm:"type:numeric(12,2);not null;default:0" json:"total_price"`
 	Currency   string     `gorm:"size:3;not null;default:'RUB'" json:"currency"`
 	PaidAt     *time.Time `json:"paid_at,omitempty"`
 
@@ -71,6 +83,41 @@ func (o *Order) BeforeCreate(*gorm.DB) error {
 	return nil
 }
 
+// AfterFind заполняет числовой код статуса.
+func (o *Order) AfterFind(*gorm.DB) error {
+	o.StatusCode = o.Status.Code()
+	if o.Items == nil {
+		o.Items = []OrderItem{}
+	}
+	if o.Equipment == nil {
+		o.Equipment = []OrderEquipment{}
+	}
+	return nil
+}
+
+// OrderEquipment — оборудование клиента, принятое по заказу.
+type OrderEquipment struct {
+	ID      uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
+	OrderID uuid.UUID `gorm:"type:uuid;not null;index" json:"-"`
+
+	Name         string `gorm:"size:200;not null" json:"name"`
+	Model        string `gorm:"size:200" json:"model"`
+	Barcode      string `gorm:"size:200;not null" json:"barcode"`
+	SerialNumber string `gorm:"size:200" json:"serial_number"`
+	Comment      string `gorm:"size:500" json:"comment"`
+
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// BeforeCreate назначает UUID, если он не задан явно.
+func (e *OrderEquipment) BeforeCreate(*gorm.DB) error {
+	if e.ID == uuid.Nil {
+		e.ID = uuid.New()
+	}
+	return nil
+}
+
 // OrderItem — одна услуга в заказе-корзине.
 type OrderItem struct {
 	ID      uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
@@ -78,6 +125,12 @@ type OrderItem struct {
 
 	ServiceID uuid.UUID `gorm:"type:uuid;not null;index" json:"service_id"`
 	Service   *Service  `gorm:"constraint:OnUpdate:CASCADE,OnDelete:RESTRICT;" json:"service,omitempty"`
+
+	// Задача может быть привязана к конкретному оборудованию клиента.
+	ClientEquipmentID *uint64          `gorm:"index" json:"client_equipment_id,omitempty"`
+	ClientEquipment   *ClientEquipment `gorm:"foreignKey:ClientEquipmentID;constraint:OnUpdate:CASCADE,OnDelete:SET NULL;" json:"client_equipment,omitempty"`
+	EquipmentName     string           `gorm:"type:text;not null;default:''" json:"equipment_name"`
+	EquipmentBarcode  string           `gorm:"type:text;not null;default:''" json:"equipment_barcode"`
 
 	// Снимок каталожных данных на момент оформления.
 	ServiceName     string `gorm:"size:200;not null" json:"service_name"`
@@ -88,9 +141,18 @@ type OrderItem struct {
 
 	Quantity int `gorm:"not null;default:1;check:quantity > 0" json:"quantity"`
 
+	// Comment — комментарий клиента к услуге.
+	Comment string `gorm:"type:text" json:"comment"`
+
 	// UnitPrice — цена за единицу с учётом опций, TotalPrice — за всю позицию.
-	UnitPrice  int64 `gorm:"not null;default:0" json:"unit_price"`
-	TotalPrice int64 `gorm:"not null;default:0" json:"total_price"`
+	UnitPrice  float64 `gorm:"type:numeric(12,2);not null;default:0" json:"unit_price"`
+	TotalPrice float64 `gorm:"type:numeric(12,2);not null;default:0" json:"total_price"`
+
+	// InitialUnitPrice — цена на момент оформления заказа.
+	InitialUnitPrice float64 `gorm:"type:numeric(12,2);not null;default:0" json:"initial_unit_price"`
+	// PriceAdjustmentComment — причина повышения цены инженером.
+	PriceAdjustmentComment string     `gorm:"type:text" json:"price_adjustment_comment"`
+	PriceAdjustedAt        *time.Time `json:"price_adjusted_at,omitempty"`
 
 	// WorkDone и CompletedAt заполняются, когда услуга по позиции выполнена.
 	WorkDone    string     `gorm:"type:text" json:"work_done"`
@@ -112,12 +174,12 @@ func (i *OrderItem) BeforeCreate(*gorm.DB) error {
 
 // RecalculateTotal пересчитывает стоимость позиции.
 func (i *OrderItem) RecalculateTotal() {
-	i.TotalPrice = i.UnitPrice * int64(i.Quantity)
+	i.TotalPrice = i.UnitPrice * float64(i.Quantity)
 }
 
 // RecalculateTotal пересчитывает стоимость всех позиций и заказа.
 func (o *Order) RecalculateTotal() {
-	var total int64
+	var total float64
 	for index := range o.Items {
 		o.Items[index].RecalculateTotal()
 		total += o.Items[index].TotalPrice
@@ -139,10 +201,18 @@ type OrderStatusHistory struct {
 	ID      uint        `gorm:"primaryKey" json:"id"`
 	OrderID uuid.UUID   `gorm:"type:uuid;not null;index" json:"order_id"`
 	Status  OrderStatus `gorm:"type:varchar(20);not null" json:"status"`
-	Comment string      `gorm:"type:text" json:"comment"`
+	// StatusCode — числовой код статуса для API и фронтенда.
+	StatusCode int    `gorm:"-" json:"status_code"`
+	Comment    string `gorm:"type:text" json:"comment"`
 
 	ChangedByID *uuid.UUID `gorm:"type:uuid;index" json:"changed_by_id,omitempty"`
 	ChangedBy   *User      `gorm:"foreignKey:ChangedByID;constraint:OnUpdate:CASCADE,OnDelete:SET NULL;" json:"changed_by,omitempty"`
 
 	CreatedAt time.Time `json:"created_at"`
+}
+
+// AfterFind заполняет числовой код статуса.
+func (h *OrderStatusHistory) AfterFind(*gorm.DB) error {
+	h.StatusCode = h.Status.Code()
+	return nil
 }

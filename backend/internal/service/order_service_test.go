@@ -52,6 +52,11 @@ func (r *fakeOrderRepo) UpdateWithItems(_ context.Context, order *domain.Order) 
 	return nil
 }
 
+func (r *fakeOrderRepo) UpdateEquipment(_ context.Context, order *domain.Order) error {
+	r.orders[order.ID] = cloneOrder(order)
+	return nil
+}
+
 func (r *fakeOrderRepo) UpdateWithHistory(
 	_ context.Context,
 	order *domain.Order,
@@ -104,6 +109,7 @@ func (r *fakeOrderRepo) AddStatusHistory(_ context.Context, history *domain.Orde
 func cloneOrder(order *domain.Order) *domain.Order {
 	clone := *order
 	clone.Items = append([]domain.OrderItem(nil), order.Items...)
+	clone.Equipment = append([]domain.OrderEquipment(nil), order.Equipment...)
 	clone.StatusHistory = append([]domain.OrderStatusHistory(nil), order.StatusHistory...)
 	return &clone
 }
@@ -453,13 +459,13 @@ func TestCreateOrderCart(t *testing.T) {
 		t.Fatalf("items = %d, want 2", len(order.Items))
 	}
 	if order.Items[0].UnitPrice != 115000 {
-		t.Fatalf("first unit price = %d, want 115000", order.Items[0].UnitPrice)
+		t.Fatalf("first unit price = %v, want 115000", order.Items[0].UnitPrice)
 	}
 	if order.Items[0].TotalPrice != 230000 {
-		t.Fatalf("first total = %d, want 230000", order.Items[0].TotalPrice)
+		t.Fatalf("first total = %v, want 230000", order.Items[0].TotalPrice)
 	}
 	if order.TotalPrice != 430000 {
-		t.Fatalf("order total = %d, want 430000", order.TotalPrice)
+		t.Fatalf("order total = %v, want 430000", order.TotalPrice)
 	}
 	if order.Status != domain.OrderStatusNew {
 		t.Fatalf("status = %q, want new", order.Status)
@@ -967,7 +973,7 @@ func TestManagerCanReplaceOrderItems(t *testing.T) {
 		t.Fatalf("item = %+v", updated.Items[0])
 	}
 	if updated.TotalPrice != 600000 {
-		t.Fatalf("total = %d, want 600000", updated.TotalPrice)
+		t.Fatalf("total = %v, want 600000", updated.TotalPrice)
 	}
 	if updated.Status != domain.OrderStatusNew {
 		t.Fatalf("status = %q, want new", updated.Status)

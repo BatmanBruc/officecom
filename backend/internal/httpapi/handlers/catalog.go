@@ -39,7 +39,8 @@ type createServiceRequest struct {
 	Name            string                `json:"name"`
 	Description     string                `json:"description"`
 	TechnicalDocURL string                `json:"technical_doc_url"`
-	BasePrice       int64                 `json:"base_price"`
+	BasePrice       float64               `json:"base_price"`
+	WithoutPrice    bool                  `json:"without_price"`
 	Currency        string                `json:"currency"`
 	Options         domain.ServiceOptions `json:"options"`
 	IsActive        *bool                 `json:"is_active"`
@@ -51,7 +52,8 @@ type updateServiceRequest struct {
 	Name            *string                `json:"name"`
 	Description     *string                `json:"description"`
 	TechnicalDocURL *string                `json:"technical_doc_url"`
-	BasePrice       *int64                 `json:"base_price"`
+	BasePrice       *float64               `json:"base_price"`
+	WithoutPrice    *bool                  `json:"without_price"`
 	Currency        *string                `json:"currency"`
 	Options         *domain.ServiceOptions `json:"options"`
 	IsActive        *bool                  `json:"is_active"`
@@ -168,6 +170,7 @@ func (h *CatalogHandler) Create(c *gin.Context) {
 		Description:     request.Description,
 		TechnicalDocURL: request.TechnicalDocURL,
 		BasePrice:       request.BasePrice,
+		WithoutPrice:    request.WithoutPrice,
 		Currency:        request.Currency,
 		Options:         request.Options,
 		IsActive:        request.IsActive,
@@ -209,6 +212,7 @@ func (h *CatalogHandler) Update(c *gin.Context) {
 		Description:     request.Description,
 		TechnicalDocURL: request.TechnicalDocURL,
 		BasePrice:       request.BasePrice,
+		WithoutPrice:    request.WithoutPrice,
 		Currency:        request.Currency,
 		Options:         request.Options,
 		IsActive:        request.IsActive,

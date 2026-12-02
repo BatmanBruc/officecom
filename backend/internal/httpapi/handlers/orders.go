@@ -24,6 +24,14 @@ type OrderManagementService interface {
 	List(ctx context.Context, input service.ListOrdersInput) ([]domain.Order, int64, error)
 	Get(ctx context.Context, actorID uuid.UUID, role domain.Role, orderID uuid.UUID) (*domain.Order, error)
 	Update(ctx context.Context, input service.UpdateOrderInput) (*domain.Order, error)
+	SetStatus(
+		ctx context.Context,
+		actorID uuid.UUID,
+		role domain.Role,
+		orderID uuid.UUID,
+		status domain.OrderStatus,
+		comment string,
+	) (*domain.Order, error)
 	Take(ctx context.Context, actorID uuid.UUID, role domain.Role, orderID uuid.UUID) (*domain.Order, error)
 	Assign(
 		ctx context.Context,
@@ -44,6 +52,14 @@ type OrderManagementService interface {
 		role domain.Role,
 		orderID, itemID uuid.UUID,
 		workDone string,
+	) (*domain.Order, error)
+	UpdateItemPrice(
+		ctx context.Context,
+		actorID uuid.UUID,
+		role domain.Role,
+		orderID, itemID uuid.UUID,
+		newPrice float64,
+		comment string,
 	) (*domain.Order, error)
 	Cancel(
 		ctx context.Context,
@@ -70,6 +86,7 @@ type createOrderRequest struct {
 	ClientID        *uuid.UUID             `json:"client_id"`
 	EngineerID      *uuid.UUID             `json:"engineer_id"`
 	Items           []createOrderItemInput `json:"items"`
+	Equipment       []orderEquipmentInput  `json:"equipment"`
 	ContactName     string                 `json:"contact_name"`
 	ContactPhone    string                 `json:"contact_phone"`
 	FulfillmentType domain.FulfillmentType `json:"fulfillment_type"`
@@ -80,15 +97,26 @@ type createOrderRequest struct {
 	PaymentMethod   domain.PaymentMethod   `json:"payment_method"`
 }
 
+type orderEquipmentInput struct {
+	Name         string `json:"name"`
+	Model        string `json:"model"`
+	Barcode      string `json:"barcode"`
+	SerialNumber string `json:"serial_number"`
+	Comment      string `json:"comment"`
+}
+
 type createOrderItemInput struct {
-	ServiceID uuid.UUID         `json:"service_id"`
-	Options   map[string]string `json:"options"`
-	Quantity  int               `json:"quantity"`
+	ServiceID         uuid.UUID         `json:"service_id"`
+	ClientEquipmentID *uint64           `json:"client_equipment_id"`
+	Comment           string            `json:"comment"`
+	Options           map[string]string `json:"options"`
+	Quantity          int               `json:"quantity"`
 }
 
 type updateOrderRequest struct {
 	Status          *domain.OrderStatus     `json:"status"`
 	Items           *[]createOrderItemInput `json:"items"`
+	Equipment       *[]orderEquipmentInput  `json:"equipment"`
 	ContactName     *string                 `json:"contact_name"`
 	ContactPhone    *string                 `json:"contact_phone"`
 	FulfillmentType *domain.FulfillmentType `json:"fulfillment_type"`
@@ -102,12 +130,22 @@ type assignOrderRequest struct {
 	EngineerID string `json:"engineer_id"`
 }
 
+type setOrderStatusRequest struct {
+	Status  domain.OrderStatus `json:"status"`
+	Comment string             `json:"comment"`
+}
+
 type completeOrderRequest struct {
 	Comment string `json:"comment"`
 }
 
 type completeOrderItemRequest struct {
 	WorkDone string `json:"work_done"`
+}
+
+type updateItemPriceRequest struct {
+	Price   float64 `json:"price"`
+	Comment string  `json:"comment"`
 }
 
 type cancelOrderRequest struct {
@@ -158,6 +196,19 @@ func (h *OrderManagementHandler) List(c *gin.Context) {
 		isAsap = &parsed
 	}
 
+	dateFrom, ok := optionalDateQuery(c, "date_from")
+	if !ok {
+		return
+	}
+	dateTo, ok := optionalDateQuery(c, "date_to")
+	if !ok {
+		return
+	}
+	if dateFrom != nil && dateTo != nil && dateTo.Before(*dateFrom) {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "date_to не может быть раньше date_from")
+		return
+	}
+
 	page := 1
 	if raw := strings.TrimSpace(c.Query("page")); raw != "" {
 		parsed, err := strconv.Atoi(raw)
@@ -186,6 +237,9 @@ func (h *OrderManagementHandler) List(c *gin.Context) {
 		EngineerID: engineerID,
 		ServiceID:  serviceID,
 		IsAsap:     isAsap,
+		Search:     c.Query("search"),
+		DateFrom:   dateFrom,
+		DateTo:     dateTo,
 		Page: repository.Page{
 			Offset: (page - 1) * limit,
 			Limit:  limit,
@@ -227,9 +281,21 @@ func (h *OrderManagementHandler) Create(c *gin.Context) {
 	items := make([]service.CreateOrderItemInput, 0, len(request.Items))
 	for _, item := range request.Items {
 		items = append(items, service.CreateOrderItemInput{
-			ServiceID: item.ServiceID,
-			Options:   item.Options,
-			Quantity:  item.Quantity,
+			ServiceID:         item.ServiceID,
+			ClientEquipmentID: item.ClientEquipmentID,
+			Comment:           item.Comment,
+			Options:           item.Options,
+			Quantity:          item.Quantity,
+		})
+	}
+	equipment := make([]service.OrderEquipmentInput, 0, len(request.Equipment))
+	for _, item := range request.Equipment {
+		equipment = append(equipment, service.OrderEquipmentInput{
+			Name:         item.Name,
+			Model:        item.Model,
+			Barcode:      item.Barcode,
+			SerialNumber: item.SerialNumber,
+			Comment:      item.Comment,
 		})
 	}
 
@@ -239,6 +305,7 @@ func (h *OrderManagementHandler) Create(c *gin.Context) {
 		ClientID:        request.ClientID,
 		EngineerID:      request.EngineerID,
 		Items:           items,
+		Equipment:       equipment,
 		ContactName:     request.ContactName,
 		ContactPhone:    request.ContactPhone,
 		FulfillmentType: request.FulfillmentType,
@@ -314,12 +381,29 @@ func (h *OrderManagementHandler) Update(c *gin.Context) {
 		converted := make([]service.CreateOrderItemInput, 0, len(*request.Items))
 		for _, item := range *request.Items {
 			converted = append(converted, service.CreateOrderItemInput{
-				ServiceID: item.ServiceID,
-				Options:   item.Options,
-				Quantity:  item.Quantity,
+				ServiceID:         item.ServiceID,
+				ClientEquipmentID: item.ClientEquipmentID,
+				Comment:           item.Comment,
+				Options:           item.Options,
+				Quantity:          item.Quantity,
 			})
 		}
 		items = &converted
+	}
+
+	var equipment *[]service.OrderEquipmentInput
+	if request.Equipment != nil {
+		converted := make([]service.OrderEquipmentInput, 0, len(*request.Equipment))
+		for _, item := range *request.Equipment {
+			converted = append(converted, service.OrderEquipmentInput{
+				Name:         item.Name,
+				Model:        item.Model,
+				Barcode:      item.Barcode,
+				SerialNumber: item.SerialNumber,
+				Comment:      item.Comment,
+			})
+		}
+		equipment = &converted
 	}
 
 	order, err := h.orders.Update(c.Request.Context(), service.UpdateOrderInput{
@@ -327,6 +411,7 @@ func (h *OrderManagementHandler) Update(c *gin.Context) {
 		ActorRole:       claims.Role,
 		OrderID:         orderID,
 		Items:           items,
+		Equipment:       equipment,
 		ContactName:     request.ContactName,
 		ContactPhone:    request.ContactPhone,
 		FulfillmentType: request.FulfillmentType,
@@ -335,6 +420,37 @@ func (h *OrderManagementHandler) Update(c *gin.Context) {
 		IsAsap:          request.IsAsap,
 		DueDate:         request.DueDate,
 	})
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	response.JSON(c, http.StatusOK, order)
+}
+
+// SetStatus — POST /orders/:orderID/status.
+func (h *OrderManagementHandler) SetStatus(c *gin.Context) {
+	if h.unavailable(c) {
+		return
+	}
+	claims, orderID, ok := h.actorAndOrder(c)
+	if !ok {
+		return
+	}
+
+	var request setOrderStatusRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "Некорректный JSON")
+		return
+	}
+
+	order, err := h.orders.SetStatus(
+		c.Request.Context(),
+		claims.UserID,
+		claims.Role,
+		orderID,
+		request.Status,
+		request.Comment,
+	)
 	if err != nil {
 		writeServiceError(c, err)
 		return
@@ -460,6 +576,43 @@ func (h *OrderManagementHandler) CompleteItem(c *gin.Context) {
 	response.JSON(c, http.StatusOK, order)
 }
 
+// UpdateItemPrice — PATCH /orders/:orderID/items/:itemID/price.
+func (h *OrderManagementHandler) UpdateItemPrice(c *gin.Context) {
+	if h.unavailable(c) {
+		return
+	}
+	claims, orderID, ok := h.actorAndOrder(c)
+	if !ok {
+		return
+	}
+	itemID, err := uuid.Parse(c.Param("itemID"))
+	if err != nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "Некорректный идентификатор услуги")
+		return
+	}
+
+	var request updateItemPriceRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "Некорректный JSON")
+		return
+	}
+
+	order, err := h.orders.UpdateItemPrice(
+		c.Request.Context(),
+		claims.UserID,
+		claims.Role,
+		orderID,
+		itemID,
+		request.Price,
+		request.Comment,
+	)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	response.JSON(c, http.StatusOK, order)
+}
+
 // Cancel — POST /orders/:orderID/cancel.
 func (h *OrderManagementHandler) Cancel(c *gin.Context) {
 	if h.unavailable(c) {
@@ -564,6 +717,21 @@ func optionalUUIDQuery(c *gin.Context, name string) (*uuid.UUID, bool) {
 	parsed, err := uuid.Parse(raw)
 	if err != nil {
 		response.Error(c, http.StatusBadRequest, "invalid_request", "Некорректный "+name)
+		return nil, false
+	}
+	return &parsed, true
+}
+
+var orderDateLocation = time.FixedZone("Asia/Vladivostok", 10*60*60)
+
+func optionalDateQuery(c *gin.Context, name string) (*time.Time, bool) {
+	raw := strings.TrimSpace(c.Query(name))
+	if raw == "" {
+		return nil, true
+	}
+	parsed, err := time.ParseInLocation("2006-01-02", raw, orderDateLocation)
+	if err != nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", name+" должен быть в формате YYYY-MM-DD")
 		return nil, false
 	}
 	return &parsed, true

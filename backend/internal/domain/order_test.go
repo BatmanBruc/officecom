@@ -25,12 +25,12 @@ func TestOrderItemsTotal(t *testing.T) {
 	order.RecalculateTotal()
 
 	if order.Items[0].TotalPrice != 199800 {
-		t.Fatalf("first item total = %d, want 199800", order.Items[0].TotalPrice)
+		t.Fatalf("first item total = %v, want 199800", order.Items[0].TotalPrice)
 	}
 	if order.Items[1].TotalPrice != 150000 {
-		t.Fatalf("second item total = %d, want 150000", order.Items[1].TotalPrice)
+		t.Fatalf("second item total = %v, want 150000", order.Items[1].TotalPrice)
 	}
 	if order.TotalPrice != 349800 {
-		t.Fatalf("order total = %d, want 349800", order.TotalPrice)
+		t.Fatalf("order total = %v, want 349800", order.TotalPrice)
 	}
 }

@@ -109,7 +109,7 @@ func TestSelectedOptionsPriceDeltaTotal(t *testing.T) {
 	}
 
 	if got := selected.PriceDeltaTotal(); got != 65000 {
-		t.Fatalf("PriceDeltaTotal = %d, want 65000", got)
+		t.Fatalf("PriceDeltaTotal = %v, want 65000", got)
 	}
 }
 

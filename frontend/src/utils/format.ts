@@ -1,6 +1,6 @@
-/** Форматирует сумму в копейках как рубли. */
-export function formatPrice(kopecks: number, currency = 'RUB'): string {
-  const value = kopecks / 100
+/** Форматирует сумму в рублях. */
+export function formatPrice(rubles: number, currency = 'RUB'): string {
+  const value = rubles
   return new Intl.NumberFormat('ru-RU', {
     style: 'currency',
     currency,

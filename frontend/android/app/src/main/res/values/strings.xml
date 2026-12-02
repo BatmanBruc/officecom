@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">OfficeCom</string>
+    <string name="title_activity_main">OfficeCom</string>
+    <string name="package_name">ru.officecom.manager</string>
+    <string name="custom_url_scheme">ru.officecom.manager</string>
+</resources>

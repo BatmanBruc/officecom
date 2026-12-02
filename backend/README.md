@@ -17,7 +17,7 @@
 ```
 cmd/
   api/        — точка входа HTTP-сервера
-  migrate/    — применение схемы БД (AutoMigrate)
+  migrate/    — применение базовой схемы и SQL-миграций
 internal/
   config/     — конфигурация из переменных окружения
   database/   — подключение к PostgreSQL, миграции
@@ -96,7 +96,11 @@ repos.Notifications.CountUnread(ctx, userID)
   инженер сам переводит заказ в работу через `Take`;
 - `ClaimForProcessing` — менеджер берёт заказ на оформление: назначается
   `manager_id`, статус остаётся `new`, повторный вызов идемпотентен;
-- `Complete` — завершение заказа инженером или менеджером;
+- `Complete` — завершение заказа инженером или менеджером; переводит в `ready`;
+- `SetStatus` — ручная смена статуса менеджером или администратором с проверкой
+  допустимого перехода; статусы: `1 new`, `3 ready_for_work`, `4 waiting`,
+  `5 return_to_client`, `6 issued`, `7 ready`, `8 return_from_client`,
+  `9 in_work`;
 - `CompleteItem` — отметка отдельной услуги выполненной; требует непустое
   описание `work_done`, доступна назначенному инженеру, менеджеру и
   администратору;
@@ -131,6 +135,7 @@ go run ./cmd/api
 Проверка:
 
 ```bash
+curl http://localhost:8080/health
 curl http://localhost:8080/healthz
 curl http://localhost:8080/readyz
 ```
@@ -150,6 +155,8 @@ curl http://localhost:8080/readyz
 | `JWT_REFRESH_TTL` | нет | `720h` | время жизни refresh-токена |
 | `PASSWORD_RESET_TTL` | нет | `1h` | время жизни токена сброса пароля |
 | `TOKEN_CLEANUP_INTERVAL` | нет | `1h` | период очистки истёкших токенов; `0` отключает |
+| `UPLOAD_ORDERS_URL` | нет | `http://localhost:8282/uploadOrders` | URL источника заказов |
+| `UPLOAD_INTERVAL` | нет | `30s` | период опроса источника заказов |
 | `DB_MAX_OPEN_CONNS` | нет | `25` | размер пула |
 | `DB_MAX_IDLE_CONNS` | нет | `5` | idle-соединения |
 
@@ -157,7 +164,7 @@ curl http://localhost:8080/readyz
 
 Контракт: [../docs/api.md](../docs/api.md).
 
-Сейчас работают `GET /healthz`, `GET /readyz`, auth-сценарии
+Сейчас работают `GET /health`, `GET /healthz`, `GET /readyz`, auth-сценарии
 (`register`/`login`/`refresh`/`logout`/`me`/`change-password`/password-reset),
 управление пользователями (`GET/POST/PATCH /users`, `PUT /users/:id/competencies`),
 каталог (`GET/POST/PATCH /services`, `GET /services/:id`) и заказы:
@@ -179,7 +186,7 @@ curl http://localhost:8080/readyz
   `RequireAdmin`, а также `RequireRole(...)` для комбинаций.
 - `RequireManager` пропускает и менеджера, и администратора: администратор —
   суперпользователь.
-- Публичные маршруты: `/healthz`, `/readyz`, `/auth/register`, `/auth/login`,
+- Публичные маршруты: `/health`, `/healthz`, `/readyz`, `/auth/register`, `/auth/login`,
   `/auth/refresh`, `/auth/password-reset/request`, `/auth/reset-password`,
   `/api/v1/public/orders/:token`.
 - Без токена — `401`, при недостаточной роли — `403`.
@@ -246,6 +253,7 @@ go run ./cmd/create-admin \
 | Взять в работу | `POST /api/v1/orders/:id/take` | инженер, администратор |
 | Назначить инженера | `POST /api/v1/orders/:id/assign` | менеджер, администратор |
 | Завершить | `POST /api/v1/orders/:id/complete` | инженер, менеджер, администратор |
+| Сменить статус | `POST /api/v1/orders/:id/status` | менеджер, администратор |
 | Отметить услугу выполненной | `POST /api/v1/orders/:id/items/:item_id/complete` | инженер, менеджер, администратор |
 | Отменить | `POST /api/v1/orders/:id/cancel` | клиент, менеджер, администратор |
 | Подтвердить оплату | `POST /api/v1/orders/:id/confirm-payment` | менеджер, администратор |
@@ -275,7 +283,29 @@ go run ./cmd/create-admin \
 
 ## Схема БД
 
-`go run ./cmd/migrate` применяет AutoMigrate для:
+`go run ./cmd/migrate` сначала создаёт базовую схему через GORM AutoMigrate,
+затем применяет версионированные SQL-миграции из
+`internal/database/migrations/*.sql`. Применённые версии фиксируются в таблице
+`schema_migrations`.
+
+Миграции встроены в бинарник через `go:embed`, поэтому Docker-образ не требует
+отдельного копирования SQL-файлов. В compose команда запуска:
+
+```text
+/app/migrate && /app/api
+```
+
+то есть миграции применяются до старта API.
+
+Индексы заказов (`0001_order_indexes.sql`):
+
+- `status + created_at DESC` — фильтр по статусу и сортировка;
+- `created_at DESC` — сортировка списка;
+- `number`, `external_id` — поиск по номеру/внешнему ID;
+- `client_id`, `manager_id`, `engineer_id`;
+- `payment_status`, `is_asap`, `contact_phone`.
+
+Таблицы:
 
 - `users` — клиенты, инженеры, менеджеры, администраторы;
 - `engineer_competencies` — many-to-many компетенций;
@@ -285,6 +315,8 @@ go run ./cmd/create-admin \
 - `order_items` — позиции корзины: услуга, снимок названия и технической ссылки,
   выбранные опции (`order_items.options` — JSONB), количество, `unit_price`,
   `total_price`, позиция, `work_done` и `completed_at`;
+- `order_equipments` — оборудование клиента: название, модель, штрихкод,
+  серийный номер, комментарий; каждая запись — одна единица;
 - `order_status_histories` — таймлайн статусов;
 - `notifications` — уведомления пользователям: тип события, канал, статус
   доставки, JSONB-payload, `read_at`/`sent_at`;
@@ -294,19 +326,16 @@ go run ./cmd/create-admin \
 
 Опция услуги описывается объектом `{key, label, type, required, choices[]}`;
 `type` — `select`, `text`, `number`, `boolean`, у `select` есть варианты с
-необязательной надбавкой `price_delta` в копейках. Модель картриджа — лишь один
+необязательной надбавкой `price_delta` в рублях. Модель картриджа — лишь один
 из примеров опции.
 
-Деньги хранятся в копейках (`bigint`). Цена позиции:
+Деньги хранятся в рублях с копейками (`numeric(12,2)`). Цена позиции:
 `unit_price = base_price + Σ price_delta`, `total_price = unit_price × quantity`;
 итог заказа — сумма позиций. Публичная ссылка — `orders.public_token`
 (32 случайных байта, base64url), не перебирается и не совпадает с `id`.
 
-AutoMigrate удобен на этапе проектирования, но не умеет откатывать изменения и
-не удаляет старые таблицы/колонки. Если БД создавалась до перехода на
-JSONB-опции или корзину, пересоздайте её (`docker compose down -v`).
-Перед production схему нужно перевести на версионированные миграции
-(`golang-migrate`/`goose`).
+AutoMigrate используется только для базовой схемы. SQL-миграции применяются
+транзакционно и не повторяются после записи версии в `schema_migrations`.
 
 ## Docker
 

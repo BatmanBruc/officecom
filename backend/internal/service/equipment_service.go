@@ -1,0 +1,553 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"math"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"officecom/backend/internal/domain"
+	"officecom/backend/internal/repository"
+)
+
+var equipmentFieldKeyPattern = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+
+// CreateEquipmentTypeInput — создание типа оборудования.
+type CreateEquipmentTypeInput struct {
+	Code        string
+	Name        string
+	Description string
+}
+
+// CreateEquipmentFieldInput — создание поля типа.
+type CreateEquipmentFieldInput struct {
+	TypeID           uint64
+	FieldKey         string
+	Label            string
+	DataType         string
+	Required         bool
+	AllowCustom      bool
+	SortOrder        int
+	DependsOnFieldID *uint64
+}
+
+// CreateEquipmentOptionInput — создание варианта поля.
+type CreateEquipmentOptionInput struct {
+	FieldID   uint64
+	ParentID  *uint64
+	Value     string
+	Label     string
+	SortOrder int
+	Meta      domain.JSONB
+}
+
+// EquipmentInput — создание экземпляра.
+type EquipmentInput struct {
+	TypeID     uint64
+	Barcode    string
+	Attributes map[string]any
+}
+
+// UpdateEquipmentInput — изменение экземпляра.
+type UpdateEquipmentInput struct {
+	TypeID     *uint64
+	Barcode    *string
+	Attributes *map[string]any
+}
+
+// EquipmentService — подсистема номенклатуры оборудования.
+type EquipmentService struct {
+	types     repository.EquipmentTypeRepository
+	equipment repository.EquipmentRepository
+}
+
+// NewEquipmentService создаёт сервис оборудования.
+func NewEquipmentService(
+	types repository.EquipmentTypeRepository,
+	equipment repository.EquipmentRepository,
+) *EquipmentService {
+	return &EquipmentService{types: types, equipment: equipment}
+}
+
+// CreateType создаёт тип оборудования.
+func (s *EquipmentService) CreateType(
+	ctx context.Context,
+	input CreateEquipmentTypeInput,
+) (*domain.EquipmentType, error) {
+	code := strings.ToLower(strings.TrimSpace(input.Code))
+	name := strings.TrimSpace(input.Name)
+	if code == "" || !regexp.MustCompile(`^[a-z0-9_-]+$`).MatchString(code) {
+		return nil, invalid("код типа обязателен и может содержать латиницу, цифры, _ и -")
+	}
+	if name == "" {
+		return nil, invalid("название типа обязательно")
+	}
+
+	item := &domain.EquipmentType{
+		Code:        code,
+		Name:        name,
+		Description: strings.TrimSpace(input.Description),
+	}
+	if err := s.types.CreateType(ctx, item); err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	return s.types.FindTypeByID(ctx, item.ID)
+}
+
+// ListTypes возвращает типы оборудования вместе с полями и вариантами.
+func (s *EquipmentService) ListTypes(ctx context.Context) ([]domain.EquipmentType, error) {
+	types, err := s.types.ListTypes(ctx)
+	if err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	return types, nil
+}
+
+// GetType возвращает тип оборудования.
+func (s *EquipmentService) GetType(ctx context.Context, id uint64) (*domain.EquipmentType, error) {
+	item, err := s.types.FindTypeByID(ctx, id)
+	if err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	return item, nil
+}
+
+// CreateField создаёт поле типа. Изменение field_key/data_type запрещено.
+func (s *EquipmentService) CreateField(
+	ctx context.Context,
+	input CreateEquipmentFieldInput,
+) (*domain.EquipmentTypeField, error) {
+	if _, err := s.types.FindTypeByID(ctx, input.TypeID); err != nil {
+		return nil, mapRepositoryError(err)
+	}
+
+	fieldKey := strings.TrimSpace(input.FieldKey)
+	label := strings.TrimSpace(input.Label)
+	if !equipmentFieldKeyPattern.MatchString(fieldKey) {
+		return nil, invalid("field_key должен начинаться с латинской буквы и содержать только a-z, 0-9 и _")
+	}
+	if label == "" {
+		return nil, invalid("название поля обязательно")
+	}
+	switch input.DataType {
+	case "text", "int", "number", "date", "bool":
+	default:
+		return nil, invalid("data_type должен быть text, int, number, date или bool")
+	}
+	if input.DependsOnFieldID != nil {
+		parent, err := s.types.FindFieldByID(ctx, *input.DependsOnFieldID)
+		if err != nil {
+			return nil, mapRepositoryError(err)
+		}
+		if parent.TypeID != input.TypeID {
+			return nil, invalid("зависимое поле должно принадлежать тому же типу")
+		}
+	}
+
+	field := &domain.EquipmentTypeField{
+		TypeID:           input.TypeID,
+		FieldKey:         fieldKey,
+		Label:            label,
+		DataType:         input.DataType,
+		Required:         input.Required,
+		AllowCustom:      input.AllowCustom,
+		SortOrder:        input.SortOrder,
+		IsActive:         true,
+		DependsOnFieldID: input.DependsOnFieldID,
+	}
+	if err := s.types.CreateField(ctx, field); err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	return s.types.FindFieldByID(ctx, field.ID)
+}
+
+// SetFieldActive мягко удаляет или восстанавливает поле.
+func (s *EquipmentService) SetFieldActive(
+	ctx context.Context,
+	fieldID uint64,
+	active bool,
+) (*domain.EquipmentTypeField, error) {
+	if err := s.types.SetFieldActive(ctx, fieldID, active); err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	return s.types.FindFieldByID(ctx, fieldID)
+}
+
+// CreateOption добавляет вариант значения поля.
+func (s *EquipmentService) CreateOption(
+	ctx context.Context,
+	input CreateEquipmentOptionInput,
+) (*domain.EquipmentFieldOption, error) {
+	field, err := s.types.FindFieldByID(ctx, input.FieldID)
+	if err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	value := strings.TrimSpace(input.Value)
+	label := strings.TrimSpace(input.Label)
+	if value == "" || label == "" {
+		return nil, invalid("value и label варианта обязательны")
+	}
+	if input.ParentID != nil {
+		parent, err := s.types.FindOptionByID(ctx, *input.ParentID)
+		if err != nil {
+			return nil, mapRepositoryError(err)
+		}
+		if parent.FieldID == field.ID {
+			return nil, invalid("родительский вариант должен принадлежать другому полю")
+		}
+	}
+
+	meta := input.Meta
+	if len(meta) == 0 {
+		meta = domain.JSONB([]byte(`{}`))
+	}
+	option := &domain.EquipmentFieldOption{
+		FieldID:   input.FieldID,
+		ParentID:  input.ParentID,
+		Value:     value,
+		Label:     label,
+		SortOrder: input.SortOrder,
+		IsActive:  true,
+		Meta:      meta,
+	}
+	if err := s.types.CreateOption(ctx, option); err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	return s.types.FindOptionByID(ctx, option.ID)
+}
+
+// ListOptions возвращает варианты поля.
+func (s *EquipmentService) ListOptions(
+	ctx context.Context,
+	fieldID uint64,
+	activeOnly bool,
+) ([]domain.EquipmentFieldOption, error) {
+	if _, err := s.types.FindFieldByID(ctx, fieldID); err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	options, err := s.types.ListOptions(ctx, fieldID, activeOnly)
+	if err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	return options, nil
+}
+
+// CreateEquipment создаёт экземпляр оборудования.
+func (s *EquipmentService) CreateEquipment(
+	ctx context.Context,
+	input EquipmentInput,
+) (*domain.Equipment, error) {
+	barcodeValue := strings.TrimSpace(input.Barcode)
+	var barcode *string
+	if barcodeValue != "" {
+		barcode = &barcodeValue
+	}
+	attrs, err := s.validateAttributes(ctx, input.TypeID, input.Attributes)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := json.Marshal(attrs)
+	if err != nil {
+		return nil, err
+	}
+
+	item := &domain.Equipment{
+		TypeID:     input.TypeID,
+		Barcode:    barcode,
+		Attributes: domain.JSONB(raw),
+	}
+	if err := s.equipment.Create(ctx, item); err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	return s.equipment.FindByID(ctx, item.ID)
+}
+
+// UpdateEquipment изменяет экземпляр.
+//
+// При смене типа значения перепроверяются. Несовместимые/неизвестные поля
+// отклоняются, а не очищаются: это не даёт незаметно потерять данные клиента.
+func (s *EquipmentService) UpdateEquipment(
+	ctx context.Context,
+	id uint64,
+	input UpdateEquipmentInput,
+) (*domain.Equipment, error) {
+	item, err := s.equipment.FindByID(ctx, id)
+	if err != nil {
+		return nil, mapRepositoryError(err)
+	}
+
+	typeID := item.TypeID
+	if input.TypeID != nil {
+		typeID = *input.TypeID
+	}
+	if input.Barcode != nil {
+		barcode := strings.TrimSpace(*input.Barcode)
+		if barcode == "" {
+			item.Barcode = nil
+		} else {
+			item.Barcode = &barcode
+		}
+	}
+
+	attrs := decodeAttributes(item.Attributes)
+	if input.Attributes != nil {
+		attrs = *input.Attributes
+	}
+	normalized, err := s.validateAttributes(ctx, typeID, attrs)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := json.Marshal(normalized)
+	if err != nil {
+		return nil, err
+	}
+	item.TypeID = typeID
+	item.Attributes = domain.JSONB(raw)
+	if err := s.equipment.Update(ctx, item); err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	return s.equipment.FindByID(ctx, item.ID)
+}
+
+// GetEquipment возвращает экземпляр.
+func (s *EquipmentService) GetEquipment(ctx context.Context, id uint64) (*domain.Equipment, error) {
+	item, err := s.equipment.FindByID(ctx, id)
+	if err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	return item, nil
+}
+
+// ListEquipment возвращает экземпляры.
+func (s *EquipmentService) ListEquipment(
+	ctx context.Context,
+	filter repository.EquipmentFilter,
+) ([]domain.Equipment, int64, error) {
+	items, total, err := s.equipment.List(ctx, filter)
+	if err != nil {
+		return nil, 0, mapRepositoryError(err)
+	}
+	return items, total, nil
+}
+
+type fieldWithOptions struct {
+	domain.EquipmentTypeField
+}
+
+func (s *EquipmentService) validateAttributes(
+	ctx context.Context,
+	typeID uint64,
+	input map[string]any,
+) (map[string]any, error) {
+	equipmentType, err := s.types.FindTypeByID(ctx, typeID)
+	if err != nil {
+		return nil, mapRepositoryError(err)
+	}
+
+	fields := make(map[string]domain.EquipmentTypeField)
+	fieldsByID := make(map[uint64]domain.EquipmentTypeField)
+	for _, field := range equipmentType.Fields {
+		if field.IsActive {
+			fields[field.FieldKey] = field
+			fieldsByID[field.ID] = field
+		}
+	}
+	for key := range input {
+		if _, ok := fields[key]; !ok {
+			return nil, invalid("поле %q отсутствует в активной схеме типа", key)
+		}
+	}
+
+	for key, field := range fields {
+		value, exists := input[key]
+		if !exists || value == nil || strings.TrimSpace(fmt.Sprint(value)) == "" {
+			continue
+		}
+		if field.DependsOnFieldID == nil {
+			continue
+		}
+		parent, ok := fieldsByID[*field.DependsOnFieldID]
+		if !ok {
+			return nil, invalid("родительское поле для %q отключено или отсутствует", key)
+		}
+		if strings.TrimSpace(fmt.Sprint(input[parent.FieldKey])) == "" {
+			return nil, invalid("сначала заполните поле %q", parent.Label)
+		}
+	}
+
+	// Ручные значения сохраняются как есть и не добавляются автоматически
+	// в справочник вариантов: добавление меняло бы каталог без явного решения
+	// администратора и требовало бы отдельного label/meta.
+	result := make(map[string]any, len(fields))
+	for key, field := range fields {
+		raw, exists := input[key]
+		if !exists || raw == nil {
+			continue
+		}
+		normalized, err := normalizeFieldValue(field.DataType, raw)
+		if err != nil {
+			return nil, invalid("поле %q: %s", key, err)
+		}
+		if len(field.Options) > 0 {
+			normalized, err = s.normalizeOptionValue(ctx, equipmentType, field, input, normalized)
+			if err != nil {
+				return nil, err
+			}
+		}
+		result[key] = normalized
+	}
+	return result, nil
+}
+
+func (s *EquipmentService) normalizeOptionValue(
+	ctx context.Context,
+	equipmentType *domain.EquipmentType,
+	field domain.EquipmentTypeField,
+	allValues map[string]any,
+	value any,
+) (any, error) {
+	text := fmt.Sprint(value)
+	var matched *domain.EquipmentFieldOption
+	for index := range field.Options {
+		option := &field.Options[index]
+		if !option.IsActive {
+			continue
+		}
+		if option.Value == text || option.Label == text {
+			matched = option
+			break
+		}
+	}
+	if matched == nil {
+		if !field.AllowCustom {
+			return nil, invalid("для поля %q недопустимое значение", field.FieldKey)
+		}
+		return value, nil
+	}
+
+	if matched.ParentID != nil {
+		parent, err := s.types.FindOptionByID(ctx, *matched.ParentID)
+		if err != nil {
+			return nil, mapRepositoryError(err)
+		}
+		var parentField *domain.EquipmentTypeField
+		for index := range equipmentType.Fields {
+			if equipmentType.Fields[index].ID == parent.FieldID {
+				parentField = &equipmentType.Fields[index]
+				break
+			}
+		}
+		if parentField == nil {
+			return nil, invalid("родительское поле варианта не найдено")
+		}
+		parentValue := strings.TrimSpace(fmt.Sprint(allValues[parentField.FieldKey]))
+		var parentMatched bool
+		for _, parentOption := range parentField.Options {
+			if parentOption.IsActive && (parentOption.Value == parentValue || parentOption.Label == parentValue) {
+				if parentOption.ID == *matched.ParentID {
+					parentMatched = true
+				}
+				break
+			}
+		}
+		if !parentMatched {
+			return nil, invalid(
+				"для поля %q вариант %q не соответствует родительскому значению",
+				field.FieldKey,
+				matched.Value,
+			)
+		}
+	}
+
+	return matched.Value, nil
+}
+
+func normalizeFieldValue(dataType string, value any) (any, error) {
+	switch dataType {
+	case "text":
+		text, ok := value.(string)
+		if !ok {
+			return nil, invalid("ожидалась строка")
+		}
+		return text, nil
+	case "int":
+		number, err := numericValue(value)
+		if err != nil || math.Trunc(number) != number {
+			return nil, invalid("ожидалось целое число")
+		}
+		return int64(number), nil
+	case "number":
+		number, err := numericValue(value)
+		if err != nil {
+			return nil, invalid("ожидалось число")
+		}
+		return number, nil
+	case "bool":
+		if boolean, ok := value.(bool); ok {
+			return boolean, nil
+		}
+		text, ok := value.(string)
+		if !ok {
+			return nil, invalid("ожидалось true или false")
+		}
+		switch strings.ToLower(strings.TrimSpace(text)) {
+		case "true", "1", "да":
+			return true, nil
+		case "false", "0", "нет":
+			return false, nil
+		default:
+			return nil, invalid("ожидалось true или false")
+		}
+	case "date":
+		text, ok := value.(string)
+		if !ok {
+			return nil, invalid("ожидалась дата")
+		}
+		for _, layout := range []string{"2006-01-02", time.RFC3339} {
+			if parsed, err := time.Parse(layout, text); err == nil {
+				return parsed.Format("2006-01-02"), nil
+			}
+		}
+		return nil, invalid("дата должна быть в формате YYYY-MM-DD")
+	default:
+		return nil, invalid("неизвестный data_type")
+	}
+}
+
+func numericValue(value any) (float64, error) {
+	switch typed := value.(type) {
+	case float64:
+		return typed, nil
+	case float32:
+		return float64(typed), nil
+	case int:
+		return float64(typed), nil
+	case int64:
+		return float64(typed), nil
+	case json.Number:
+		return typed.Float64()
+	case string:
+		parsed, err := strconv.ParseFloat(strings.ReplaceAll(typed, ",", "."), 64)
+		if err != nil {
+			return 0, err
+		}
+		return parsed, nil
+	default:
+		return 0, fmt.Errorf("unsupported numeric type %T", value)
+	}
+}
+
+func decodeAttributes(raw domain.JSONB) map[string]any {
+	if len(raw) == 0 {
+		return map[string]any{}
+	}
+	var attributes map[string]any
+	if err := json.Unmarshal(raw, &attributes); err != nil || attributes == nil {
+		return map[string]any{}
+	}
+	return attributes
+}

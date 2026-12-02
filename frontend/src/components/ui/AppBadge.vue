@@ -19,11 +19,7 @@ const tones: Record<BadgeTone, string> = {
 </script>
 
 <template>
-  <span
-    class="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium ring-1 ring-inset"
-    :class="tones[tone]"
-  >
-    <span v-if="dot" class="size-1.5 rounded-full bg-current opacity-70" aria-hidden="true" />
+  <a-badge :color="tones[tone]">
     <slot />
-  </span>
+  </a-badge>
 </template>

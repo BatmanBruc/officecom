@@ -1,0 +1,291 @@
+package handlers
+
+import (
+	"context"
+	"net/http"
+	"strconv"
+
+	"github.com/gin-gonic/gin"
+
+	"officecom/backend/internal/domain"
+	"officecom/backend/internal/httpapi/response"
+	"officecom/backend/internal/repository"
+	"officecom/backend/internal/service"
+)
+
+// EquipmentService — операции подсистемы номенклатуры оборудования.
+type EquipmentService interface {
+	CreateType(ctx context.Context, input service.CreateEquipmentTypeInput) (*domain.EquipmentType, error)
+	ListTypes(ctx context.Context) ([]domain.EquipmentType, error)
+	GetType(ctx context.Context, id uint64) (*domain.EquipmentType, error)
+	CreateField(ctx context.Context, input service.CreateEquipmentFieldInput) (*domain.EquipmentTypeField, error)
+	SetFieldActive(ctx context.Context, fieldID uint64, active bool) (*domain.EquipmentTypeField, error)
+	CreateOption(ctx context.Context, input service.CreateEquipmentOptionInput) (*domain.EquipmentFieldOption, error)
+	ListOptions(ctx context.Context, fieldID uint64, activeOnly bool) ([]domain.EquipmentFieldOption, error)
+	CreateEquipment(ctx context.Context, input service.EquipmentInput) (*domain.Equipment, error)
+	UpdateEquipment(ctx context.Context, id uint64, input service.UpdateEquipmentInput) (*domain.Equipment, error)
+	GetEquipment(ctx context.Context, id uint64) (*domain.Equipment, error)
+	ListEquipment(ctx context.Context, filter repository.EquipmentFilter) ([]domain.Equipment, int64, error)
+}
+
+// EquipmentHandler — HTTP-обработчики номенклатуры.
+type EquipmentHandler struct {
+	service EquipmentService
+}
+
+// NewEquipmentHandler создаёт обработчик номенклатуры.
+func NewEquipmentHandler(equipmentService EquipmentService) *EquipmentHandler {
+	return &EquipmentHandler{service: equipmentService}
+}
+
+type createEquipmentTypeRequest struct {
+	Code        string `json:"code"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+}
+
+func (h *EquipmentHandler) CreateType(c *gin.Context) {
+	var request createEquipmentTypeRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "Некорректный JSON запроса")
+		return
+	}
+	item, err := h.service.CreateType(c.Request.Context(), service.CreateEquipmentTypeInput{
+		Code: request.Code, Name: request.Name, Description: request.Description,
+	})
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	response.JSON(c, http.StatusCreated, item)
+}
+
+func (h *EquipmentHandler) ListTypes(c *gin.Context) {
+	items, err := h.service.ListTypes(c.Request.Context())
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	response.JSON(c, http.StatusOK, gin.H{"items": items})
+}
+
+func (h *EquipmentHandler) GetType(c *gin.Context) {
+	id, ok := equipmentIDParam(c, "typeID")
+	if !ok {
+		return
+	}
+	item, err := h.service.GetType(c.Request.Context(), id)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	response.JSON(c, http.StatusOK, item)
+}
+
+type createEquipmentFieldRequest struct {
+	FieldKey         string  `json:"field_key"`
+	Label            string  `json:"label"`
+	DataType         string  `json:"data_type"`
+	Required         bool    `json:"required"`
+	AllowCustom      *bool   `json:"allow_custom"`
+	SortOrder        int     `json:"sort_order"`
+	DependsOnFieldID *uint64 `json:"depends_on_field_id"`
+}
+
+func (h *EquipmentHandler) CreateField(c *gin.Context) {
+	typeID, ok := equipmentIDParam(c, "typeID")
+	if !ok {
+		return
+	}
+	var request createEquipmentFieldRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "Некорректный JSON запроса")
+		return
+	}
+	allowCustom := true
+	if request.AllowCustom != nil {
+		allowCustom = *request.AllowCustom
+	}
+	item, err := h.service.CreateField(c.Request.Context(), service.CreateEquipmentFieldInput{
+		TypeID:           typeID,
+		FieldKey:         request.FieldKey,
+		Label:            request.Label,
+		DataType:         request.DataType,
+		Required:         request.Required,
+		AllowCustom:      allowCustom,
+		SortOrder:        request.SortOrder,
+		DependsOnFieldID: request.DependsOnFieldID,
+	})
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	response.JSON(c, http.StatusCreated, item)
+}
+
+type fieldActiveRequest struct {
+	IsActive *bool `json:"is_active"`
+}
+
+func (h *EquipmentHandler) SetFieldActive(c *gin.Context) {
+	fieldID, ok := equipmentIDParam(c, "fieldID")
+	if !ok {
+		return
+	}
+	var request fieldActiveRequest
+	if err := c.ShouldBindJSON(&request); err != nil || request.IsActive == nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "Укажите is_active")
+		return
+	}
+	item, err := h.service.SetFieldActive(c.Request.Context(), fieldID, *request.IsActive)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	response.JSON(c, http.StatusOK, item)
+}
+
+type createEquipmentOptionRequest struct {
+	ParentID  *uint64      `json:"parent_id"`
+	Value     string       `json:"value"`
+	Label     string       `json:"label"`
+	SortOrder int          `json:"sort_order"`
+	Meta      domain.JSONB `json:"meta"`
+}
+
+func (h *EquipmentHandler) CreateOption(c *gin.Context) {
+	fieldID, ok := equipmentIDParam(c, "fieldID")
+	if !ok {
+		return
+	}
+	var request createEquipmentOptionRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "Некорректный JSON запроса")
+		return
+	}
+	item, err := h.service.CreateOption(c.Request.Context(), service.CreateEquipmentOptionInput{
+		FieldID:   fieldID,
+		ParentID:  request.ParentID,
+		Value:     request.Value,
+		Label:     request.Label,
+		SortOrder: request.SortOrder,
+		Meta:      request.Meta,
+	})
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	response.JSON(c, http.StatusCreated, item)
+}
+
+func (h *EquipmentHandler) ListOptions(c *gin.Context) {
+	fieldID, ok := equipmentIDParam(c, "fieldID")
+	if !ok {
+		return
+	}
+	activeOnly := c.Query("active") != "false"
+	items, err := h.service.ListOptions(c.Request.Context(), fieldID, activeOnly)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	response.JSON(c, http.StatusOK, gin.H{"items": items})
+}
+
+type equipmentRequest struct {
+	TypeID     uint64         `json:"type_id"`
+	Barcode    string         `json:"barcode"`
+	Attributes map[string]any `json:"attributes"`
+}
+
+func (h *EquipmentHandler) Create(c *gin.Context) {
+	var request equipmentRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "Некорректный JSON запроса")
+		return
+	}
+	item, err := h.service.CreateEquipment(c.Request.Context(), service.EquipmentInput{
+		TypeID: request.TypeID, Barcode: request.Barcode, Attributes: request.Attributes,
+	})
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	response.JSON(c, http.StatusCreated, item)
+}
+
+type updateEquipmentRequest struct {
+	TypeID     *uint64         `json:"type_id"`
+	Barcode    *string         `json:"barcode"`
+	Attributes *map[string]any `json:"attributes"`
+}
+
+func (h *EquipmentHandler) Update(c *gin.Context) {
+	id, ok := equipmentIDParam(c, "equipmentID")
+	if !ok {
+		return
+	}
+	var request updateEquipmentRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "Некорректный JSON запроса")
+		return
+	}
+	item, err := h.service.UpdateEquipment(c.Request.Context(), id, service.UpdateEquipmentInput{
+		TypeID: request.TypeID, Barcode: request.Barcode, Attributes: request.Attributes,
+	})
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	response.JSON(c, http.StatusOK, item)
+}
+
+func (h *EquipmentHandler) Get(c *gin.Context) {
+	id, ok := equipmentIDParam(c, "equipmentID")
+	if !ok {
+		return
+	}
+	item, err := h.service.GetEquipment(c.Request.Context(), id)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	response.JSON(c, http.StatusOK, item)
+}
+
+func (h *EquipmentHandler) List(c *gin.Context) {
+	page, pageNumber, limit, ok := parseListPagination(c)
+	if !ok {
+		return
+	}
+	var typeID *uint64
+	if raw := c.Query("type_id"); raw != "" {
+		value, err := strconv.ParseUint(raw, 10, 64)
+		if err != nil {
+			response.Error(c, http.StatusBadRequest, "invalid_request", "type_id должен быть числом")
+			return
+		}
+		typeID = &value
+	}
+	items, total, err := h.service.ListEquipment(c.Request.Context(), repository.EquipmentFilter{
+		TypeID: typeID,
+		Search: c.Query("search"),
+		Page:   page,
+	})
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	response.JSON(c, http.StatusOK, gin.H{
+		"items": items, "total": total, "page": pageNumber, "limit": limit,
+	})
+}
+
+func equipmentIDParam(c *gin.Context, name string) (uint64, bool) {
+	value, err := strconv.ParseUint(c.Param(name), 10, 64)
+	if err != nil || value == 0 {
+		response.Error(c, http.StatusBadRequest, "invalid_request", name+" должен быть числом")
+		return 0, false
+	}
+	return value, true
+}

@@ -2,6 +2,7 @@ import { fileURLToPath, URL } from 'node:url'
 
 import tailwindcss from '@tailwindcss/vite'
 import vue from '@vitejs/plugin-vue'
+import VueRouter from 'unplugin-vue-router/vite'
 import { defineConfig, loadEnv } from 'vite'
 
 // base: './' — корректная загрузка ассетов из Capacitor WebView.
@@ -11,7 +12,14 @@ export default defineConfig(({ mode }) => {
 
   return {
     base: process.env.VITE_BASE || env.VITE_BASE || './',
-    plugins: [vue(), tailwindcss()],
+    plugins: [
+      VueRouter({
+        routesFolder: 'src/pages',
+        dts: 'typed-router.d.ts',
+      }),
+      vue(),
+      tailwindcss(),
+    ],
     resolve: {
       alias: {
         '@': fileURLToPath(new URL('./src', import.meta.url)),

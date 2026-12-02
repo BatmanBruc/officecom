@@ -21,6 +21,7 @@ type UpdateOrderInput struct {
 	OrderID   uuid.UUID
 
 	Items           *[]CreateOrderItemInput
+	Equipment       *[]OrderEquipmentInput
 	ContactName     *string
 	ContactPhone    *string
 	FulfillmentType *domain.FulfillmentType
@@ -38,7 +39,7 @@ func (s *OrderService) Update(ctx context.Context, input UpdateOrderInput) (*dom
 	switch input.ActorRole {
 	case domain.RoleManager, domain.RoleAdmin:
 	case domain.RoleEngineer:
-		if input.Items != nil || input.ContactName != nil || input.ContactPhone != nil ||
+		if input.Items != nil || input.Equipment != nil || input.ContactName != nil || input.ContactPhone != nil ||
 			input.FulfillmentType != nil || input.Address != nil ||
 			input.IsAsap != nil || input.DueDate != nil {
 			return nil, fmt.Errorf("%w: инженер может изменить только комментарий", ErrForbidden)
@@ -47,7 +48,7 @@ func (s *OrderService) Update(ctx context.Context, input UpdateOrderInput) (*dom
 		return nil, fmt.Errorf("%w: редактировать заказ может менеджер или инженер", ErrForbidden)
 	}
 
-	if input.Items == nil &&
+	if input.Items == nil && input.Equipment == nil &&
 		input.ContactName == nil && input.ContactPhone == nil &&
 		input.FulfillmentType == nil && input.Address == nil &&
 		input.Comment == nil && input.IsAsap == nil && input.DueDate == nil {
@@ -124,7 +125,7 @@ func (s *OrderService) Update(ctx context.Context, input UpdateOrderInput) (*dom
 
 	itemsChanged := false
 	if input.Items != nil {
-		items, total, currency, err := s.buildItems(ctx, order.ID, *input.Items)
+		items, total, currency, err := s.buildItems(ctx, order.ID, order.ClientID, *input.Items)
 		if err != nil {
 			return nil, err
 		}
@@ -139,12 +140,30 @@ func (s *OrderService) Update(ctx context.Context, input UpdateOrderInput) (*dom
 		itemsChanged = true
 	}
 
+	equipmentChanged := false
+	if input.Equipment != nil {
+		equipment, err := buildEquipment(*input.Equipment)
+		if err != nil {
+			return nil, err
+		}
+		order.Equipment = equipment
+		equipmentChanged = true
+	}
+
 	if itemsChanged {
 		if err := s.orders.UpdateWithItems(ctx, order); err != nil {
 			return nil, mapRepositoryError(err)
 		}
-	} else if err := s.orders.Update(ctx, order); err != nil {
-		return nil, mapRepositoryError(err)
+	}
+	if equipmentChanged {
+		if err := s.orders.UpdateEquipment(ctx, order); err != nil {
+			return nil, mapRepositoryError(err)
+		}
+	}
+	if !itemsChanged && !equipmentChanged {
+		if err := s.orders.Update(ctx, order); err != nil {
+			return nil, mapRepositoryError(err)
+		}
 	}
 	return s.findOrder(ctx, order.ID)
 }
@@ -153,12 +172,13 @@ func (s *OrderService) Update(ctx context.Context, input UpdateOrderInput) (*dom
 type PublicOrder struct {
 	ID              uuid.UUID                  `json:"id"`
 	Status          domain.OrderStatus         `json:"status"`
+	StatusCode      int                        `json:"status_code"`
 	Items           []PublicOrderItem          `json:"items"`
 	ManagerPhone    *string                    `json:"manager_phone"`
 	FulfillmentType domain.FulfillmentType     `json:"fulfillment_type"`
 	Address         string                     `json:"address"`
 	DueDate         *time.Time                 `json:"due_date"`
-	TotalPrice      int64                      `json:"total_price"`
+	TotalPrice      float64                    `json:"total_price"`
 	Currency        string                     `json:"currency"`
 	PaymentStatus   domain.PaymentStatus       `json:"payment_status"`
 	StatusHistory   []PublicOrderStatusHistory `json:"status_history"`
@@ -172,8 +192,8 @@ type PublicOrderItem struct {
 	TechnicalDocURL string                 `json:"technical_doc_url"`
 	Options         domain.SelectedOptions `json:"options"`
 	Quantity        int                    `json:"quantity"`
-	UnitPrice       int64                  `json:"unit_price"`
-	TotalPrice      int64                  `json:"total_price"`
+	UnitPrice       float64                `json:"unit_price"`
+	TotalPrice      float64                `json:"total_price"`
 }
 
 // PublicOrderStatusHistory — событие статуса без автора.
@@ -234,6 +254,7 @@ func (s *OrderService) GetPublic(ctx context.Context, token string) (*PublicOrde
 	return &PublicOrder{
 		ID:              order.ID,
 		Status:          order.Status,
+		StatusCode:      order.Status.Code(),
 		Items:           items,
 		ManagerPhone:    managerPhone,
 		FulfillmentType: order.FulfillmentType,

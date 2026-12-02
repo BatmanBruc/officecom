@@ -30,7 +30,11 @@ services:
       DATABASE_URL: postgres://officecom:officecom@db:5432/officecom?sslmode=disable
       JWT_SECRET: dev-only-secret-change-me-please-32-chars
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:5175}
-      CORS_ORIGINS: http://localhost:5173,http://127.0.0.1:5173,http://localhost:5175,http://127.0.0.1:5175,http://localhost,https://localhost
+      CORS_ORIGINS: http://77.34.74.118:5557,http://77.34.74.118:5556,http://localhost:5173,http://127.0.0.1:5173,http://localhost:5175,http://127.0.0.1:5175,http://localhost,https://localhost
+      UPLOAD_ORDERS_URL: http://host.docker.internal:8282/uploadOrders
+      UPLOAD_INTERVAL: 30s
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - "8080:8080"
     depends_on:

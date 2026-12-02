@@ -43,6 +43,7 @@ go run ./cmd/api
 Проверка:
 
 ```bash
+curl http://localhost:8080/health
 curl http://localhost:8080/healthz
 curl http://localhost:8080/readyz
 ```
@@ -82,6 +83,43 @@ docker compose restart
 | Frontend (Docker) | http://localhost:5175 |
 | Backend API | http://localhost:8080 |
 | PostgreSQL | localhost:5432 |
+
+## Импорт заказов
+
+API-контейнер каждые 30 секунд забирает JSON с внешнего сервера:
+
+```text
+http://host.docker.internal:8282/uploadOrders
+```
+
+Внутри Docker `host.docker.internal` указывает на компьютер с запущенным
+источником. Локальный backend по умолчанию использует
+`http://localhost:8282/uploadOrders`. Адрес и период задаются через
+`UPLOAD_ORDERS_URL` и `UPLOAD_INTERVAL`.
+
+Ожидаемый JSON (можно вернуть как один объект заказа, так и массив
+`orders` — импортёр поддерживает оба варианта):
+
+```json
+{
+  "id": "0000271-20220810",
+  "number": "0000271",
+  "created_at": "2022-08-10T00:00:00+10:00",
+  "client": "Василега Александр Валерьевич",
+  "client_phone": null,
+  "status_code": 9,
+  "master": "master",
+  "equipment": [
+    {
+      "name": "МФУ",
+      "model": "PANASONIK MB 2000",
+      "serial_number": null,
+      "barcode": "0000271",
+      "comment": null
+    }
+  ]
+}
+```
 
 ## Роли
 

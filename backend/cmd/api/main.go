@@ -14,6 +14,7 @@ import (
 	"officecom/backend/internal/config"
 	"officecom/backend/internal/database"
 	"officecom/backend/internal/httpapi/router"
+	"officecom/backend/internal/importer"
 	"officecom/backend/internal/logging"
 	"officecom/backend/internal/repository"
 	"officecom/backend/internal/service"
@@ -50,8 +51,17 @@ func run() error {
 		repos.Users,
 		repos.Services,
 		repos.Competencies,
+		repos.ClientEquipment,
 	)
 	catalogService := service.NewCatalogService(repos.Services)
+	productService := service.NewProductService(repos.Products)
+	actionService := service.NewActionService(repos.Actions)
+	equipmentService := service.NewEquipmentService(repos.EquipmentTypes, repos.Equipment)
+	clientEquipmentService := service.NewClientEquipmentService(
+		repos.ClientEquipment,
+		repos.Equipment,
+		repos.Users,
+	)
 	tokens := auth.NewManager(cfg.JWTSecret, cfg.AccessTokenTTL)
 	userService := service.NewUserService(
 		tokens,
@@ -71,15 +81,22 @@ func run() error {
 	)
 	go tokenCleaner.Run(ctx)
 
+	uploadImporter := importer.New(db, cfg.UploadOrdersURL, cfg.UploadInterval, log)
+	go uploadImporter.Run(ctx)
+
 	srv := &http.Server{
 		Addr: cfg.HTTPAddr,
 		Handler: router.New(cfg, db, log, router.Dependencies{
-			Auth:           tokens,
-			AuthService:    userService,
-			UserManagement: userService,
-			Catalog:        catalogService,
-			Orders:         orderService,
-			OrderClaim:     orderService,
+			Auth:            tokens,
+			AuthService:     userService,
+			UserManagement:  userService,
+			Catalog:         catalogService,
+			Orders:          orderService,
+			OrderClaim:      orderService,
+			Products:        productService,
+			Actions:         actionService,
+			Equipment:       equipmentService,
+			ClientEquipment: clientEquipmentService,
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,

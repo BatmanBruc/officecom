@@ -1,13 +1,22 @@
 import type { Service } from '@/types'
 import { http } from './client'
 
-export type ServiceWritePayload = Pick<
-  Service,
-  'name' | 'slug' | 'description' | 'technical_doc_url' | 'base_price' | 'currency' | 'is_active' | 'sort_order'
-> & {
-  /** Схема опций услуги (JSONB), если её нужно изменить. */
-  options?: Service['options']
-}
+export type ServiceWritePayload = Pick<Service, 'name' | 'slug'> &
+  Partial<
+    Pick<
+      Service,
+      | 'description'
+      | 'technical_doc_url'
+      | 'base_price'
+      | 'without_price'
+      | 'currency'
+      | 'is_active'
+      | 'sort_order'
+    >
+  > & {
+    /** Схема опций услуги (JSONB), если её нужно изменить. */
+    options?: Service['options']
+  }
 
 export interface ServiceListParams {
   search?: string

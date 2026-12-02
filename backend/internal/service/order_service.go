@@ -24,9 +24,11 @@ const (
 
 // CreateOrderItemInput — одна позиция создаваемого заказа.
 type CreateOrderItemInput struct {
-	ServiceID uuid.UUID
-	Options   map[string]string
-	Quantity  int
+	ServiceID         uuid.UUID
+	ClientEquipmentID *uint64
+	Comment           string
+	Options           map[string]string
+	Quantity          int
 }
 
 // CreateOrderInput — входные данные создания заказа.
@@ -37,6 +39,7 @@ type CreateOrderInput struct {
 	ClientID   *uuid.UUID
 	EngineerID *uuid.UUID
 	Items      []CreateOrderItemInput
+	Equipment  []OrderEquipmentInput
 
 	ContactName     string
 	ContactPhone    string
@@ -46,6 +49,49 @@ type CreateOrderInput struct {
 	IsAsap          bool
 	DueDate         *time.Time
 	PaymentMethod   domain.PaymentMethod
+}
+
+// OrderEquipmentInput — оборудование клиента, переданное по заказу.
+type OrderEquipmentInput struct {
+	Name         string
+	Model        string
+	Barcode      string
+	SerialNumber string
+	Comment      string
+}
+
+func buildEquipment(inputs []OrderEquipmentInput) ([]domain.OrderEquipment, error) {
+	equipment := make([]domain.OrderEquipment, 0, len(inputs))
+	for _, input := range inputs {
+		name := strings.TrimSpace(input.Name)
+		model := strings.TrimSpace(input.Model)
+		barcode := strings.TrimSpace(input.Barcode)
+		serial := strings.TrimSpace(input.SerialNumber)
+		comment := strings.TrimSpace(input.Comment)
+		if name == "" || len(name) > 200 {
+			return nil, invalid("название оборудования обязательно и не должно превышать 200 символов")
+		}
+		if len(model) > 200 {
+			return nil, invalid("модель оборудования не должна превышать 200 символов")
+		}
+		if barcode == "" || len(barcode) > 200 {
+			return nil, invalid("штрихкод обязателен и не должен превышать 200 символов")
+		}
+		if len(serial) > 200 {
+			return nil, invalid("серийный номер не должен превышать 200 символов")
+		}
+		if len(comment) > 500 {
+			return nil, invalid("комментарий к оборудованию слишком длинный")
+		}
+		equipment = append(equipment, domain.OrderEquipment{
+			Name:         name,
+			Model:        model,
+			Barcode:      barcode,
+			SerialNumber: serial,
+			Comment:      comment,
+		})
+	}
+	return equipment, nil
 }
 
 // ListOrdersInput — параметры списка заказов.
@@ -58,15 +104,19 @@ type ListOrdersInput struct {
 	EngineerID *uuid.UUID
 	ServiceID  *uuid.UUID
 	IsAsap     *bool
+	Search     string
+	DateFrom   *time.Time
+	DateTo     *time.Time
 	Page       repository.Page
 }
 
 // OrderService — бизнес-логика заказов.
 type OrderService struct {
-	orders       repository.OrderRepository
-	users        repository.UserRepository
-	services     repository.ServiceRepository
-	competencies repository.CompetencyRepository
+	orders          repository.OrderRepository
+	users           repository.UserRepository
+	services        repository.ServiceRepository
+	competencies    repository.CompetencyRepository
+	clientEquipment repository.ClientEquipmentRepository
 }
 
 // NewOrderService создаёт сервис заказов.
@@ -75,13 +125,18 @@ func NewOrderService(
 	users repository.UserRepository,
 	services repository.ServiceRepository,
 	competencies repository.CompetencyRepository,
+	clientEquipment ...repository.ClientEquipmentRepository,
 ) *OrderService {
-	return &OrderService{
+	service := &OrderService{
 		orders:       orders,
 		users:        users,
 		services:     services,
 		competencies: competencies,
 	}
+	if len(clientEquipment) > 0 {
+		service.clientEquipment = clientEquipment[0]
+	}
+	return service
 }
 
 // Create создаёт заказ-корзину, проверяет опции и считает цены.
@@ -146,13 +201,19 @@ func (s *OrderService) Create(ctx context.Context, input CreateOrderInput) (*dom
 		order.DueDate = &due
 	}
 
-	items, total, currency, err := s.buildItems(ctx, order.ID, input.Items)
+	items, total, currency, err := s.buildItems(ctx, order.ID, clientID, input.Items)
 	if err != nil {
 		return nil, err
 	}
 	order.Items = items
 	order.TotalPrice = total
 	order.Currency = currency
+
+	equipment, err := buildEquipment(input.Equipment)
+	if err != nil {
+		return nil, err
+	}
+	order.Equipment = equipment
 
 	if order.EngineerID != nil {
 		if input.ActorRole == domain.RoleClient {
@@ -199,6 +260,9 @@ func (s *OrderService) List(ctx context.Context, input ListOrdersInput) ([]domai
 		Status:    input.Status,
 		ServiceID: input.ServiceID,
 		IsAsap:    input.IsAsap,
+		Search:    input.Search,
+		DateFrom:  input.DateFrom,
+		DateTo:    input.DateTo,
 		Page:      input.Page,
 	}
 
@@ -272,7 +336,7 @@ func (s *OrderService) Take(ctx context.Context, actorID uuid.UUID, role domain.
 	}
 
 	order.EngineerID = &actorID
-	order.Status = domain.OrderStatusInProgress
+	order.Status = domain.OrderStatusInWork
 	history := s.history(order.ID, actorID, order.Status, "Заказ взят в работу")
 
 	if err := s.orders.UpdateWithHistory(ctx, order, history); err != nil {
@@ -333,6 +397,110 @@ func (s *OrderService) CompleteItem(
 	item.WorkDone = workDone
 	item.CompletedAt = &now
 	if err := s.orders.UpdateItem(ctx, item); err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	return s.findOrder(ctx, order.ID)
+}
+
+// UpdateItemPrice повышает стоимость услуги в ходе работы.
+func (s *OrderService) UpdateItemPrice(
+	ctx context.Context,
+	actorID uuid.UUID,
+	role domain.Role,
+	orderID, itemID uuid.UUID,
+	newPrice float64,
+	comment string,
+) (*domain.Order, error) {
+	if role != domain.RoleEngineer && role != domain.RoleManager && role != domain.RoleAdmin {
+		return nil, fmt.Errorf("%w: менять цену может инженер, менеджер или администратор", ErrForbidden)
+	}
+
+	order, err := s.findOrder(ctx, orderID)
+	if err != nil {
+		return nil, err
+	}
+	if role == domain.RoleEngineer {
+		if order.Status != domain.OrderStatusInProgress {
+			return nil, conflict("менять цену можно только в заказе, который в работе")
+		}
+		if order.EngineerID == nil || *order.EngineerID != actorID {
+			return nil, fmt.Errorf("%w: заказ назначен другому инженеру", ErrForbidden)
+		}
+	}
+
+	var item *domain.OrderItem
+	for index := range order.Items {
+		if order.Items[index].ID == itemID {
+			item = &order.Items[index]
+			break
+		}
+	}
+	if item == nil {
+		return nil, fmt.Errorf("%w: услуга не найдена в заказе", ErrNotFound)
+	}
+	if newPrice <= item.UnitPrice {
+		return nil, invalid("новая цена должна быть выше текущей")
+	}
+	if item.InitialUnitPrice <= 0 {
+		item.InitialUnitPrice = item.UnitPrice
+	}
+
+	comment = strings.TrimSpace(comment)
+	if len(comment) > maxCommentLength {
+		return nil, invalid("комментарий к изменению цены слишком длинный")
+	}
+
+	now := time.Now().UTC()
+	item.UnitPrice = newPrice
+	item.PriceAdjustmentComment = comment
+	item.PriceAdjustedAt = &now
+	item.RecalculateTotal()
+	order.RecalculateTotal()
+
+	if err := s.orders.UpdateItemPrice(ctx, item, order.TotalPrice); err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	return s.findOrder(ctx, order.ID)
+}
+
+// SetStatus вручную меняет статус заказа (менеджер/администратор).
+func (s *OrderService) SetStatus(
+	ctx context.Context,
+	actorID uuid.UUID,
+	role domain.Role,
+	orderID uuid.UUID,
+	status domain.OrderStatus,
+	comment string,
+) (*domain.Order, error) {
+	if role != domain.RoleManager && role != domain.RoleAdmin {
+		return nil, fmt.Errorf("%w: менять статус может менеджер или администратор", ErrForbidden)
+	}
+	if !status.Valid() {
+		return nil, invalid("неподдерживаемый статус %q", status)
+	}
+
+	order, err := s.findOrder(ctx, orderID)
+	if err != nil {
+		return nil, err
+	}
+	if order.Status == status {
+		return order, nil
+	}
+	if !order.Status.CanTransitionTo(status) {
+		return nil, conflict("нельзя перейти из статуса %q в %q", order.Status, status)
+	}
+
+	order.Status = status
+	comment = strings.TrimSpace(comment)
+	if comment == "" {
+		comment = fmt.Sprintf("Статус: %d · %s", status.Code(), status.Label())
+	}
+	if len(comment) > maxCommentLength {
+		return nil, invalid("комментарий слишком длинный")
+	}
+
+	history := s.history(order.ID, actorID, status, comment)
+	if err := s.orders.UpdateWithHistory(ctx, order, history); err != nil {
 		return nil, mapRepositoryError(err)
 	}
 	return s.findOrder(ctx, order.ID)
@@ -405,7 +573,7 @@ func (s *OrderService) Complete(
 		return nil, fmt.Errorf("%w: заказ назначен другому инженеру", ErrForbidden)
 	}
 
-	order.Status = domain.OrderStatusCompleted
+	order.Status = domain.OrderStatusReady
 	comment = strings.TrimSpace(comment)
 	if comment == "" {
 		comment = "Заказ завершён"
@@ -452,7 +620,7 @@ func (s *OrderService) Cancel(
 		}
 	}
 
-	order.Status = domain.OrderStatusCanceled
+	order.Status = domain.OrderStatusReturnToClient
 	comment = strings.TrimSpace(comment)
 	if comment == "" {
 		comment = "Заказ отменён"
@@ -612,8 +780,9 @@ func (s *OrderService) resolveParticipants(
 func (s *OrderService) buildItems(
 	ctx context.Context,
 	orderID uuid.UUID,
+	clientID *uuid.UUID,
 	inputs []CreateOrderItemInput,
-) ([]domain.OrderItem, int64, string, error) {
+) ([]domain.OrderItem, float64, string, error) {
 	if len(inputs) == 0 {
 		return nil, 0, "", invalid("заказ должен содержать хотя бы одну услугу")
 	}
@@ -623,7 +792,8 @@ func (s *OrderService) buildItems(
 
 	items := make([]domain.OrderItem, 0, len(inputs))
 	serviceCache := make(map[uuid.UUID]*domain.Service, len(inputs))
-	var total int64
+	equipmentSeen := make(map[uint64]struct{}, len(inputs))
+	var total float64
 	currency := ""
 
 	for index, input := range inputs {
@@ -655,6 +825,36 @@ func (s *OrderService) buildItems(
 			return nil, 0, "", invalid("цена услуги не может быть отрицательной")
 		}
 
+		var selectedEquipment *domain.ClientEquipment
+		if input.ClientEquipmentID != nil {
+			if s.clientEquipment == nil {
+				return nil, 0, "", invalid("привязка оборудования недоступна")
+			}
+			linked, err := s.clientEquipment.FindByID(ctx, *input.ClientEquipmentID)
+			if err != nil {
+				return nil, 0, "", mapRepositoryError(err)
+			}
+			if clientID != nil && linked.ClientID != nil && *linked.ClientID != *clientID {
+				return nil, 0, "", invalid("оборудование принадлежит другому клиенту")
+			}
+			if _, exists := equipmentSeen[linked.ID]; exists {
+				return nil, 0, "", invalid(
+					"для оборудования %q уже создана задача; измените услугу в существующей задаче",
+					linked.Name,
+				)
+			}
+			equipmentSeen[linked.ID] = struct{}{}
+			selectedEquipment = linked
+		}
+		if isCartridgeService(service) {
+			if selectedEquipment == nil {
+				return nil, 0, "", invalid("для услуги %q выберите картридж клиента", service.Name)
+			}
+			if input.Quantity != 1 {
+				return nil, 0, "", invalid("количество картриджной задачи всегда равно 1")
+			}
+		}
+
 		itemCurrency := service.Currency
 		if itemCurrency == "" {
 			itemCurrency = "RUB"
@@ -669,12 +869,19 @@ func (s *OrderService) buildItems(
 			OrderID:         orderID,
 			ServiceID:       service.ID,
 			ServiceName:     service.Name,
-			TechnicalDocURL: service.TechnicalDocURL,
-			Options:         selected,
-			Quantity:        input.Quantity,
-			UnitPrice:       unitPrice,
-			TotalPrice:      unitPrice * int64(input.Quantity),
-			Position:        index,
+			TechnicalDocURL:  service.TechnicalDocURL,
+			Options:          selected,
+			Quantity:         input.Quantity,
+			Comment:          strings.TrimSpace(input.Comment),
+			UnitPrice:        unitPrice,
+			TotalPrice:       unitPrice * float64(input.Quantity),
+			InitialUnitPrice: unitPrice,
+			Position:         index,
+		}
+		if selectedEquipment != nil {
+			item.ClientEquipmentID = &selectedEquipment.ID
+			item.EquipmentName = selectedEquipment.Name
+			item.EquipmentBarcode = selectedEquipment.Barcode
 		}
 		items = append(items, item)
 		total += item.TotalPrice
@@ -683,10 +890,16 @@ func (s *OrderService) buildItems(
 	return items, total, currency, nil
 }
 
+// isCartridgeService определяет картриджные услуги по slug.
+// Они взаимозаменяемы в рамках одной задачи на оборудование.
+func isCartridgeService(service *domain.Service) bool {
+	return service != nil && strings.HasPrefix(service.Slug, "cartridge-")
+}
+
 func buildSelectedOptions(
 	service *domain.Service,
 	values map[string]string,
-) (domain.SelectedOptions, int64, error) {
+) (domain.SelectedOptions, float64, error) {
 	definitions := make(map[string]domain.ServiceOption, len(service.Options))
 	for _, option := range service.Options {
 		definitions[option.Key] = option

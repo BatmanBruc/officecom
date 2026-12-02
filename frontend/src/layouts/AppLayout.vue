@@ -18,21 +18,38 @@ const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
 
+// TODO: временно отключены мобильная шапка и нижняя навигация.
+// Вернуть: showMobileNavigation = true и вернуть отступы main в мобильной версии.
+const showMobileNavigation = false
+
 const navItems = computed<NavItem[]>(() => {
   switch (auth.role) {
     case 'manager':
       return [
         { label: 'Заказы', to: '/orders', icon: 'orders' },
         { label: 'Каталог', to: '/catalog', icon: 'catalog' },
+        { label: 'Оборудование', to: '/equipment', icon: 'catalog' },
+        { label: 'Склад', to: '/warehouse', icon: 'catalog' },
+        { label: 'Типы оборудования', to: '/equipment-types', icon: 'catalog' },
+        { label: 'Товары', to: '/products', icon: 'catalog' },
         { label: 'Команда', to: '/team', icon: 'team' },
         { label: 'Пользователи', to: '/users', icon: 'user' },
       ]
     case 'engineer':
-      return [{ label: 'Задачи', to: '/orders', icon: 'orders' }]
+      return [
+        { label: 'Задачи', to: '/orders', icon: 'orders' },
+        { label: 'Оборудование', to: '/equipment', icon: 'catalog' },
+        { label: 'Склад', to: '/warehouse', icon: 'catalog' },
+        { label: 'Товары', to: '/products', icon: 'catalog' },
+      ]
     case 'admin':
       return [
         { label: 'Заказы', to: '/orders', icon: 'orders' },
         { label: 'Каталог', to: '/catalog', icon: 'catalog' },
+        { label: 'Оборудование', to: '/equipment', icon: 'catalog' },
+        { label: 'Склад', to: '/warehouse', icon: 'catalog' },
+        { label: 'Типы оборудования', to: '/equipment-types', icon: 'catalog' },
+        { label: 'Товары', to: '/products', icon: 'catalog' },
         { label: 'Команда', to: '/team', icon: 'team' },
         { label: 'Пользователи', to: '/users', icon: 'shield' },
       ]
@@ -123,8 +140,9 @@ async function onLogout(): Promise<void> {
       </div>
     </aside>
 
-    <!-- Мобильная шапка -->
+    <!-- TODO: временно скрыта мобильная шапка -->
     <header
+      v-if="showMobileNavigation"
       class="sticky top-0 z-20 flex h-16 items-center justify-between border-b border-slate-200 bg-white/90 px-4 backdrop-blur lg:hidden"
     >
       <AppBrand />
@@ -139,16 +157,17 @@ async function onLogout(): Promise<void> {
       </div>
     </header>
 
-    <div class="lg:pl-64">
+    <div class="lg:pl-64 pt-4">
       <main
-        class="mx-auto w-full max-w-6xl px-4 pb-safe-nav pt-6 sm:px-6 lg:px-8 lg:pb-12 lg:pt-10"
+        class="mx-auto w-full max-w-6xl px-4 pb-0 pt-0 sm:px-6 lg:px-8 lg:pb-12 lg:pt-10"
       >
         <slot />
       </main>
     </div>
 
-    <!-- Мобильная нижняя навигация -->
+    <!-- TODO: временно скрыта нижняя мобильная навигация -->
     <nav
+      v-if="showMobileNavigation"
       class="safe-bottom fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur lg:hidden"
       aria-label="Нижняя навигация"
     >

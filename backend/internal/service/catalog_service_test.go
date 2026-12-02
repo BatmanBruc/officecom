@@ -139,7 +139,7 @@ func TestCatalogUpdate(t *testing.T) {
 	}
 
 	newName := "Заправка картриджа"
-	newPrice := int64(120000)
+	newPrice := float64(120000)
 	newOptions := validServiceOptions()
 	updated, err := catalog.UpdateService(context.Background(), service.UpdateServiceInput{
 		ActorRole: domain.RoleManager,

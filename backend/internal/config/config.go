@@ -35,6 +35,10 @@ type Config struct {
 	// 0 отключает фоновую очистку.
 	TokenCleanupInterval time.Duration
 
+	// UploadOrdersURL и UploadInterval — импорт заказов с внешнего HTTP-сервера.
+	UploadOrdersURL string
+	UploadInterval  time.Duration
+
 	// PublicBaseURL — адрес фронтенда для формирования публичных ссылок.
 	PublicBaseURL string
 
@@ -56,6 +60,8 @@ func Load() (*Config, error) {
 		RefreshTokenTTL:      duration("JWT_REFRESH_TTL", 30*24*time.Hour),
 		PasswordResetTTL:     duration("PASSWORD_RESET_TTL", time.Hour),
 		TokenCleanupInterval: duration("TOKEN_CLEANUP_INTERVAL", time.Hour),
+		UploadOrdersURL:      env("UPLOAD_ORDERS_URL", "http://localhost:8282/uploadOrders"),
+		UploadInterval:       duration("UPLOAD_INTERVAL", 30*time.Second),
 		PublicBaseURL:        strings.TrimRight(env("PUBLIC_BASE_URL", "http://localhost:5173"), "/"),
 		LogLevel:             logLevel(env("LOG_LEVEL", "info")),
 	}

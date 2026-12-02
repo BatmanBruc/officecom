@@ -1,0 +1,283 @@
+package importer
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+
+	"officecom/backend/internal/domain"
+)
+
+// Importer периодически забирает заказы с внешнего HTTP-сервера.
+type Importer struct {
+	db       *gorm.DB
+	url      string
+	interval time.Duration
+	client   *http.Client
+	log      *slog.Logger
+}
+
+// New создаёт импортёр HTTP-источника заказов.
+func New(db *gorm.DB, url string, interval time.Duration, log *slog.Logger) *Importer {
+	if log == nil {
+		log = slog.Default()
+	}
+	if interval <= 0 {
+		interval = 30 * time.Second
+	}
+	return &Importer{
+		db:       db,
+		url:      strings.TrimSpace(url),
+		interval: interval,
+		client:   &http.Client{Timeout: 15 * time.Second},
+		log:      log,
+	}
+}
+
+// Run выполняет первый импорт и затем повторяет его по таймеру.
+func (i *Importer) Run(ctx context.Context) {
+	i.importOnce(ctx)
+
+	ticker := time.NewTicker(i.interval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			i.importOnce(ctx)
+		}
+	}
+}
+
+type orderPayload struct {
+	ID          string             `json:"id"`
+	Number      string             `json:"number"`
+	CreatedAt   time.Time          `json:"created_at"`
+	Client      string             `json:"client"`
+	ClientPhone string             `json:"client_phone"`
+	StatusCode  int                `json:"status_code"`
+	Master      string             `json:"master"`
+	Equipment   []equipmentPayload `json:"equipment"`
+}
+
+type equipmentPayload struct {
+	Name         string `json:"name"`
+	Model        string `json:"model"`
+	SerialNumber string `json:"serial_number"`
+	Barcode      string `json:"barcode"`
+	Comment      string `json:"comment"`
+}
+
+func (i *Importer) importOnce(ctx context.Context) {
+	if i.url == "" {
+		i.log.Warn("upload orders url is empty")
+		return
+	}
+
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, i.url, nil)
+	if err != nil {
+		i.log.Warn("upload orders request build failed", "url", i.url, "error", err)
+		return
+	}
+
+	response, err := i.client.Do(request)
+	if err != nil {
+		i.log.Warn("upload orders request failed", "url", i.url, "error", err)
+		return
+	}
+	defer response.Body.Close()
+
+	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
+		i.log.Warn("upload orders bad status", "url", i.url, "status", response.StatusCode)
+		return
+	}
+
+	var raw json.RawMessage
+	decoder := json.NewDecoder(io.LimitReader(response.Body, 10<<20))
+	if err := decoder.Decode(&raw); err != nil {
+		i.log.Warn("upload orders json decode failed", "url", i.url, "error", err)
+		return
+	}
+
+	orders, err := parseOrdersPayload(raw)
+	if err != nil {
+		i.log.Warn("upload orders json shape failed", "url", i.url, "error", err)
+		return
+	}
+
+	imported := 0
+	failed := 0
+	for index, item := range orders {
+		if err := i.upsert(ctx, item); err != nil {
+			failed++
+			i.log.Warn(
+				"upload order import failed",
+				"index", index,
+				"external_id", item.ID,
+				"number", item.Number,
+				"error", err,
+			)
+			continue
+		}
+		imported++
+	}
+
+	if imported > 0 || failed > 0 {
+		i.log.Info("upload orders import completed", "imported", imported, "failed", failed)
+	}
+}
+
+func parseOrdersPayload(raw json.RawMessage) ([]orderPayload, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return nil, fmt.Errorf("пустой ответ")
+	}
+
+	switch trimmed[0] {
+	case '[':
+		var orders []orderPayload
+		if err := json.Unmarshal(trimmed, &orders); err != nil {
+			return nil, err
+		}
+		return orders, nil
+	case '{':
+		var wrapper struct {
+			Orders []orderPayload `json:"orders"`
+		}
+		if err := json.Unmarshal(trimmed, &wrapper); err == nil && wrapper.Orders != nil {
+			return wrapper.Orders, nil
+		}
+
+		// Источник может вернуть один заказ без обёртки.
+		var order orderPayload
+		if err := json.Unmarshal(trimmed, &order); err != nil {
+			return nil, err
+		}
+		if order.ID == "" && order.Number == "" {
+			return nil, fmt.Errorf("не найден заказ в JSON")
+		}
+		return []orderPayload{order}, nil
+	default:
+		return nil, fmt.Errorf("ожидался объект или массив заказов")
+	}
+}
+
+func (i *Importer) upsert(ctx context.Context, item orderPayload) error {
+	externalID := strings.TrimSpace(item.ID)
+	number := strings.TrimSpace(item.Number)
+	if number == "" {
+		number = externalID
+	}
+	if externalID == "" {
+		externalID = number
+	}
+	if externalID == "" {
+		return fmt.Errorf("пустой id")
+	}
+	if strings.TrimSpace(item.Client) == "" {
+		return fmt.Errorf("пустой клиент")
+	}
+	if item.CreatedAt.IsZero() {
+		return fmt.Errorf("не указана дата создания")
+	}
+	status, ok := domain.OrderStatusByCode(item.StatusCode)
+	if !ok {
+		return fmt.Errorf("неизвестный код статуса %d", item.StatusCode)
+	}
+
+	equipment := make([]domain.OrderEquipment, 0, len(item.Equipment))
+	for _, entry := range item.Equipment {
+		name := strings.TrimSpace(entry.Name)
+		if name == "" {
+			return fmt.Errorf("пустое название оборудования")
+		}
+		barcode := strings.TrimSpace(entry.Barcode)
+		if barcode == "" {
+			barcode = externalID
+		}
+		equipment = append(equipment, domain.OrderEquipment{
+			Name:         name,
+			Model:        strings.TrimSpace(entry.Model),
+			SerialNumber: strings.TrimSpace(entry.SerialNumber),
+			Barcode:      barcode,
+			Comment:      strings.TrimSpace(entry.Comment),
+		})
+	}
+
+	return i.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var order domain.Order
+		err := tx.Where("external_id = ?", externalID).First(&order).Error
+		if err != nil && err != gorm.ErrRecordNotFound {
+			return err
+		}
+		if err == gorm.ErrRecordNotFound && number != "" {
+			err = tx.Where("number = ?", number).First(&order).Error
+			if err != nil && err != gorm.ErrRecordNotFound {
+				return err
+			}
+		}
+
+		if err == gorm.ErrRecordNotFound {
+			token, tokenErr := domain.NewPublicToken()
+			if tokenErr != nil {
+				return tokenErr
+			}
+			order = domain.Order{
+				ID:              uuid.New(),
+				ExternalID:      externalID,
+				Number:          number,
+				PublicToken:     token,
+				ContactName:     strings.TrimSpace(item.Client),
+				ContactPhone:    strings.TrimSpace(item.ClientPhone),
+				Master:          strings.TrimSpace(item.Master),
+				FulfillmentType: domain.FulfillmentPickup,
+				Status:          status,
+				PaymentMethod:   domain.PaymentMethodCash,
+				PaymentStatus:   domain.PaymentStatusUnpaid,
+				Currency:        "RUB",
+				CreatedAt:       item.CreatedAt,
+				UpdatedAt:       item.CreatedAt,
+			}
+			if err := tx.
+				Omit("Client", "Manager", "Engineer", "Items", "Equipment", "StatusHistory").
+				Create(&order).
+				Error; err != nil {
+				return err
+			}
+		} else {
+			if err := tx.Model(&order).Updates(map[string]any{
+				"external_id":   externalID,
+				"number":        number,
+				"status":        status,
+				"contact_name":  strings.TrimSpace(item.Client),
+				"contact_phone": strings.TrimSpace(item.ClientPhone),
+				"master":        strings.TrimSpace(item.Master),
+				"created_at":    item.CreatedAt,
+			}).Error; err != nil {
+				return err
+			}
+		}
+
+		if err := tx.Where("order_id = ?", order.ID).Delete(&domain.OrderEquipment{}).Error; err != nil {
+			return err
+		}
+		for index := range equipment {
+			equipment[index].OrderID = order.ID
+			if err := tx.Create(&equipment[index]).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}

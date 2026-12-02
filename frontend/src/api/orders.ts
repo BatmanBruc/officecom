@@ -5,6 +5,7 @@ import type {
   CreateOrderPayload,
   Order,
   OrderListParams,
+  OrderStatus,
   Paginated,
   PublicOrder,
   UpdateOrderPayload,
@@ -37,6 +38,11 @@ export const ordersApi = {
     return data
   },
 
+  async setStatus(id: string, status: OrderStatus, comment = ''): Promise<Order> {
+    const { data } = await http.post<Order>(`/orders/${id}/status`, { status, comment })
+    return data
+  },
+
   async claim(id: string): Promise<Order> {
     const { data } = await http.post<Order>(`/orders/${id}/claim`)
     return data
@@ -60,6 +66,19 @@ export const ordersApi = {
   async completeItem(orderId: string, itemId: string, workDone: string): Promise<Order> {
     const { data } = await http.post<Order>(`/orders/${orderId}/items/${itemId}/complete`, {
       work_done: workDone,
+    })
+    return data
+  },
+
+  async updateItemPrice(
+    orderId: string,
+    itemId: string,
+    price: number,
+    comment = '',
+  ): Promise<Order> {
+    const { data } = await http.patch<Order>(`/orders/${orderId}/items/${itemId}/price`, {
+      price,
+      comment,
     })
     return data
   },
