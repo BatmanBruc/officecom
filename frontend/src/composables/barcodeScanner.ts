@@ -12,6 +12,11 @@ let buffer = ''
 let firstAt = 0
 let lastAt = 0
 
+function isBarcodeField(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false
+  return Boolean(target.closest('[data-barcode-field="true"]'))
+}
+
 function isTerminator(key: string): boolean {
   return key === 'Enter' || key === 'Tab'
 }
@@ -43,6 +48,12 @@ function onKeyDown(event: KeyboardEvent): void {
       const code = buffer.trim()
       reset()
       if (!code) return
+
+      if (isBarcodeField(event.target)) {
+        event.preventDefault()
+        event.stopPropagation()
+        return
+      }
 
       clearActiveInput(event.target)
       event.preventDefault()

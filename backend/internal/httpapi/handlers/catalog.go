@@ -42,6 +42,7 @@ type createServiceRequest struct {
 	BasePrice       float64               `json:"base_price"`
 	WithoutPrice    bool                  `json:"without_price"`
 	Currency        string                `json:"currency"`
+	EquipmentTypeID *uint64               `json:"equipment_type_id"`
 	Options         domain.ServiceOptions `json:"options"`
 	IsActive        *bool                 `json:"is_active"`
 	SortOrder       int                   `json:"sort_order"`
@@ -55,6 +56,7 @@ type updateServiceRequest struct {
 	BasePrice       *float64               `json:"base_price"`
 	WithoutPrice    *bool                  `json:"without_price"`
 	Currency        *string                `json:"currency"`
+	EquipmentTypeID *uint64                `json:"equipment_type_id"`
 	Options         *domain.ServiceOptions `json:"options"`
 	IsActive        *bool                  `json:"is_active"`
 	SortOrder       *int                   `json:"sort_order"`
@@ -172,6 +174,7 @@ func (h *CatalogHandler) Create(c *gin.Context) {
 		BasePrice:       request.BasePrice,
 		WithoutPrice:    request.WithoutPrice,
 		Currency:        request.Currency,
+		EquipmentTypeID: request.EquipmentTypeID,
 		Options:         request.Options,
 		IsActive:        request.IsActive,
 		SortOrder:       request.SortOrder,
@@ -214,6 +217,7 @@ func (h *CatalogHandler) Update(c *gin.Context) {
 		BasePrice:       request.BasePrice,
 		WithoutPrice:    request.WithoutPrice,
 		Currency:        request.Currency,
+		EquipmentTypeID: request.EquipmentTypeID,
 		Options:         request.Options,
 		IsActive:        request.IsActive,
 		SortOrder:       request.SortOrder,

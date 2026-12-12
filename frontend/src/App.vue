@@ -2,11 +2,8 @@
 import { computed, onMounted, onUnmounted } from 'vue'
 import { useRoute } from 'vue-router'
 
-import {
-  installBarcodeScanner,
-  onBarcode,
-  uninstallBarcodeScanner,
-} from '@/composables/barcodeScanner'
+import { installBarcodeScanner, uninstallBarcodeScanner } from '@/composables/barcodeScanner'
+import { installBarcodeContext, uninstallBarcodeContext } from '@/composables/barcodeContext'
 import AppLayout from '@/layouts/AppLayout.vue'
 import AuthLayout from '@/layouts/AuthLayout.vue'
 import BlankLayout from '@/layouts/BlankLayout.vue'
@@ -31,17 +28,16 @@ const antdTheme = {
   },
 }
 
-let unsubscribeBarcode: (() => void) | null = null
-
 onMounted(() => {
   installBarcodeScanner()
-  unsubscribeBarcode = onBarcode((code) => {
-    console.info('[barcode]', code)
+  installBarcodeContext(() => {
+    const name = route.name
+    return typeof name === 'string' ? name : undefined
   })
 })
 
 onUnmounted(() => {
-  unsubscribeBarcode?.()
+  uninstallBarcodeContext()
   uninstallBarcodeScanner()
 })
 </script>

@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"regexp"
@@ -48,14 +49,20 @@ type CreateEquipmentOptionInput struct {
 // EquipmentInput — создание экземпляра.
 type EquipmentInput struct {
 	TypeID     uint64
+	Name       string
 	Barcode    string
+	OwnerType  domain.EquipmentOwnerType
+	SalePrice  float64
 	Attributes map[string]any
 }
 
 // UpdateEquipmentInput — изменение экземпляра.
 type UpdateEquipmentInput struct {
 	TypeID     *uint64
+	Name       *string
 	Barcode    *string
+	OwnerType  *domain.EquipmentOwnerType
+	SalePrice  *float64
 	Attributes *map[string]any
 }
 
@@ -246,6 +253,19 @@ func (s *EquipmentService) CreateEquipment(
 	if barcodeValue != "" {
 		barcode = &barcodeValue
 	}
+	name := strings.TrimSpace(input.Name)
+	if len(name) > 200 {
+		return nil, invalid("наименование оборудования слишком длинное")
+	}
+	if barcode != nil {
+		existing, err := s.equipment.FindByBarcode(ctx, *barcode)
+		if err == nil && existing != nil {
+			return nil, invalid("оборудование со штрихкодом %q уже существует", *barcode)
+		}
+		if err != nil && !errors.Is(err, repository.ErrNotFound) {
+			return nil, mapRepositoryError(err)
+		}
+	}
 	attrs, err := s.validateAttributes(ctx, input.TypeID, input.Attributes)
 	if err != nil {
 		return nil, err
@@ -257,11 +277,33 @@ func (s *EquipmentService) CreateEquipment(
 
 	item := &domain.Equipment{
 		TypeID:     input.TypeID,
+		Name:       name,
 		Barcode:    barcode,
+		OwnerType:  input.OwnerType,
+		SalePrice:  input.SalePrice,
 		Attributes: domain.JSONB(raw),
+	}
+	if item.SalePrice < 0 {
+		return nil, invalid("цена продажи не может быть отрицательной")
+	}
+	if item.OwnerType == "" {
+		item.OwnerType = domain.EquipmentOwnerCompany
+	}
+	if !item.OwnerType.Valid() {
+		return nil, invalid("владелец оборудования должен быть client или company")
 	}
 	if err := s.equipment.Create(ctx, item); err != nil {
 		return nil, mapRepositoryError(err)
+	}
+	if item.Name == "" {
+		equipmentType, err := s.types.FindTypeByID(ctx, item.TypeID)
+		if err != nil {
+			return nil, mapRepositoryError(err)
+		}
+		item.Name = fmt.Sprintf("%s#%d", equipmentType.Name, item.ID)
+		if err := s.equipment.Update(ctx, item); err != nil {
+			return nil, mapRepositoryError(err)
+		}
 	}
 	return s.equipment.FindByID(ctx, item.ID)
 }
@@ -284,13 +326,46 @@ func (s *EquipmentService) UpdateEquipment(
 	if input.TypeID != nil {
 		typeID = *input.TypeID
 	}
+	if input.Name != nil {
+		name := strings.TrimSpace(*input.Name)
+		if len(name) > 200 {
+			return nil, invalid("наименование оборудования слишком длинное")
+		}
+		item.Name = name
+	}
 	if input.Barcode != nil {
 		barcode := strings.TrimSpace(*input.Barcode)
 		if barcode == "" {
 			item.Barcode = nil
 		} else {
+			existing, err := s.equipment.FindByBarcode(ctx, barcode)
+			if err == nil && existing != nil && existing.ID != id {
+				return nil, invalid("оборудование со штрихкодом %q уже существует", barcode)
+			}
+			if err != nil && !errors.Is(err, repository.ErrNotFound) {
+				return nil, mapRepositoryError(err)
+			}
 			item.Barcode = &barcode
 		}
+	}
+	if input.OwnerType != nil {
+		if !input.OwnerType.Valid() {
+			return nil, invalid("владелец оборудования должен быть client или company")
+		}
+		item.OwnerType = *input.OwnerType
+	}
+	if input.SalePrice != nil {
+		if *input.SalePrice < 0 {
+			return nil, invalid("цена продажи не может быть отрицательной")
+		}
+		item.SalePrice = *input.SalePrice
+	}
+	if item.Name == "" {
+		equipmentType, err := s.types.FindTypeByID(ctx, typeID)
+		if err != nil {
+			return nil, mapRepositoryError(err)
+		}
+		item.Name = fmt.Sprintf("%s#%d", equipmentType.Name, item.ID)
 	}
 
 	attrs := decodeAttributes(item.Attributes)

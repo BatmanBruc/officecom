@@ -36,15 +36,16 @@ type ServiceFilter struct {
 
 // OrderFilter — фильтр списка заказов.
 type OrderFilter struct {
-	Status     *domain.OrderStatus
-	ClientID   *uuid.UUID
-	EngineerID *uuid.UUID
-	ServiceID  *uuid.UUID
-	IsAsap     *bool
-	Search     string
-	DateFrom   *time.Time
-	DateTo     *time.Time
-	Page       Page
+	Status         *domain.OrderStatus
+	ClientID       *uuid.UUID
+	EngineerID     *uuid.UUID
+	TaskEngineerID *uuid.UUID
+	ServiceID      *uuid.UUID
+	IsAsap         *bool
+	Search         string
+	DateFrom       *time.Time
+	DateTo         *time.Time
+	Page           Page
 }
 
 // NotificationFilter — фильтр уведомлений пользователя.
@@ -71,6 +72,16 @@ type EquipmentFilter struct {
 	TypeID *uint64
 	Search string
 	Page   Page
+}
+
+// TaskFilter — фильтр списка задач.
+type TaskFilter struct {
+	OrderID      *uuid.UUID
+	EngineerID   *uuid.UUID
+	Status       *domain.TaskStatus
+	Search       string
+	HasEquipment bool
+	Page         Page
 }
 
 // ClientEquipmentFilter — фильтр оборудования клиентов.
@@ -100,15 +111,48 @@ type EquipmentRepository interface {
 	Create(ctx context.Context, equipment *domain.Equipment) error
 	Update(ctx context.Context, equipment *domain.Equipment) error
 	FindByID(ctx context.Context, id uint64) (*domain.Equipment, error)
+	FindByBarcode(ctx context.Context, barcode string) (*domain.Equipment, error)
 	List(ctx context.Context, filter EquipmentFilter) ([]domain.Equipment, int64, error)
 }
 
 // ClientEquipmentRepository — доступ к оборудованию клиентов.
 type ClientEquipmentRepository interface {
 	Create(ctx context.Context, item *domain.ClientEquipment) error
+	Update(ctx context.Context, item *domain.ClientEquipment) error
 	FindByID(ctx context.Context, id uint64) (*domain.ClientEquipment, error)
+	FindByBarcode(ctx context.Context, barcode string) (*domain.ClientEquipment, error)
 	List(ctx context.Context, filter ClientEquipmentFilter) ([]domain.ClientEquipment, int64, error)
 	Delete(ctx context.Context, id uint64) error
+}
+
+// TaskRepository — доступ к задачам.
+type TaskRepository interface {
+	Create(ctx context.Context, task *domain.Task) error
+	Update(ctx context.Context, task *domain.Task) error
+	FindByID(ctx context.Context, id uuid.UUID) (*domain.Task, error)
+	List(ctx context.Context, filter TaskFilter) ([]domain.Task, int64, error)
+	CountByOrderEquipment(ctx context.Context, orderID uuid.UUID, equipmentID uint64) (int64, error)
+	CountByOrderEquipmentExcluding(ctx context.Context, orderID uuid.UUID, equipmentID uint64, excludeTaskID uuid.UUID) (int64, error)
+	CountActiveOrdersForEquipment(ctx context.Context, equipmentID uint64, excludeOrderID uuid.UUID) (int64, error)
+	AddServiceHistory(ctx context.Context, history *domain.TaskServiceHistory) error
+	ListServiceHistory(ctx context.Context, taskID uuid.UUID) ([]domain.TaskServiceHistory, error)
+	AddStatusHistory(ctx context.Context, history *domain.TaskStatusHistory) error
+	ListStatusHistory(ctx context.Context, taskID uuid.UUID) ([]domain.TaskStatusHistory, error)
+	Delete(ctx context.Context, id uuid.UUID) error
+}
+
+// TaskTypeRepository — доступ к шаблонам задач.
+type TaskTypeRepository interface {
+	Create(ctx context.Context, taskType *domain.TaskType) error
+	Update(ctx context.Context, taskType *domain.TaskType) error
+	FindByID(ctx context.Context, id uuid.UUID) (*domain.TaskType, error)
+	List(ctx context.Context, activeOnly bool) ([]domain.TaskType, error)
+}
+
+// ProductTypeRepository — доступ к группам товаров.
+type ProductTypeRepository interface {
+	List(ctx context.Context) ([]domain.ProductType, error)
+	FindByID(ctx context.Context, id uint64) (*domain.ProductType, error)
 }
 
 // UserRepository — доступ к пользователям.
@@ -140,9 +184,13 @@ type OrderRepository interface {
 	Create(ctx context.Context, order *domain.Order) error
 	Update(ctx context.Context, order *domain.Order) error
 	UpdateItem(ctx context.Context, item *domain.OrderItem) error
-	UpdateItemPrice(ctx context.Context, item *domain.OrderItem, orderTotal float64) error
-	UpdateItemService(ctx context.Context, item *domain.OrderItem, orderTotal float64) error
+	UpdateItemPrice(ctx context.Context, item *domain.OrderItem) error
 	UpdateEquipment(ctx context.Context, order *domain.Order) error
+	AddEquipment(ctx context.Context, equipment *domain.OrderEquipment) error
+	AddProduct(ctx context.Context, product *domain.OrderProduct) error
+	FindProduct(ctx context.Context, orderID, productID uuid.UUID) (*domain.OrderProduct, error)
+	DeleteProduct(ctx context.Context, product *domain.OrderProduct) error
+	RecalculateTotal(ctx context.Context, orderID uuid.UUID) error
 	UpdateWithItems(ctx context.Context, order *domain.Order) error
 	UpdateWithHistory(ctx context.Context, order *domain.Order, history *domain.OrderStatusHistory) error
 	FindByID(ctx context.Context, id uuid.UUID) (*domain.Order, error)

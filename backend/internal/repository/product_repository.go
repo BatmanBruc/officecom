@@ -28,7 +28,10 @@ func (r *productRepository) Update(ctx context.Context, product *domain.Product)
 
 func (r *productRepository) FindByID(ctx context.Context, id uuid.UUID) (*domain.Product, error) {
 	var product domain.Product
-	if err := r.db.WithContext(ctx).First(&product, "id = ?", id).Error; err != nil {
+	if err := r.db.WithContext(ctx).
+		Preload("ProductType").
+		First(&product, "id = ?", id).
+		Error; err != nil {
 		return nil, wrapError("find product by id", err)
 	}
 	return &product, nil
@@ -37,6 +40,7 @@ func (r *productRepository) FindByID(ctx context.Context, id uuid.UUID) (*domain
 func (r *productRepository) FindByBarcode(ctx context.Context, barcode string) (*domain.Product, error) {
 	var product domain.Product
 	err := r.db.WithContext(ctx).
+		Preload("ProductType").
 		Where("barcode = ?", strings.TrimSpace(barcode)).
 		First(&product).
 		Error
@@ -70,6 +74,7 @@ func (r *productRepository) List(
 	limit, offset := filter.Page.normalize()
 	var products []domain.Product
 	if err := base().
+		Preload("ProductType").
 		Order("name ASC, barcode ASC").
 		Limit(limit).
 		Offset(offset).

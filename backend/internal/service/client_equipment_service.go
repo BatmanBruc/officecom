@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/google/uuid"
@@ -36,6 +37,48 @@ func NewClientEquipmentService(
 	return &ClientEquipmentService{items: items, equipment: equipment, users: users}
 }
 
+// UpdateClientEquipmentInput — изменение привязки оборудования к клиенту.
+type UpdateClientEquipmentInput struct {
+	ClientID *uuid.UUID
+}
+
+// Update меняет клиента у существующей привязки.
+func (s *ClientEquipmentService) Update(
+	ctx context.Context,
+	id uint64,
+	input UpdateClientEquipmentInput,
+) (*domain.ClientEquipment, error) {
+	if input.ClientID == nil {
+		return nil, invalid("выберите клиента")
+	}
+	client, err := s.users.FindByID(ctx, *input.ClientID)
+	if err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	if client.Role != domain.RoleClient {
+		return nil, invalid("пользователь не является клиентом")
+	}
+	item, err := s.items.FindByID(ctx, id)
+	if err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	item.ClientID = input.ClientID
+	item.ClientName = ""
+	item.ClientPhone = ""
+	if err := s.items.Update(ctx, item); err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	equipmentItem, err := s.equipment.FindByID(ctx, item.EquipmentID)
+	if err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	equipmentItem.OwnerType = domain.EquipmentOwnerClient
+	if err := s.equipment.Update(ctx, equipmentItem); err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	return s.items.FindByID(ctx, id)
+}
+
 // Create привязывает оборудование к клиенту.
 func (s *ClientEquipmentService) Create(
 	ctx context.Context,
@@ -48,6 +91,13 @@ func (s *ClientEquipmentService) Create(
 	if input.EquipmentID == 0 {
 		return nil, invalid("выберите оборудование")
 	}
+	existing, err := s.items.FindByBarcode(ctx, barcode)
+	if err == nil && existing != nil {
+		return nil, invalid("штрихкод %q уже используется", barcode)
+	}
+	if err != nil && !errors.Is(err, repository.ErrNotFound) {
+		return nil, mapRepositoryError(err)
+	}
 	clientName := strings.TrimSpace(input.ClientName)
 	clientPhone := strings.TrimSpace(input.ClientPhone)
 	if input.ClientID == nil {
@@ -56,8 +106,13 @@ func (s *ClientEquipmentService) Create(
 		}
 	}
 
-	if _, err := s.equipment.FindByID(ctx, input.EquipmentID); err != nil {
+	equipmentItem, err := s.equipment.FindByID(ctx, input.EquipmentID)
+	if err != nil {
 		return nil, mapRepositoryError(err)
+	}
+	name := strings.TrimSpace(input.Name)
+	if name == "" {
+		name = equipmentItem.Name
 	}
 	if input.ClientID != nil {
 		client, err := s.users.FindByID(ctx, *input.ClientID)
@@ -70,7 +125,7 @@ func (s *ClientEquipmentService) Create(
 	}
 
 	item := &domain.ClientEquipment{
-		Name:        strings.TrimSpace(input.Name),
+		Name:        name,
 		Barcode:     barcode,
 		EquipmentID: input.EquipmentID,
 		ClientID:    input.ClientID,
@@ -78,6 +133,10 @@ func (s *ClientEquipmentService) Create(
 		ClientPhone: clientPhone,
 	}
 	if err := s.items.Create(ctx, item); err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	equipmentItem.OwnerType = domain.EquipmentOwnerClient
+	if err := s.equipment.Update(ctx, equipmentItem); err != nil {
 		return nil, mapRepositoryError(err)
 	}
 	return s.items.FindByID(ctx, item.ID)

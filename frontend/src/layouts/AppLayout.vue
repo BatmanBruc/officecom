@@ -27,6 +27,7 @@ const navItems = computed<NavItem[]>(() => {
     case 'manager':
       return [
         { label: 'Заказы', to: '/orders', icon: 'orders' },
+        { label: 'Задачи', to: '/tasks', icon: 'orders' },
         { label: 'Каталог', to: '/catalog', icon: 'catalog' },
         { label: 'Оборудование', to: '/equipment', icon: 'catalog' },
         { label: 'Склад', to: '/warehouse', icon: 'catalog' },
@@ -37,7 +38,8 @@ const navItems = computed<NavItem[]>(() => {
       ]
     case 'engineer':
       return [
-        { label: 'Задачи', to: '/orders', icon: 'orders' },
+        { label: 'Задачи', to: '/tasks', icon: 'orders' },
+        { label: 'Заказы', to: '/orders', icon: 'orders' },
         { label: 'Оборудование', to: '/equipment', icon: 'catalog' },
         { label: 'Склад', to: '/warehouse', icon: 'catalog' },
         { label: 'Товары', to: '/products', icon: 'catalog' },
@@ -45,6 +47,7 @@ const navItems = computed<NavItem[]>(() => {
     case 'admin':
       return [
         { label: 'Заказы', to: '/orders', icon: 'orders' },
+        { label: 'Задачи', to: '/tasks', icon: 'orders' },
         { label: 'Каталог', to: '/catalog', icon: 'catalog' },
         { label: 'Оборудование', to: '/equipment', icon: 'catalog' },
         { label: 'Склад', to: '/warehouse', icon: 'catalog' },

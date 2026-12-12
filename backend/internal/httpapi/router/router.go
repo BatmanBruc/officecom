@@ -29,6 +29,10 @@ type Dependencies struct {
 	Actions         handlers.ActionService
 	Equipment       handlers.EquipmentService
 	ClientEquipment handlers.ClientEquipmentService
+	Tasks           handlers.TaskManagementService
+	TaskTypes       handlers.TaskTypeManagementService
+	ProductTypes    handlers.ProductTypeService
+	Barcodes        handlers.BarcodeService
 }
 
 // New собирает HTTP-роутер на Gin.
@@ -82,6 +86,8 @@ func New(
 	completeOrderHandler := gin.HandlerFunc(handlers.NotImplemented)
 	completeItemHandler := gin.HandlerFunc(handlers.NotImplemented)
 	updateItemPriceHandler := gin.HandlerFunc(handlers.NotImplemented)
+	addOrderProductHandler := gin.HandlerFunc(handlers.NotImplemented)
+	removeOrderProductHandler := gin.HandlerFunc(handlers.NotImplemented)
 	cancelOrderHandler := gin.HandlerFunc(handlers.NotImplemented)
 	confirmPaymentHandler := gin.HandlerFunc(handlers.NotImplemented)
 	publicOrderHandler := gin.HandlerFunc(handlers.NotImplemented)
@@ -97,6 +103,8 @@ func New(
 		completeOrderHandler = orderHandler.Complete
 		completeItemHandler = orderHandler.CompleteItem
 		updateItemPriceHandler = orderHandler.UpdateItemPrice
+		addOrderProductHandler = orderHandler.AddProduct
+		removeOrderProductHandler = orderHandler.RemoveProduct
 		cancelOrderHandler = orderHandler.Cancel
 		confirmPaymentHandler = orderHandler.ConfirmPayment
 		publicOrderHandler = orderHandler.Public
@@ -133,10 +141,14 @@ func New(
 
 	listProductsHandler := gin.HandlerFunc(handlers.NotImplemented)
 	getProductHandler := gin.HandlerFunc(handlers.NotImplemented)
+	generateBarcodeHandler := gin.HandlerFunc(handlers.NotImplemented)
 	if deps.Products != nil {
 		productHandler := handlers.NewProductHandler(deps.Products)
 		listProductsHandler = productHandler.List
 		getProductHandler = productHandler.Get
+	}
+	if deps.Barcodes != nil {
+		generateBarcodeHandler = handlers.NewBarcodeHandler(deps.Barcodes).Generate
 	}
 
 	listActionsHandler := gin.HandlerFunc(handlers.NotImplemented)
@@ -159,6 +171,7 @@ func New(
 	getEquipmentHandler := gin.HandlerFunc(handlers.NotImplemented)
 	updateEquipmentHandler := gin.HandlerFunc(handlers.NotImplemented)
 	createClientEquipmentHandler := gin.HandlerFunc(handlers.NotImplemented)
+	updateClientEquipmentHandler := gin.HandlerFunc(handlers.NotImplemented)
 	listClientEquipmentHandler := gin.HandlerFunc(handlers.NotImplemented)
 	getClientEquipmentHandler := gin.HandlerFunc(handlers.NotImplemented)
 	deleteClientEquipmentHandler := gin.HandlerFunc(handlers.NotImplemented)
@@ -179,9 +192,49 @@ func New(
 	if deps.ClientEquipment != nil {
 		clientEquipmentHandler := handlers.NewClientEquipmentHandler(deps.ClientEquipment)
 		createClientEquipmentHandler = clientEquipmentHandler.Create
+		updateClientEquipmentHandler = clientEquipmentHandler.Update
 		listClientEquipmentHandler = clientEquipmentHandler.List
 		getClientEquipmentHandler = clientEquipmentHandler.Get
 		deleteClientEquipmentHandler = clientEquipmentHandler.Delete
+	}
+
+	createTaskHandler := gin.HandlerFunc(handlers.NotImplemented)
+	listTasksHandler := gin.HandlerFunc(handlers.NotImplemented)
+	getTaskHandler := gin.HandlerFunc(handlers.NotImplemented)
+	updateTaskHandler := gin.HandlerFunc(handlers.NotImplemented)
+	updateTaskCompositionHandler := gin.HandlerFunc(handlers.NotImplemented)
+	changeTaskServiceHandler := gin.HandlerFunc(handlers.NotImplemented)
+	taskHistoryHandler := gin.HandlerFunc(handlers.NotImplemented)
+	taskStatusHistoryHandler := gin.HandlerFunc(handlers.NotImplemented)
+	deleteTaskHandler := gin.HandlerFunc(handlers.NotImplemented)
+	if deps.Tasks != nil {
+		taskHandler := handlers.NewTaskHandler(deps.Tasks)
+		createTaskHandler = taskHandler.Create
+		listTasksHandler = taskHandler.List
+		getTaskHandler = taskHandler.Get
+		updateTaskHandler = taskHandler.Update
+		updateTaskCompositionHandler = taskHandler.UpdateComposition
+		changeTaskServiceHandler = taskHandler.ChangeService
+		taskHistoryHandler = taskHandler.History
+		taskStatusHistoryHandler = taskHandler.StatusHistory
+		deleteTaskHandler = taskHandler.Delete
+	}
+
+	listTaskTypesHandler := gin.HandlerFunc(handlers.NotImplemented)
+	getTaskTypeHandler := gin.HandlerFunc(handlers.NotImplemented)
+	createTaskTypeHandler := gin.HandlerFunc(handlers.NotImplemented)
+	updateTaskTypeHandler := gin.HandlerFunc(handlers.NotImplemented)
+	if deps.TaskTypes != nil {
+		taskTypeHandler := handlers.NewTaskTypeHandler(deps.TaskTypes)
+		listTaskTypesHandler = taskTypeHandler.List
+		getTaskTypeHandler = taskTypeHandler.Get
+		createTaskTypeHandler = taskTypeHandler.Create
+		updateTaskTypeHandler = taskTypeHandler.Update
+	}
+	listProductTypesHandler := gin.HandlerFunc(handlers.NotImplemented)
+	if deps.ProductTypes != nil {
+		productTypeHandler := handlers.NewProductTypeHandler(deps.ProductTypes)
+		listProductTypesHandler = productTypeHandler.List
 	}
 
 	registerHandler := gin.HandlerFunc(handlers.NotImplemented)
@@ -236,6 +289,11 @@ func New(
 				"/products",
 				middleware.RequireRole(domain.RoleEngineer, domain.RoleManager, domain.RoleAdmin),
 				listProductsHandler,
+			)
+			protected.POST(
+				"/barcodes/generate",
+				middleware.RequireRole(domain.RoleEngineer, domain.RoleManager, domain.RoleAdmin),
+				generateBarcodeHandler,
 			)
 			protected.GET(
 				"/products/:productID",
@@ -303,11 +361,79 @@ func New(
 				middleware.RequireRole(domain.RoleEngineer, domain.RoleManager, domain.RoleAdmin),
 				getClientEquipmentHandler,
 			)
+			protected.PATCH(
+				"/client-equipment/:clientEquipmentID",
+				middleware.RequireManager(),
+				updateClientEquipmentHandler,
+			)
 			protected.DELETE(
 				"/client-equipment/:clientEquipmentID",
 				middleware.RequireManager(),
 				deleteClientEquipmentHandler,
 			)
+
+			protected.GET(
+				"/tasks",
+				middleware.RequireRole(domain.RoleEngineer, domain.RoleManager, domain.RoleAdmin),
+				listTasksHandler,
+			)
+			protected.GET(
+				"/tasks/:taskID",
+				middleware.RequireRole(domain.RoleEngineer, domain.RoleManager, domain.RoleAdmin),
+				getTaskHandler,
+			)
+			protected.PATCH(
+				"/tasks/:taskID",
+				middleware.RequireRole(domain.RoleEngineer, domain.RoleManager, domain.RoleAdmin),
+				updateTaskHandler,
+			)
+			protected.PATCH(
+				"/tasks/:taskID/composition",
+				middleware.RequireRole(domain.RoleEngineer, domain.RoleManager, domain.RoleAdmin),
+				updateTaskCompositionHandler,
+			)
+			protected.PATCH(
+				"/tasks/:taskID/service",
+				middleware.RequireRole(domain.RoleEngineer, domain.RoleManager, domain.RoleAdmin),
+				changeTaskServiceHandler,
+			)
+			protected.GET(
+				"/tasks/:taskID/history",
+				middleware.RequireManager(),
+				taskHistoryHandler,
+			)
+			protected.GET(
+				"/tasks/:taskID/status-history",
+				middleware.RequireManager(),
+				taskStatusHistoryHandler,
+			)
+			protected.DELETE(
+				"/tasks/:taskID",
+				middleware.RequireManager(),
+				deleteTaskHandler,
+			)
+
+			protected.GET(
+				"/task-types",
+				middleware.RequireRole(domain.RoleEngineer, domain.RoleManager, domain.RoleAdmin),
+				listTaskTypesHandler,
+			)
+			protected.GET(
+				"/task-types/:taskTypeID",
+				middleware.RequireRole(domain.RoleEngineer, domain.RoleManager, domain.RoleAdmin),
+				getTaskTypeHandler,
+			)
+			protected.POST(
+				"/task-types",
+				middleware.RequireManager(),
+				createTaskTypeHandler,
+			)
+			protected.PATCH(
+				"/task-types/:taskTypeID",
+				middleware.RequireManager(),
+				updateTaskTypeHandler,
+			)
+			protected.GET("/product-types", listProductTypesHandler)
 
 			protected.GET("/notifications", handlers.ListNotifications)
 			protected.GET("/notifications/unread-count", handlers.UnreadNotificationsCount)
@@ -319,6 +445,11 @@ func New(
 				"/orders",
 				middleware.RequireRole(domain.RoleClient, domain.RoleManager, domain.RoleAdmin),
 				createOrderHandler,
+			)
+			protected.POST(
+				"/orders/:orderID/tasks",
+				middleware.RequireManager(),
+				createTaskHandler,
 			)
 			protected.GET("/orders/:orderID", getOrderHandler)
 			protected.POST(
@@ -360,6 +491,16 @@ func New(
 				"/orders/:orderID/items/:itemID/price",
 				middleware.RequireRole(domain.RoleEngineer, domain.RoleManager, domain.RoleAdmin),
 				updateItemPriceHandler,
+			)
+			protected.POST(
+				"/orders/:orderID/products",
+				middleware.RequireRole(domain.RoleEngineer, domain.RoleManager, domain.RoleAdmin),
+				addOrderProductHandler,
+			)
+			protected.DELETE(
+				"/orders/:orderID/products/:productID",
+				middleware.RequireRole(domain.RoleEngineer, domain.RoleManager, domain.RoleAdmin),
+				removeOrderProductHandler,
 			)
 			protected.POST(
 				"/orders/:orderID/cancel",

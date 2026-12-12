@@ -61,6 +61,20 @@ type OrderManagementService interface {
 		newPrice float64,
 		comment string,
 	) (*domain.Order, error)
+	AddProduct(
+		ctx context.Context,
+		actorID uuid.UUID,
+		role domain.Role,
+		orderID, productID uuid.UUID,
+		equipmentID *uint64,
+		quantity int,
+	) (*domain.Order, error)
+	RemoveProduct(
+		ctx context.Context,
+		actorID uuid.UUID,
+		role domain.Role,
+		orderID, orderProductID uuid.UUID,
+	) (*domain.Order, error)
 	Cancel(
 		ctx context.Context,
 		actorID uuid.UUID,
@@ -83,18 +97,20 @@ func NewOrderManagementHandler(orders OrderManagementService) *OrderManagementHa
 }
 
 type createOrderRequest struct {
-	ClientID        *uuid.UUID             `json:"client_id"`
-	EngineerID      *uuid.UUID             `json:"engineer_id"`
-	Items           []createOrderItemInput `json:"items"`
-	Equipment       []orderEquipmentInput  `json:"equipment"`
-	ContactName     string                 `json:"contact_name"`
-	ContactPhone    string                 `json:"contact_phone"`
-	FulfillmentType domain.FulfillmentType `json:"fulfillment_type"`
-	Address         string                 `json:"address"`
-	Comment         string                 `json:"comment"`
-	IsAsap          bool                   `json:"is_asap"`
-	DueDate         *time.Time             `json:"due_date"`
-	PaymentMethod   domain.PaymentMethod   `json:"payment_method"`
+	ClientID        *uuid.UUID                `json:"client_id"`
+	EngineerID      *uuid.UUID                `json:"engineer_id"`
+	Items           []createOrderItemInput    `json:"items"`
+	Tasks           []createTaskRequest       `json:"tasks"`
+	Products        []createOrderProductInput `json:"products"`
+	Equipment       []orderEquipmentInput     `json:"equipment"`
+	ContactName     string                    `json:"contact_name"`
+	ContactPhone    string                    `json:"contact_phone"`
+	FulfillmentType domain.FulfillmentType    `json:"fulfillment_type"`
+	Address         string                    `json:"address"`
+	Comment         string                    `json:"comment"`
+	IsAsap          bool                      `json:"is_asap"`
+	DueDate         *time.Time                `json:"due_date"`
+	PaymentMethod   domain.PaymentMethod      `json:"payment_method"`
 }
 
 type orderEquipmentInput struct {
@@ -106,11 +122,16 @@ type orderEquipmentInput struct {
 }
 
 type createOrderItemInput struct {
-	ServiceID         uuid.UUID         `json:"service_id"`
-	ClientEquipmentID *uint64           `json:"client_equipment_id"`
-	Comment           string            `json:"comment"`
-	Options           map[string]string `json:"options"`
-	Quantity          int               `json:"quantity"`
+	ServiceID uuid.UUID         `json:"service_id"`
+	Comment   string            `json:"comment"`
+	Options   map[string]string `json:"options"`
+	Quantity  int               `json:"quantity"`
+}
+
+type createOrderProductInput struct {
+	ProductID   *uuid.UUID `json:"product_id"`
+	EquipmentID *uint64    `json:"equipment_id"`
+	Quantity    int        `json:"quantity"`
 }
 
 type updateOrderRequest struct {
@@ -146,6 +167,12 @@ type completeOrderItemRequest struct {
 type updateItemPriceRequest struct {
 	Price   float64 `json:"price"`
 	Comment string  `json:"comment"`
+}
+
+type addOrderProductRequest struct {
+	ProductID   *uuid.UUID `json:"product_id"`
+	EquipmentID *uint64    `json:"equipment_id"`
+	Quantity    int        `json:"quantity"`
 }
 
 type cancelOrderRequest struct {
@@ -281,11 +308,10 @@ func (h *OrderManagementHandler) Create(c *gin.Context) {
 	items := make([]service.CreateOrderItemInput, 0, len(request.Items))
 	for _, item := range request.Items {
 		items = append(items, service.CreateOrderItemInput{
-			ServiceID:         item.ServiceID,
-			ClientEquipmentID: item.ClientEquipmentID,
-			Comment:           item.Comment,
-			Options:           item.Options,
-			Quantity:          item.Quantity,
+			ServiceID: item.ServiceID,
+			Comment:   item.Comment,
+			Options:   item.Options,
+			Quantity:  item.Quantity,
 		})
 	}
 	equipment := make([]service.OrderEquipmentInput, 0, len(request.Equipment))
@@ -298,6 +324,41 @@ func (h *OrderManagementHandler) Create(c *gin.Context) {
 			Comment:      item.Comment,
 		})
 	}
+	tasks := make([]service.CreateOrderTaskInput, 0, len(request.Tasks))
+	for _, item := range request.Tasks {
+		serviceSelections := make([]service.TaskServiceSelection, 0, len(item.ServiceSelections))
+		for _, selection := range item.ServiceSelections {
+			serviceSelections = append(serviceSelections, service.TaskServiceSelection{
+				TaskTypeServiceID: selection.TaskTypeServiceID,
+				ServiceID:         selection.ServiceID,
+			})
+		}
+		productSelections := make([]service.TaskProductSelection, 0, len(item.ProductSelections))
+		for _, selection := range item.ProductSelections {
+			productSelections = append(productSelections, service.TaskProductSelection{
+				TaskTypeProductID: selection.TaskTypeProductID,
+				ProductID:         selection.ProductID,
+			})
+		}
+		tasks = append(tasks, service.CreateOrderTaskInput{
+			TaskTypeID:        item.TaskTypeID,
+			EngineerID:        item.EngineerID,
+			EquipmentIDs:      item.EquipmentIDs,
+			ServiceSelections: serviceSelections,
+			ProductSelections: productSelections,
+			Comment:           item.Comment,
+			DueDate:           item.DueDate,
+		})
+	}
+
+	products := make([]service.CreateOrderProductInput, 0, len(request.Products))
+	for _, item := range request.Products {
+		products = append(products, service.CreateOrderProductInput{
+			ProductID:   item.ProductID,
+			EquipmentID: item.EquipmentID,
+			Quantity:    item.Quantity,
+		})
+	}
 
 	order, err := h.orders.Create(c.Request.Context(), service.CreateOrderInput{
 		ActorID:         claims.UserID,
@@ -305,6 +366,8 @@ func (h *OrderManagementHandler) Create(c *gin.Context) {
 		ClientID:        request.ClientID,
 		EngineerID:      request.EngineerID,
 		Items:           items,
+		Tasks:           tasks,
+		Products:        products,
 		Equipment:       equipment,
 		ContactName:     request.ContactName,
 		ContactPhone:    request.ContactPhone,
@@ -381,11 +444,10 @@ func (h *OrderManagementHandler) Update(c *gin.Context) {
 		converted := make([]service.CreateOrderItemInput, 0, len(*request.Items))
 		for _, item := range *request.Items {
 			converted = append(converted, service.CreateOrderItemInput{
-				ServiceID:         item.ServiceID,
-				ClientEquipmentID: item.ClientEquipmentID,
-				Comment:           item.Comment,
-				Options:           item.Options,
-				Quantity:          item.Quantity,
+				ServiceID: item.ServiceID,
+				Comment:   item.Comment,
+				Options:   item.Options,
+				Quantity:  item.Quantity,
 			})
 		}
 		items = &converted
@@ -605,6 +667,62 @@ func (h *OrderManagementHandler) UpdateItemPrice(c *gin.Context) {
 		itemID,
 		request.Price,
 		request.Comment,
+	)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	response.JSON(c, http.StatusOK, order)
+}
+
+// AddProduct — POST /orders/:orderID/products.
+func (h *OrderManagementHandler) AddProduct(c *gin.Context) {
+	claims, ok := middleware.CurrentClaims(c)
+	if !ok {
+		response.Error(c, http.StatusUnauthorized, "unauthorized", "Требуется авторизация")
+		return
+	}
+	orderID, ok := orderIDParam(c)
+	if !ok {
+		return
+	}
+	var request addOrderProductRequest
+	if err := c.ShouldBindJSON(&request); err != nil || (request.ProductID == nil && request.EquipmentID == nil) {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "Укажите product_id или equipment_id")
+		return
+	}
+	productID := uuid.Nil
+	if request.ProductID != nil {
+		productID = *request.ProductID
+	}
+	order, err := h.orders.AddProduct(
+		c.Request.Context(), claims.UserID, claims.Role, orderID, productID, request.EquipmentID, request.Quantity,
+	)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	response.JSON(c, http.StatusCreated, order)
+}
+
+// RemoveProduct — DELETE /orders/:orderID/products/:productID.
+func (h *OrderManagementHandler) RemoveProduct(c *gin.Context) {
+	claims, ok := middleware.CurrentClaims(c)
+	if !ok {
+		response.Error(c, http.StatusUnauthorized, "unauthorized", "Требуется авторизация")
+		return
+	}
+	orderID, ok := orderIDParam(c)
+	if !ok {
+		return
+	}
+	productID, err := uuid.Parse(c.Param("productID"))
+	if err != nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "productID должен быть UUID")
+		return
+	}
+	order, err := h.orders.RemoveProduct(
+		c.Request.Context(), claims.UserID, claims.Role, orderID, productID,
 	)
 	if err != nil {
 		writeServiceError(c, err)

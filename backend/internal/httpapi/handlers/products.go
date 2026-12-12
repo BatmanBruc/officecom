@@ -15,26 +15,30 @@ import (
 )
 
 type productResponse struct {
-	ID           uuid.UUID `json:"id"`
-	Barcode      string    `json:"barcode"`
-	Name         string    `json:"name"`
-	Price        float64   `json:"price"`
-	Manufacturer string    `json:"manufacturer"`
-	Vendor       string    `json:"vendor"`
-	CreatedAt    time.Time `json:"created_at"`
-	UpdatedAt    time.Time `json:"updated_at"`
+	ID            uuid.UUID           `json:"id"`
+	Barcode       string              `json:"barcode"`
+	Name          string              `json:"name"`
+	Price         float64             `json:"price"`
+	Manufacturer  string              `json:"manufacturer"`
+	Vendor        string              `json:"vendor"`
+	ProductTypeID *uint64             `json:"product_type_id,omitempty"`
+	ProductType   *domain.ProductType `json:"product_type,omitempty"`
+	CreatedAt     time.Time           `json:"created_at"`
+	UpdatedAt     time.Time           `json:"updated_at"`
 }
 
 func newProductResponse(product domain.Product) productResponse {
 	return productResponse{
-		ID:           product.ID,
-		Barcode:      product.Barcode,
-		Name:         product.Name,
-		Price:        product.Price,
-		Manufacturer: product.Manufacturer,
-		Vendor:       product.Vendor,
-		CreatedAt:    product.CreatedAt,
-		UpdatedAt:    product.UpdatedAt,
+		ID:            product.ID,
+		Barcode:       product.Barcode,
+		Name:          product.Name,
+		Price:         product.Price,
+		Manufacturer:  product.Manufacturer,
+		Vendor:        product.Vendor,
+		ProductTypeID: product.ProductTypeID,
+		ProductType:   product.ProductType,
+		CreatedAt:     product.CreatedAt,
+		UpdatedAt:     product.UpdatedAt,
 	}
 }
 

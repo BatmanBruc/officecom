@@ -83,6 +83,33 @@ export const ordersApi = {
     return data
   },
 
+  async addProduct(
+    orderId: string,
+    productId: string,
+    quantity: number,
+    equipmentId?: number,
+  ): Promise<Order> {
+    const { data } = await http.post<Order>(`/orders/${orderId}/products`, {
+      product_id: productId,
+      ...(equipmentId ? { equipment_id: equipmentId } : {}),
+      quantity,
+    })
+    return data
+  },
+
+  async addEquipment(orderId: string, equipmentId: number): Promise<Order> {
+    const { data } = await http.post<Order>(`/orders/${orderId}/products`, {
+      equipment_id: equipmentId,
+      quantity: 1,
+    })
+    return data
+  },
+
+  async removeProduct(orderId: string, orderProductId: string): Promise<Order> {
+    const { data } = await http.delete<Order>(`/orders/${orderId}/products/${orderProductId}`)
+    return data
+  },
+
   async cancel(id: string, payload: CancelOrderPayload = {}): Promise<Order> {
     const { data } = await http.post<Order>(`/orders/${id}/cancel`, payload)
     return data

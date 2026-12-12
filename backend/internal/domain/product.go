@@ -17,6 +17,9 @@ type Product struct {
 	Manufacturer string  `gorm:"size:200;index" json:"manufacturer"`
 	Vendor       string  `gorm:"size:200;index" json:"vendor"`
 
+	ProductTypeID *uint64      `gorm:"index" json:"product_type_id,omitempty"`
+	ProductType   *ProductType `gorm:"foreignKey:ProductTypeID;constraint:OnUpdate:CASCADE,OnDelete:SET NULL;" json:"product_type,omitempty"`
+
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 }

@@ -24,11 +24,21 @@ const (
 
 // CreateOrderItemInput — одна позиция создаваемого заказа.
 type CreateOrderItemInput struct {
-	ServiceID         uuid.UUID
-	ClientEquipmentID *uint64
+	ServiceID uuid.UUID
+	Comment   string
+	Options   map[string]string
+	Quantity  int
+}
+
+// CreateOrderTaskInput — задача, создаваемая вместе с заказом.
+type CreateOrderTaskInput struct {
+	TaskTypeID        uuid.UUID
+	EngineerID        *uuid.UUID
+	EquipmentIDs      []uint64
+	ServiceSelections []TaskServiceSelection
+	ProductSelections []TaskProductSelection
 	Comment           string
-	Options           map[string]string
-	Quantity          int
+	DueDate           *time.Time
 }
 
 // CreateOrderInput — входные данные создания заказа.
@@ -39,6 +49,8 @@ type CreateOrderInput struct {
 	ClientID   *uuid.UUID
 	EngineerID *uuid.UUID
 	Items      []CreateOrderItemInput
+	Tasks      []CreateOrderTaskInput
+	Products   []CreateOrderProductInput
 	Equipment  []OrderEquipmentInput
 
 	ContactName     string
@@ -49,6 +61,13 @@ type CreateOrderInput struct {
 	IsAsap          bool
 	DueDate         *time.Time
 	PaymentMethod   domain.PaymentMethod
+}
+
+// CreateOrderProductInput — товар, добавляемый вместе с заказом.
+type CreateOrderProductInput struct {
+	ProductID   *uuid.UUID
+	EquipmentID *uint64
+	Quantity    int
 }
 
 // OrderEquipmentInput — оборудование клиента, переданное по заказу.
@@ -112,11 +131,14 @@ type ListOrdersInput struct {
 
 // OrderService — бизнес-логика заказов.
 type OrderService struct {
-	orders          repository.OrderRepository
-	users           repository.UserRepository
-	services        repository.ServiceRepository
-	competencies    repository.CompetencyRepository
-	clientEquipment repository.ClientEquipmentRepository
+	orders       repository.OrderRepository
+	users        repository.UserRepository
+	services     repository.ServiceRepository
+	products     repository.ProductRepository
+	equipment    repository.EquipmentRepository
+	clientItems  repository.ClientEquipmentRepository
+	competencies repository.CompetencyRepository
+	taskManager  *TaskManagement
 }
 
 // NewOrderService создаёт сервис заказов.
@@ -125,18 +147,34 @@ func NewOrderService(
 	users repository.UserRepository,
 	services repository.ServiceRepository,
 	competencies repository.CompetencyRepository,
-	clientEquipment ...repository.ClientEquipmentRepository,
+	taskManager ...*TaskManagement,
 ) *OrderService {
-	service := &OrderService{
+	result := &OrderService{
 		orders:       orders,
 		users:        users,
 		services:     services,
 		competencies: competencies,
 	}
-	if len(clientEquipment) > 0 {
-		service.clientEquipment = clientEquipment[0]
+	if len(taskManager) > 0 {
+		result.taskManager = taskManager[0]
 	}
-	return service
+	return result
+}
+
+// WithProducts подключает справочник товаров для добавления товаров в заказ.
+func (s *OrderService) WithProducts(products repository.ProductRepository) *OrderService {
+	s.products = products
+	return s
+}
+
+// WithEquipment подключает оборудование и привязки клиентов.
+func (s *OrderService) WithEquipment(
+	equipment repository.EquipmentRepository,
+	clientItems repository.ClientEquipmentRepository,
+) *OrderService {
+	s.equipment = equipment
+	s.clientItems = clientItems
+	return s
 }
 
 // Create создаёт заказ-корзину, проверяет опции и считает цены.
@@ -183,11 +221,13 @@ func (s *OrderService) Create(ctx context.Context, input CreateOrderInput) (*dom
 		order.Address = ""
 	}
 
-	if order.ContactName == "" || len(order.ContactName) > maxContactNameLen {
-		return nil, invalid("контактное лицо обязательно")
+	if len(order.ContactName) > maxContactNameLen {
+		return nil, invalid("контактное лицо слишком длинное")
 	}
-	if err := validatePhone(order.ContactPhone); err != nil {
-		return nil, err
+	if order.ContactPhone != "" {
+		if err := validatePhone(order.ContactPhone); err != nil {
+			return nil, err
+		}
 	}
 	if len(order.Comment) > maxCommentLength {
 		return nil, invalid("комментарий слишком длинный")
@@ -201,19 +241,74 @@ func (s *OrderService) Create(ctx context.Context, input CreateOrderInput) (*dom
 		order.DueDate = &due
 	}
 
-	items, total, currency, err := s.buildItems(ctx, order.ID, clientID, input.Items)
-	if err != nil {
-		return nil, err
+	if len(input.Tasks) > 0 && len(input.Items) > 0 {
+		return nil, invalid("в заказе нельзя одновременно передавать items и tasks")
 	}
-	order.Items = items
-	order.TotalPrice = total
-	order.Currency = currency
+
+	var items []domain.OrderItem
+	currency := "RUB"
+	if len(input.Tasks) > 0 {
+		if input.ActorRole != domain.RoleManager && input.ActorRole != domain.RoleAdmin {
+			return nil, fmt.Errorf("%w: задачи в заказе может создавать менеджер или администратор", ErrForbidden)
+		}
+		if s.taskManager == nil {
+			return nil, fmt.Errorf("task manager is not configured")
+		}
+		order.Items = []domain.OrderItem{}
+		order.Currency = currency
+	} else {
+		var err error
+		items, _, currency, err = s.buildItems(ctx, order.ID, input.Items)
+		if err != nil {
+			return nil, err
+		}
+		order.Items = items
+		order.Currency = currency
+	}
 
 	equipment, err := buildEquipment(input.Equipment)
 	if err != nil {
 		return nil, err
 	}
 	order.Equipment = equipment
+	products, err := s.buildOrderProducts(ctx, order.ID, input.ActorID, input.ActorRole, input.Products)
+	if err != nil {
+		return nil, err
+	}
+	order.Products = products
+	if len(products) > 0 && order.ClientID == nil {
+		return nil, invalid("для продажи оборудования выберите клиента")
+	}
+	if len(input.Tasks) > 0 {
+		if s.taskManager == nil {
+			return nil, fmt.Errorf("task manager is not configured")
+		}
+		tasks, err := s.buildOrderTasks(ctx, order, input.Tasks)
+		if err != nil {
+			return nil, err
+		}
+		order.Tasks = tasks
+		existingEquipment := make(map[string]struct{}, len(order.Equipment))
+		for _, item := range order.Equipment {
+			existingEquipment[item.Barcode] = struct{}{}
+		}
+		for _, task := range tasks {
+			for _, item := range task.Equipment {
+				if _, exists := existingEquipment[item.EquipmentBarcode]; exists {
+					continue
+				}
+				existingEquipment[item.EquipmentBarcode] = struct{}{}
+				name := strings.TrimSpace(item.EquipmentName)
+				if name == "" {
+					name = item.EquipmentBarcode
+				}
+				order.Equipment = append(order.Equipment, domain.OrderEquipment{
+					Name:    name,
+					Barcode: item.EquipmentBarcode,
+				})
+			}
+		}
+	}
 
 	if order.EngineerID != nil {
 		if input.ActorRole == domain.RoleClient {
@@ -247,6 +342,175 @@ func (s *OrderService) Create(ctx context.Context, input CreateOrderInput) (*dom
 	return created, nil
 }
 
+func (s *OrderService) buildOrderTasks(
+	ctx context.Context,
+	order *domain.Order,
+	inputs []CreateOrderTaskInput,
+) ([]domain.Task, error) {
+	tasks := make([]domain.Task, 0, len(inputs))
+	for _, taskInput := range inputs {
+		task, err := s.taskManager.Build(ctx, order, CreateTaskInput{
+			ActorID:           uuid.Nil,
+			ActorRole:         domain.RoleManager,
+			OrderID:           order.ID,
+			TaskTypeID:        taskInput.TaskTypeID,
+			EngineerID:        taskInput.EngineerID,
+			EquipmentIDs:      taskInput.EquipmentIDs,
+			ServiceSelections: taskInput.ServiceSelections,
+			ProductSelections: taskInput.ProductSelections,
+			Comment:           taskInput.Comment,
+			DueDate:           taskInput.DueDate,
+		})
+		if err != nil {
+			return nil, err
+		}
+		tasks = append(tasks, *task)
+	}
+	return tasks, nil
+}
+
+// AddOrderProduct добавляет отдельный товар в заказ.
+func (s *OrderService) AddProduct(
+	ctx context.Context,
+	actorID uuid.UUID,
+	role domain.Role,
+	orderID, productID uuid.UUID,
+	equipmentID *uint64,
+	quantity int,
+) (*domain.Order, error) {
+	if s.products == nil {
+		return nil, fmt.Errorf("product repository is not configured")
+	}
+	if quantity < 1 || quantity > maxItemQuantity {
+		return nil, invalid("количество должно быть от 1 до %d", maxItemQuantity)
+	}
+	order, err := s.findOrder(ctx, orderID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.ensureProductAccess(order, actorID, role); err != nil {
+		return nil, err
+	}
+	var item *domain.OrderProduct
+	if equipmentID != nil {
+		if quantity != 1 {
+			return nil, invalid("оборудование продаётся в количестве 1")
+		}
+		equipmentItem, err := s.equipmentForSale(ctx, *equipmentID)
+		if err != nil {
+			return nil, err
+		}
+		if equipmentItem.SalePrice <= 0 {
+			return nil, invalid("укажите цену продажи оборудования")
+		}
+		item = &domain.OrderProduct{
+			OrderID:     orderID,
+			EquipmentID: equipmentID,
+			ProductName: equipmentItem.Name,
+			Quantity:    1,
+			UnitPrice:   equipmentItem.SalePrice,
+			TotalPrice:  equipmentItem.SalePrice,
+			CreatedBy:   &actorID,
+		}
+	} else {
+		product, err := s.products.FindByID(ctx, productID)
+		if err != nil {
+			return nil, mapRepositoryError(err)
+		}
+		item = &domain.OrderProduct{
+			OrderID:     orderID,
+			ProductID:   &product.ID,
+			ProductName: product.Name,
+			Quantity:    quantity,
+			UnitPrice:   product.Price,
+			TotalPrice:  product.Price * float64(quantity),
+			CreatedBy:   &actorID,
+		}
+	}
+	if err := s.orders.AddProduct(ctx, item); err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	if err := s.orders.RecalculateTotal(ctx, orderID); err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	kind := "Добавлен товар"
+	if item.EquipmentID != nil {
+		kind = "Добавлено оборудование"
+	}
+	if err := s.recordEvent(
+		ctx, order, actorID, "product_added",
+		fmt.Sprintf("%s «%s» × %d — %.2f %s", kind, item.ProductName, item.Quantity, item.TotalPrice, order.Currency),
+	); err != nil {
+		return nil, err
+	}
+	return s.findOrder(ctx, orderID)
+}
+
+// RemoveOrderProduct удаляет отдельный товар из заказа.
+func (s *OrderService) RemoveProduct(
+	ctx context.Context,
+	actorID uuid.UUID,
+	role domain.Role,
+	orderID, orderProductID uuid.UUID,
+) (*domain.Order, error) {
+	order, err := s.findOrder(ctx, orderID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.ensureProductAccess(order, actorID, role); err != nil {
+		return nil, err
+	}
+	item, err := s.orders.FindProduct(ctx, orderID, orderProductID)
+	if err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	if err := s.orders.DeleteProduct(ctx, item); err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	if err := s.orders.RecalculateTotal(ctx, orderID); err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	if err := s.recordEvent(
+		ctx, order, actorID, "product_removed",
+		fmt.Sprintf("Удалена позиция «%s» × %d — %.2f %s", item.ProductName, item.Quantity, item.TotalPrice, order.Currency),
+	); err != nil {
+		return nil, err
+	}
+	return s.findOrder(ctx, orderID)
+}
+
+func engineerAssignedToOrder(order *domain.Order, actorID uuid.UUID) bool {
+	if order.EngineerID != nil && *order.EngineerID == actorID {
+		return true
+	}
+	for _, task := range order.Tasks {
+		if task.EngineerID != nil && *task.EngineerID == actorID {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *OrderService) ensureProductAccess(
+	order *domain.Order,
+	actorID uuid.UUID,
+	role domain.Role,
+) error {
+	if order.Status == domain.OrderStatusCompleted || order.Status == domain.OrderStatusCanceled {
+		return conflict("нельзя изменять завершённый или отменённый заказ")
+	}
+	if role == domain.RoleManager || role == domain.RoleAdmin {
+		return nil
+	}
+	if role == domain.RoleEngineer {
+		if !engineerAssignedToOrder(order, actorID) {
+			return fmt.Errorf("%w: заказ назначен другому инженеру", ErrForbidden)
+		}
+		return nil
+	}
+	return fmt.Errorf("%w: добавлять товары может инженер или менеджер", ErrForbidden)
+}
+
 // List возвращает заказы с ролевой фильтрацией.
 func (s *OrderService) List(ctx context.Context, input ListOrdersInput) ([]domain.Order, int64, error) {
 	if !input.ActorRole.Valid() {
@@ -270,10 +534,10 @@ func (s *OrderService) List(ctx context.Context, input ListOrdersInput) ([]domai
 	case domain.RoleClient:
 		filter.ClientID = &input.ActorID
 	case domain.RoleEngineer:
-		filter.EngineerID = &input.ActorID
+		filter.TaskEngineerID = &input.ActorID
 	case domain.RoleManager, domain.RoleAdmin:
 		filter.ClientID = input.ClientID
-		filter.EngineerID = input.EngineerID
+		filter.TaskEngineerID = input.EngineerID
 	default:
 		return nil, 0, fmt.Errorf("%w: неизвестная роль", ErrForbidden)
 	}
@@ -299,7 +563,7 @@ func (s *OrderService) Get(ctx context.Context, actorID uuid.UUID, role domain.R
 			return order, nil
 		}
 	case domain.RoleEngineer:
-		if order.EngineerID != nil && *order.EngineerID == actorID {
+		if engineerAssignedToOrder(order, actorID) {
 			return order, nil
 		}
 		if order.Status == domain.OrderStatusNew {
@@ -367,7 +631,7 @@ func (s *OrderService) CompleteItem(
 	if order.Status != domain.OrderStatusInProgress {
 		return nil, conflict("отметить услугу можно только в заказе, который в работе")
 	}
-	if role == domain.RoleEngineer && (order.EngineerID == nil || *order.EngineerID != actorID) {
+	if role == domain.RoleEngineer && !engineerAssignedToOrder(order, actorID) {
 		return nil, fmt.Errorf("%w: заказ назначен другому инженеру", ErrForbidden)
 	}
 
@@ -423,7 +687,7 @@ func (s *OrderService) UpdateItemPrice(
 		if order.Status != domain.OrderStatusInProgress {
 			return nil, conflict("менять цену можно только в заказе, который в работе")
 		}
-		if order.EngineerID == nil || *order.EngineerID != actorID {
+		if !engineerAssignedToOrder(order, actorID) {
 			return nil, fmt.Errorf("%w: заказ назначен другому инженеру", ErrForbidden)
 		}
 	}
@@ -455,9 +719,8 @@ func (s *OrderService) UpdateItemPrice(
 	item.PriceAdjustmentComment = comment
 	item.PriceAdjustedAt = &now
 	item.RecalculateTotal()
-	order.RecalculateTotal()
 
-	if err := s.orders.UpdateItemPrice(ctx, item, order.TotalPrice); err != nil {
+	if err := s.orders.UpdateItemPrice(ctx, item); err != nil {
 		return nil, mapRepositoryError(err)
 	}
 	return s.findOrder(ctx, order.ID)
@@ -569,7 +832,7 @@ func (s *OrderService) Complete(
 	if order.Status != domain.OrderStatusInProgress {
 		return nil, conflict("завершить можно только заказ в работе")
 	}
-	if role == domain.RoleEngineer && (order.EngineerID == nil || *order.EngineerID != actorID) {
+	if role == domain.RoleEngineer && !engineerAssignedToOrder(order, actorID) {
 		return nil, fmt.Errorf("%w: заказ назначен другому инженеру", ErrForbidden)
 	}
 
@@ -660,12 +923,29 @@ func (s *OrderService) ConfirmPayment(
 	if order.PaymentStatus == domain.PaymentStatusPaid {
 		return order, nil
 	}
+	for _, task := range order.Tasks {
+		if task.Status == domain.TaskStatusCanceled {
+			continue
+		}
+		if task.Status != domain.TaskStatusDone {
+			return nil, conflict("нельзя подтвердить оплату: не все задачи выполнены")
+		}
+	}
+	if err := s.assignSoldEquipment(ctx, order, order.Products); err != nil {
+		return nil, err
+	}
 
 	now := time.Now().UTC()
 	order.PaymentStatus = domain.PaymentStatusPaid
 	order.PaidAt = &now
 	if err := s.orders.Update(ctx, order); err != nil {
 		return nil, mapRepositoryError(err)
+	}
+	if err := s.recordEvent(
+		ctx, order, actorID, "payment_confirmed",
+		fmt.Sprintf("Оплата подтверждена: %.2f %s, способ — %s", order.TotalPrice, order.Currency, order.PaymentMethod),
+	); err != nil {
+		return nil, err
 	}
 	return s.findOrder(ctx, order.ID)
 }
@@ -740,20 +1020,19 @@ func (s *OrderService) resolveParticipants(
 		clientID = &input.ActorID
 
 	case domain.RoleManager, domain.RoleAdmin:
-		if input.ClientID == nil {
-			return nil, nil, nil, invalid("для менеджера обязателен client_id")
+		if input.ClientID != nil {
+			client, err := s.users.FindByID(ctx, *input.ClientID)
+			if errors.Is(err, repository.ErrNotFound) {
+				return nil, nil, nil, invalid("клиент не найден")
+			}
+			if err != nil {
+				return nil, nil, nil, mapRepositoryError(err)
+			}
+			if client.Role != domain.RoleClient || !client.IsActive {
+				return nil, nil, nil, invalid("client_id должен указывать на активного клиента")
+			}
+			clientID = input.ClientID
 		}
-		client, err := s.users.FindByID(ctx, *input.ClientID)
-		if errors.Is(err, repository.ErrNotFound) {
-			return nil, nil, nil, invalid("клиент не найден")
-		}
-		if err != nil {
-			return nil, nil, nil, mapRepositoryError(err)
-		}
-		if client.Role != domain.RoleClient || !client.IsActive {
-			return nil, nil, nil, invalid("client_id должен указывать на активного клиента")
-		}
-		clientID = input.ClientID
 		managerID = &input.ActorID
 
 	default:
@@ -777,10 +1056,170 @@ func (s *OrderService) resolveParticipants(
 	return clientID, managerID, engineerID, nil
 }
 
+func (s *OrderService) buildOrderProducts(
+	ctx context.Context,
+	orderID, actorID uuid.UUID,
+	role domain.Role,
+	inputs []CreateOrderProductInput,
+) ([]domain.OrderProduct, error) {
+	if len(inputs) == 0 {
+		return []domain.OrderProduct{}, nil
+	}
+	if role != domain.RoleManager && role != domain.RoleAdmin {
+		return nil, fmt.Errorf("%w: товары в заказ может добавлять менеджер или администратор", ErrForbidden)
+	}
+	if len(inputs) > maxOrderItems {
+		return nil, invalid("слишком много товаров в заказе")
+	}
+
+	products := make([]domain.OrderProduct, 0, len(inputs))
+	productIndexes := make(map[uuid.UUID]int, len(inputs))
+	equipmentSeen := make(map[uint64]bool, len(inputs))
+	for _, input := range inputs {
+		if input.Quantity < 1 || input.Quantity > maxItemQuantity {
+			return nil, invalid("количество должно быть от 1 до %d", maxItemQuantity)
+		}
+		if input.EquipmentID != nil {
+			if input.Quantity != 1 {
+				return nil, invalid("оборудование продаётся в количестве 1")
+			}
+			if equipmentSeen[*input.EquipmentID] {
+				return nil, invalid("оборудование уже добавлено в заказ")
+			}
+			equipment, err := s.equipmentForSale(ctx, *input.EquipmentID)
+			if err != nil {
+				return nil, err
+			}
+			if equipment.SalePrice <= 0 {
+				return nil, invalid("укажите цену продажи оборудования")
+			}
+			equipmentSeen[*input.EquipmentID] = true
+			products = append(products, domain.OrderProduct{
+				OrderID:     orderID,
+				EquipmentID: input.EquipmentID,
+				ProductName: equipment.Name,
+				Quantity:    1,
+				UnitPrice:   equipment.SalePrice,
+				TotalPrice:  equipment.SalePrice,
+				CreatedBy:   &actorID,
+			})
+			continue
+		}
+		if input.ProductID == nil {
+			return nil, invalid("выберите товар")
+		}
+		if s.products == nil {
+			return nil, fmt.Errorf("product repository is not configured")
+		}
+		product, err := s.products.FindByID(ctx, *input.ProductID)
+		if err != nil {
+			return nil, mapRepositoryError(err)
+		}
+		if product.Price < 0 {
+			return nil, invalid("цена товара не может быть отрицательной")
+		}
+		if index, exists := productIndexes[product.ID]; exists {
+			products[index].Quantity += input.Quantity
+			if products[index].Quantity > maxItemQuantity {
+				return nil, invalid("количество должно быть от 1 до %d", maxItemQuantity)
+			}
+			products[index].TotalPrice = products[index].UnitPrice * float64(products[index].Quantity)
+			continue
+		}
+		productID := product.ID
+		productIndexes[product.ID] = len(products)
+		products = append(products, domain.OrderProduct{
+			OrderID:     orderID,
+			ProductID:   &productID,
+			ProductName: product.Name,
+			Quantity:    input.Quantity,
+			UnitPrice:   product.Price,
+			TotalPrice:  product.Price * float64(input.Quantity),
+			CreatedBy:   &actorID,
+		})
+	}
+	return products, nil
+}
+
+func (s *OrderService) equipmentForSale(
+	ctx context.Context,
+	equipmentID uint64,
+) (*domain.Equipment, error) {
+	if s.equipment == nil {
+		return nil, fmt.Errorf("equipment repository is not configured")
+	}
+	equipment, err := s.equipment.FindByID(ctx, equipmentID)
+	if err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	if equipment.OwnerType != domain.EquipmentOwnerCompany {
+		return nil, invalid("оборудование уже принадлежит клиенту")
+	}
+	return equipment, nil
+}
+
+func (s *OrderService) assignSoldEquipment(
+	ctx context.Context,
+	order *domain.Order,
+	products []domain.OrderProduct,
+) error {
+	if len(products) == 0 {
+		return nil
+	}
+	if order.ClientID == nil {
+		return invalid("для продажи оборудования выберите клиента")
+	}
+	if s.clientItems == nil {
+		return fmt.Errorf("client equipment repository is not configured")
+	}
+	for index := range products {
+		if products[index].EquipmentID == nil {
+			continue
+		}
+		equipment, err := s.equipmentForSale(ctx, *products[index].EquipmentID)
+		if err != nil {
+			return err
+		}
+		links, _, err := s.clientItems.List(ctx, repository.ClientEquipmentFilter{
+			EquipmentID: products[index].EquipmentID,
+			Page:        repository.Page{Limit: 1},
+		})
+		if err != nil {
+			return mapRepositoryError(err)
+		}
+		if len(links) > 0 {
+			link := links[0]
+			link.ClientID = order.ClientID
+			link.ClientName = ""
+			link.ClientPhone = ""
+			if err := s.clientItems.Update(ctx, &link); err != nil {
+				return mapRepositoryError(err)
+			}
+		} else {
+			if equipment.Barcode == nil || strings.TrimSpace(*equipment.Barcode) == "" {
+				return invalid("у оборудования нет штрихкода для привязки к клиенту")
+			}
+			link := &domain.ClientEquipment{
+				Name:        equipment.Name,
+				Barcode:     *equipment.Barcode,
+				EquipmentID: equipment.ID,
+				ClientID:    order.ClientID,
+			}
+			if err := s.clientItems.Create(ctx, link); err != nil {
+				return mapRepositoryError(err)
+			}
+		}
+		equipment.OwnerType = domain.EquipmentOwnerClient
+		if err := s.equipment.Update(ctx, equipment); err != nil {
+			return mapRepositoryError(err)
+		}
+	}
+	return nil
+}
+
 func (s *OrderService) buildItems(
 	ctx context.Context,
 	orderID uuid.UUID,
-	clientID *uuid.UUID,
 	inputs []CreateOrderItemInput,
 ) ([]domain.OrderItem, float64, string, error) {
 	if len(inputs) == 0 {
@@ -792,7 +1231,6 @@ func (s *OrderService) buildItems(
 
 	items := make([]domain.OrderItem, 0, len(inputs))
 	serviceCache := make(map[uuid.UUID]*domain.Service, len(inputs))
-	equipmentSeen := make(map[uint64]struct{}, len(inputs))
 	var total float64
 	currency := ""
 
@@ -825,36 +1263,6 @@ func (s *OrderService) buildItems(
 			return nil, 0, "", invalid("цена услуги не может быть отрицательной")
 		}
 
-		var selectedEquipment *domain.ClientEquipment
-		if input.ClientEquipmentID != nil {
-			if s.clientEquipment == nil {
-				return nil, 0, "", invalid("привязка оборудования недоступна")
-			}
-			linked, err := s.clientEquipment.FindByID(ctx, *input.ClientEquipmentID)
-			if err != nil {
-				return nil, 0, "", mapRepositoryError(err)
-			}
-			if clientID != nil && linked.ClientID != nil && *linked.ClientID != *clientID {
-				return nil, 0, "", invalid("оборудование принадлежит другому клиенту")
-			}
-			if _, exists := equipmentSeen[linked.ID]; exists {
-				return nil, 0, "", invalid(
-					"для оборудования %q уже создана задача; измените услугу в существующей задаче",
-					linked.Name,
-				)
-			}
-			equipmentSeen[linked.ID] = struct{}{}
-			selectedEquipment = linked
-		}
-		if isCartridgeService(service) {
-			if selectedEquipment == nil {
-				return nil, 0, "", invalid("для услуги %q выберите картридж клиента", service.Name)
-			}
-			if input.Quantity != 1 {
-				return nil, 0, "", invalid("количество картриджной задачи всегда равно 1")
-			}
-		}
-
 		itemCurrency := service.Currency
 		if itemCurrency == "" {
 			itemCurrency = "RUB"
@@ -866,9 +1274,9 @@ func (s *OrderService) buildItems(
 		}
 
 		item := domain.OrderItem{
-			OrderID:         orderID,
-			ServiceID:       service.ID,
-			ServiceName:     service.Name,
+			OrderID:          orderID,
+			ServiceID:        service.ID,
+			ServiceName:      service.Name,
 			TechnicalDocURL:  service.TechnicalDocURL,
 			Options:          selected,
 			Quantity:         input.Quantity,
@@ -878,22 +1286,11 @@ func (s *OrderService) buildItems(
 			InitialUnitPrice: unitPrice,
 			Position:         index,
 		}
-		if selectedEquipment != nil {
-			item.ClientEquipmentID = &selectedEquipment.ID
-			item.EquipmentName = selectedEquipment.Name
-			item.EquipmentBarcode = selectedEquipment.Barcode
-		}
 		items = append(items, item)
 		total += item.TotalPrice
 	}
 
 	return items, total, currency, nil
-}
-
-// isCartridgeService определяет картриджные услуги по slug.
-// Они взаимозаменяемы в рамках одной задачи на оборудование.
-func isCartridgeService(service *domain.Service) bool {
-	return service != nil && strings.HasPrefix(service.Slug, "cartridge-")
 }
 
 func buildSelectedOptions(
@@ -1015,6 +1412,24 @@ func (s *OrderService) history(
 		Comment:     comment,
 		ChangedByID: &actorID,
 	}
+}
+
+func (s *OrderService) recordEvent(
+	ctx context.Context,
+	order *domain.Order,
+	actorID uuid.UUID,
+	eventType, comment string,
+) error {
+	if err := s.orders.AddStatusHistory(ctx, &domain.OrderStatusHistory{
+		OrderID:     order.ID,
+		Status:      order.Status,
+		EventType:   eventType,
+		Comment:     comment,
+		ChangedByID: &actorID,
+	}); err != nil {
+		return mapRepositoryError(err)
+	}
+	return nil
 }
 
 func validatePhone(phone string) error {

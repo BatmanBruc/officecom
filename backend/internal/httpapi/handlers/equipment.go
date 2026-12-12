@@ -194,7 +194,10 @@ func (h *EquipmentHandler) ListOptions(c *gin.Context) {
 
 type equipmentRequest struct {
 	TypeID     uint64         `json:"type_id"`
+	Name       string         `json:"name"`
 	Barcode    string         `json:"barcode"`
+	OwnerType  string         `json:"owner_type"`
+	SalePrice  float64        `json:"sale_price"`
 	Attributes map[string]any `json:"attributes"`
 }
 
@@ -205,7 +208,9 @@ func (h *EquipmentHandler) Create(c *gin.Context) {
 		return
 	}
 	item, err := h.service.CreateEquipment(c.Request.Context(), service.EquipmentInput{
-		TypeID: request.TypeID, Barcode: request.Barcode, Attributes: request.Attributes,
+		TypeID: request.TypeID, Name: request.Name, Barcode: request.Barcode,
+		OwnerType: domain.EquipmentOwnerType(request.OwnerType), SalePrice: request.SalePrice,
+		Attributes: request.Attributes,
 	})
 	if err != nil {
 		writeServiceError(c, err)
@@ -216,8 +221,19 @@ func (h *EquipmentHandler) Create(c *gin.Context) {
 
 type updateEquipmentRequest struct {
 	TypeID     *uint64         `json:"type_id"`
+	Name       *string         `json:"name"`
 	Barcode    *string         `json:"barcode"`
+	OwnerType  *string         `json:"owner_type"`
+	SalePrice  *float64        `json:"sale_price"`
 	Attributes *map[string]any `json:"attributes"`
+}
+
+func ownerTypePtr(value *string) *domain.EquipmentOwnerType {
+	if value == nil {
+		return nil
+	}
+	ownerType := domain.EquipmentOwnerType(*value)
+	return &ownerType
 }
 
 func (h *EquipmentHandler) Update(c *gin.Context) {
@@ -231,7 +247,9 @@ func (h *EquipmentHandler) Update(c *gin.Context) {
 		return
 	}
 	item, err := h.service.UpdateEquipment(c.Request.Context(), id, service.UpdateEquipmentInput{
-		TypeID: request.TypeID, Barcode: request.Barcode, Attributes: request.Attributes,
+		TypeID: request.TypeID, Name: request.Name, Barcode: request.Barcode,
+		OwnerType: ownerTypePtr(request.OwnerType), SalePrice: request.SalePrice,
+		Attributes: request.Attributes,
 	})
 	if err != nil {
 		writeServiceError(c, err)

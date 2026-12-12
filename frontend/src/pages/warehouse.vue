@@ -116,7 +116,6 @@ function onPageChange(next: number): void {
           <div class="flex items-start justify-between gap-3">
             <div class="min-w-0">
               <h2 class="truncate text-base font-semibold text-slate-900">{{ item.name || 'Оборудование' }}</h2>
-              <p class="mt-0.5 font-mono text-xs text-slate-500">{{ item.barcode }}</p>
             </div>
             <span
               class="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium"
@@ -131,8 +130,8 @@ function onPageChange(next: number): void {
               <dt class="text-slate-500">Оборудование</dt>
               <dd class="text-right text-slate-900">
                 {{ item.equipment?.type?.name || '—' }}
-                <span v-if="item.equipment?.barcode" class="block font-mono text-xs text-slate-500">
-                  {{ item.equipment.barcode }}
+                <span v-if="item.equipment?.name" class="block font-mono text-xs text-slate-500">
+                  {{ item.equipment.name }}
                 </span>
               </dd>
             </div>

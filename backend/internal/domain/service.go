@@ -24,6 +24,10 @@ type Service struct {
 	WithoutPrice bool   `gorm:"not null;default:false" json:"without_price"`
 	Currency     string `gorm:"size:3;not null;default:'RUB'" json:"currency"`
 
+	// EquipmentTypeID — тип оборудования, которое требуется прикрепить к задаче.
+	EquipmentTypeID *uint64        `gorm:"index" json:"equipment_type_id,omitempty"`
+	EquipmentType   *EquipmentType `gorm:"foreignKey:EquipmentTypeID;constraint:OnUpdate:CASCADE,OnDelete:SET NULL;" json:"equipment_type,omitempty"`
+
 	// Options — схема опций услуги. Пример:
 	//   [{"key":"model","label":"Модель","type":"select","required":true,
 	//     "choices":[{"value":"hp-ce285a","label":"HP CE285A","price_delta":0}]}]

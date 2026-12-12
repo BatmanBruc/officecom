@@ -9,15 +9,20 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 
 import { ordersApi } from '@/api/orders'
+import { clientEquipmentApi } from '@/api/clientEquipment'
+import { equipmentApi } from '@/api/equipment'
+import { productsApi } from '@/api/products'
 import { servicesApi } from '@/api/services'
+import { taskTypesApi } from '@/api/taskTypes'
 import { usersApi } from '@/api/users'
+import { useBarcodeContext } from '@/composables/barcodeContext'
+import CartridgeTaskForm from '@/components/domain/CartridgeTaskForm.vue'
+import OrderComposition, { type OrderCompositionTask } from '@/components/domain/OrderComposition.vue'
 import ServiceOptionsFields from '@/components/domain/ServiceOptionsFields.vue'
 import AppButton from '@/components/ui/AppButton.vue'
-import AppCard from '@/components/ui/AppCard.vue'
-import AppCheckbox from '@/components/ui/AppCheckbox.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
-import AppInput from '@/components/ui/AppInput.vue'
 import AppModal from '@/components/ui/AppModal.vue'
+import EntitySelect, { type EntitySelectOption } from '@/components/ui/EntitySelect.vue'
 import AppSelect from '@/components/ui/AppSelect.vue'
 import AppTextarea from '@/components/ui/AppTextarea.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
@@ -25,9 +30,10 @@ import { useAuthStore } from '@/stores/auth'
 import type {
   CreateOrderItemPayload,
   FulfillmentType,
-  OrderEquipmentPayload,
+  OrderTaskPayload,
   PaymentMethod,
   Service,
+  TaskType,
   User,
 } from '@/types'
 import { errorText } from '@/utils/errors'
@@ -42,13 +48,23 @@ interface CartItem {
   unitPrice: number
 }
 
-interface EquipmentDraft {
+interface TaskDraft {
+  key: string
+  payload: OrderTaskPayload
+  label: string
+  total: number
+  equipmentName: string
+  equipmentId: number
+  productNames: string[]
+}
+
+interface SaleDraft {
   key: string
   name: string
-  model: string
-  barcode: string
-  serialNumber: string
-  comment: string
+  price: number
+  productId?: string
+  equipmentId?: number
+  quantity: number
 }
 
 const auth = useAuthStore()
@@ -63,12 +79,28 @@ const services = ref<Service[]>([])
 const clients = ref<User[]>([])
 const engineers = ref<User[]>([])
 const cartItems = ref<CartItem[]>([])
-const equipmentItems = ref<EquipmentDraft[]>([])
+const taskItems = ref<TaskDraft[]>([])
+const draftProducts = ref<SaleDraft[]>([])
 const loading = ref(false)
 const saving = ref(false)
-const error = ref('')
 
 const showAddService = ref(false)
+const showTaskTypePicker = ref(false)
+const showTaskForm = ref(false)
+const showClientModal = ref(false)
+const clientSaving = ref(false)
+const clientError = ref('')
+const clientSearchLoading = ref(false)
+const selectedClientOption = ref<EntitySelectOption>()
+const clientForm = reactive({
+  last_name: '',
+  first_name: '',
+  middle_name: '',
+  phone: '',
+})
+const selectedTaskTypeId = ref('')
+const editingTaskKey = ref('')
+const taskTypes = ref<TaskType[]>([])
 const selectedServiceId = ref('')
 const selectedOptions = ref<Record<string, string>>({})
 const quantity = ref(1)
@@ -77,9 +109,8 @@ const serviceComment = ref('')
 
 const form = reactive({
   clientId: '',
-  engineerId: '',
-  contactName: formatPersonName(auth.user),
-  contactPhone: auth.user?.phone ?? '',
+  contactName: '',
+  contactPhone: '',
   fulfillment: 'pickup' as FulfillmentType,
   address: '',
   comment: '',
@@ -92,22 +123,65 @@ const selectedService = computed(
   () => services.value.find((service) => service.id === selectedServiceId.value) ?? null,
 )
 
-const clientOptions = computed(() =>
-  clients.value.map((client) => ({ value: client.id, label: formatPersonName(client) })),
+const clientOptions = computed<EntitySelectOption[]>(() => {
+  const options: EntitySelectOption[] = clients.value.map((client) => ({
+    value: client.id,
+    label: formatPersonName(client),
+    description: client.phone ?? '',
+  }))
+  if (
+    selectedClientOption.value &&
+    !options.some((option) => option.value === selectedClientOption.value?.value)
+  ) {
+    options.unshift(selectedClientOption.value)
+  }
+  return options
+})
+
+const taskTypeOptions = computed(() =>
+  taskTypes.value.map((type) => ({ value: type.id, label: type.name })),
 )
 
-const engineerOptions = computed(() => [
-  { value: '', label: 'Назначить позже' },
-  ...engineers.value.map((engineer) => ({ value: engineer.id, label: formatPersonName(engineer) })),
-])
+const selectedTaskType = computed(
+  () => taskTypes.value.find((type) => type.id === selectedTaskTypeId.value) ?? null,
+)
+
+const editingTask = computed(
+  () => taskItems.value.find((item) => item.key === editingTaskKey.value) ?? null,
+)
 
 const itemsCount = computed(() =>
-  cartItems.value.reduce((total, item) => total + item.quantity, 0),
+  cartItems.value.reduce((total, item) => total + item.quantity, 0) +
+  taskItems.value.length +
+  draftProducts.value.reduce((total, item) => total + item.quantity, 0),
 )
 const cartTotal = computed(() =>
-  cartItems.value.reduce((total, item) => total + item.quantity * item.unitPrice, 0),
+  cartItems.value.reduce((total, item) => total + item.quantity * item.unitPrice, 0) +
+  taskItems.value.reduce((total, item) => total + item.total, 0) +
+  draftProducts.value.reduce((total, item) => total + item.quantity * item.price, 0),
 )
 const cartCurrency = computed(() => cartItems.value[0]?.service.currency ?? 'RUB')
+const compositionItems = computed<OrderCompositionTask[]>(() =>
+  taskItems.value.map((item) => ({
+    key: item.key,
+    title: item.label,
+    subtitle: 'Задача по оборудованию клиента',
+    price: item.total,
+    products: item.productNames,
+    equipment: item.equipmentName
+      ? [{ id: item.equipmentId || undefined, name: item.equipmentName }]
+      : [],
+  })),
+)
+
+function editCompositionTask(key: string): void {
+  const item = taskItems.value.find((entry) => entry.key === key)
+  if (item) editTask(item)
+}
+
+function removeCompositionTask(key: string): void {
+  removeTask(key)
+}
 
 const fulfillmentOptions: { value: FulfillmentType; label: string; hint: string }[] = [
   { value: 'pickup', label: 'Самовывоз', hint: 'Клиент привезёт оборудование сам' },
@@ -122,19 +196,18 @@ const paymentOptions: { value: PaymentMethod; label: string; hint: string }[] = 
 
 async function load(): Promise<void> {
   loading.value = true
-  error.value = ''
   try {
     services.value = await servicesApi.list({ limit: 100 })
     if (canManageOrders.value) {
-      const [clientPage, engineerPage] = await Promise.all([
-        usersApi.list({ role: 'client', limit: 100 }),
+      const [engineerPage, types] = await Promise.all([
         usersApi.list({ role: 'engineer', limit: 100 }),
+        taskTypesApi.list(),
       ])
-      clients.value = clientPage.items
       engineers.value = engineerPage.items
+      taskTypes.value = types
     }
   } catch (e) {
-    error.value = errorText(e, 'Не удалось загрузить каталог и участников')
+    showError(errorText(e, 'Не удалось загрузить каталог и участников'))
   } finally {
     loading.value = false
   }
@@ -142,16 +215,29 @@ async function load(): Promise<void> {
 
 onMounted(load)
 
+watch(
+  () => form.isAsap,
+  (value) => {
+    if (value) form.dueDate = ''
+  },
+)
 
 watch(
   () => form.clientId,
-  (id) => {
-    const client = clients.value.find((item) => item.id === id)
-    if (!client) return
-    form.contactName = formatPersonName(client)
-    form.contactPhone = client.phone ?? ''
+  (value, previous) => {
+    if (!previous || value === previous) return
+    taskItems.value = []
+    draftProducts.value = draftProducts.value.filter((item) => !item.equipmentId)
+    editingTaskKey.value = ''
+    showTaskForm.value = false
+    showTaskTypePicker.value = false
+    message.info('Клиент изменён — задачи и оборудование очищены')
   },
 )
+
+watch(addError, (value) => {
+  if (value) message.error(value)
+})
 
 watch(selectedServiceId, () => {
   selectedOptions.value = {}
@@ -239,42 +325,360 @@ function removeItem(key: string): void {
   cartItems.value = cartItems.value.filter((item) => item.key !== key)
 }
 
-function addEquipment(): void {
-  equipmentItems.value.push({
-    key: `equipment-${Date.now()}-${equipmentItems.value.length}`,
-    name: '',
-    model: '',
-    barcode: '',
-    serialNumber: '',
-    comment: '',
+let clientSearchTimer: ReturnType<typeof setTimeout> | undefined
+
+async function searchClients(query: string): Promise<void> {
+  if (clientSearchTimer) clearTimeout(clientSearchTimer)
+  const value = query.trim()
+  if (!value) {
+    clients.value = []
+    clientSearchLoading.value = false
+    return
+  }
+  clientSearchTimer = setTimeout(async () => {
+    clientSearchLoading.value = true
+    try {
+      const data = await usersApi.list({ role: 'client', search: value, limit: 5 })
+      clients.value = data.items
+    } catch {
+      clients.value = []
+    } finally {
+      clientSearchLoading.value = false
+    }
+  }, 300)
+}
+
+function selectClient(option: EntitySelectOption | undefined): void {
+  selectedClientOption.value = option
+}
+
+function openClientModal(): void {
+  clientForm.last_name = ''
+  clientForm.first_name = ''
+  clientForm.middle_name = ''
+  clientForm.phone = ''
+  clientError.value = ''
+  showClientModal.value = true
+}
+
+async function createClient(): Promise<void> {
+  clientError.value = ''
+  if (!clientForm.last_name.trim() || !clientForm.first_name.trim()) {
+    clientError.value = 'Укажите фамилию и имя'
+    return
+  }
+  if (!clientForm.phone.trim()) {
+    clientError.value = 'Укажите телефон'
+    return
+  }
+  clientSaving.value = true
+  try {
+    const stamp = Date.now()
+    const client = await usersApi.create({
+      last_name: clientForm.last_name.trim(),
+      first_name: clientForm.first_name.trim(),
+      middle_name: clientForm.middle_name.trim(),
+      phone: clientForm.phone.trim(),
+      email: `client-${stamp}@officecom.local`,
+      password: `Client-${stamp}!`,
+      role: 'client',
+    })
+    clients.value = [...clients.value, client]
+    selectedClientOption.value = {
+      value: client.id,
+      label: formatPersonName(client),
+      description: client.phone ?? '',
+    }
+    form.clientId = client.id
+    showClientModal.value = false
+    message.success('Клиент создан')
+  } catch (caught) {
+    clientError.value = errorText(caught, 'Не удалось создать клиента')
+  } finally {
+    clientSaving.value = false
+  }
+}
+
+function openTaskForm(): void {  if (!form.clientId) {
+    showError('Сначала выберите клиента')
+    return
+  }
+  editingTaskKey.value = ''
+  selectedTaskTypeId.value = taskTypes.value[0]?.id ?? ''
+  showTaskTypePicker.value = true
+}
+
+function editTask(item: TaskDraft): void {
+  editingTaskKey.value = item.key
+  selectedTaskTypeId.value = item.payload.task_type_id
+  showTaskForm.value = true
+}
+
+function closeTaskForm(): void {
+  showTaskForm.value = false
+  editingTaskKey.value = ''
+}
+
+function continueTaskForm(): void {
+  if (!selectedTaskTypeId.value) {
+    showError('Выберите тип задачи')
+    return
+  }
+  showTaskTypePicker.value = false
+  showTaskForm.value = true
+}
+
+function addTask(value: {
+  tasks: {
+    payload: OrderTaskPayload
+    label: string
+    total: number
+    equipmentName: string
+    equipmentId: number
+    productNames: string[]
+  }[]
+  total: number
+}): void {
+  if (editingTaskKey.value) {
+    const index = taskItems.value.findIndex((item) => item.key === editingTaskKey.value)
+    if (index >= 0 && value.tasks.length > 0) {
+      const [first, ...rest] = value.tasks
+      taskItems.value[index] = {
+        key: editingTaskKey.value,
+        ...first,
+      }
+      for (const task of rest) {
+        taskItems.value.push({
+          key: `task-${Date.now()}-${taskItems.value.length}`,
+          ...task,
+        })
+      }
+    }
+  } else {
+    for (const task of value.tasks) {
+      taskItems.value.push({
+        key: `task-${Date.now()}-${taskItems.value.length}`,
+        ...task,
+      })
+    }
+  }
+  closeTaskForm()
+}
+
+function removeTask(key: string): void {
+  taskItems.value = taskItems.value.filter((item) => item.key !== key)
+}
+
+function openEquipmentPage(equipmentId: number): void {
+  if (!equipmentId) return
+  const href = router.resolve({
+    name: 'equipment-detail',
+    params: { id: String(equipmentId) },
+  }).href
+  window.open(href, '_blank')
+}
+
+async function addProductToOrderDraft(code: string): Promise<void> {
+  if (!canManageOrders.value) return
+  try {
+    const page = await productsApi.list({ search: code, limit: 5 })
+    const product = page.items.find((item) => item.barcode === code)
+    if (!product) {
+      message.error(`Товар со штрихкодом ${code} не найден`)
+      return
+    }
+    addDraftProduct({
+      name: product.name,
+      price: product.price,
+      productId: product.id,
+    })
+  } catch (caught) {
+    showError(errorText(caught, 'Не удалось добавить товар в заказ'))
+  }
+}
+
+function addDraftProduct(input: {
+  name: string
+  price: number
+  productId?: string
+  equipmentId?: number
+}): void {
+  if (input.equipmentId) {
+    const sameEquipment = draftProducts.value.find((item) => item.equipmentId === input.equipmentId)
+    if (sameEquipment) {
+      message.info('Это оборудование уже добавлено в заказ')
+      return
+    }
+  }
+  const existing = input.productId && !input.equipmentId
+    ? draftProducts.value.find((item) => item.productId === input.productId && !item.equipmentId)
+    : undefined
+  if (existing) {
+    existing.quantity += 1
+  } else {
+    draftProducts.value.push({
+      key: `sale-${Date.now()}-${draftProducts.value.length}`,
+      name: input.name,
+      price: input.price,
+      productId: input.productId,
+      equipmentId: input.equipmentId,
+      quantity: 1,
+    })
+  }
+  message.success(`В заказ добавлено: ${input.name}`)
+}
+
+async function addCompanyEquipmentToDraft(code: string): Promise<void> {
+  const page = await equipmentApi.list({ search: code, limit: 5 })
+  const equipment = page.items.find((item) => item.barcode === code)
+  if (!equipment) {
+    message.error('Оборудование не найдено')
+    return
+  }
+  if (equipment.owner_type !== 'company') {
+    message.error('Оборудование принадлежит клиенту')
+    return
+  }
+  if (equipment.sale_price <= 0) {
+    message.error('У оборудования не указана цена продажи')
+    return
+  }
+  addDraftProduct({
+    name: equipment.name,
+    price: equipment.sale_price,
+    equipmentId: equipment.id,
   })
 }
 
-function removeEquipment(key: string): void {
-  equipmentItems.value = equipmentItems.value.filter((item) => item.key !== key)
+function removeDraftProduct(key: string): void {
+  draftProducts.value = draftProducts.value.filter((item) => item.key !== key)
 }
 
+useBarcodeContext({
+  id: 'order-new.product-draft',
+  routes: ['order-new'],
+  priority: 50,
+  handle: (code) => {
+    if (!code.startsWith('20') || !canManageOrders.value) return false
+    void addProductToOrderDraft(code)
+    return true
+  },
+})
+
+async function addTaskByCartridgeBarcode(code: string): Promise<void> {
+  if (!code.startsWith('24')) return
+  try {
+    const page = await clientEquipmentApi.list({ search: code, limit: 5 })
+    const equipmentItem = page.items.find(
+      (item) => item.barcode === code || item.equipment?.barcode === code,
+    )
+    if (!equipmentItem) {
+      const companyPage = await equipmentApi.list({ search: code, limit: 5 })
+      const companyEquipment = companyPage.items.find((item) => item.barcode === code)
+      if (companyEquipment?.owner_type === 'company') {
+        await addCompanyEquipmentToDraft(code)
+        return
+      }
+      message.error(`Картридж со штрихкодом ${code} не найден`)
+      return
+    }
+    if (equipmentItem.equipment?.owner_type === 'company') {
+      await addCompanyEquipmentToDraft(code)
+      return
+    }
+    if (
+      form.clientId &&
+      equipmentItem.client_id &&
+      equipmentItem.client_id !== form.clientId
+    ) {
+      const ownerName = equipmentItem.client
+        ? formatPersonName(equipmentItem.client)
+        : equipmentItem.client_name || 'другому клиенту'
+      message.error(`Оборудование принадлежит клиенту: ${ownerName}`)
+      return
+    }
+    if (!equipmentItem.client_id) {
+      message.error('Картридж не привязан к клиенту')
+      return
+    }
+    if (!form.clientId) {
+      form.clientId = equipmentItem.client_id
+    }
+    selectedClientOption.value = {
+      value: equipmentItem.client_id,
+      label: equipmentItem.client
+        ? formatPersonName(equipmentItem.client)
+        : equipmentItem.client_name || 'Клиент',
+      description: equipmentItem.client?.phone ?? equipmentItem.client_phone ?? '',
+    }
+    if (taskItems.value.some((item) => item.payload.equipment_ids.includes(equipmentItem.id))) {
+      message.info('Задача для этого картриджа уже добавлена')
+      return
+    }
+    if (taskTypes.value.length === 0) {
+      message.error('Нет доступного типа задачи')
+      return
+    }
+    const type = taskTypes.value[0]
+    const defaultService =
+      type.services.find((item) => item.is_default) ?? type.services[0]
+    if (!defaultService) {
+      message.error('В типе задачи не настроена услуга')
+      return
+    }
+    const serviceName = defaultService.service?.name ?? 'Услуга'
+    taskItems.value.push({
+      key: `task-${Date.now()}-${taskItems.value.length}`,
+      payload: {
+        task_type_id: type.id,
+        equipment_ids: [equipmentItem.id],
+        service_selections: [
+          {
+            task_type_service_id: defaultService.id,
+            service_id: defaultService.service_id,
+          },
+        ],
+        product_selections: [],
+      },
+      label: `${type.name}: ${equipmentItem.name} · ${serviceName}`,
+      total: defaultService.service?.base_price ?? 0,
+      equipmentName: equipmentItem.equipment?.name || equipmentItem.name,
+      equipmentId: equipmentItem.equipment_id,
+      productNames: [],
+    })
+    message.success(`Добавлена задача для картриджа ${equipmentItem.name}`)
+  } catch (caught) {
+    showError(errorText(caught, 'Не удалось найти картридж по штрихкоду'))
+  }
+}
+
+useBarcodeContext({
+  id: 'order-new.cartridge-task',
+  routes: ['order-new'],
+  priority: 20,
+  isActive: () => !showTaskForm.value && !showTaskTypePicker.value,
+  handle: (code) => {
+    if (!code.startsWith('24')) return false
+    void addTaskByCartridgeBarcode(code)
+    return true
+  },
+})
+
 function showError(text: string): void {
-  error.value = text
   message.error(text)
 }
 
 async function submit(): Promise<void> {
-  error.value = ''
-  if (cartItems.value.length === 0) {
-    showError('Добавьте хотя бы одну услугу')
+  if (cartItems.value.length === 0 && taskItems.value.length === 0) {
+    showError('Добавьте услугу или задачу')
     return
   }
-  if (!form.contactName.trim() || !form.contactPhone.trim()) {
-    showError('Укажите контактное лицо и телефон')
+  if (cartItems.value.length > 0 && taskItems.value.length > 0) {
+    showError('Нельзя одновременно добавлять услуги и задачи')
     return
   }
   if (isDelivery.value && !form.address.trim()) {
     showError('Для доставки нужен адрес')
-    return
-  }
-  if (canManageOrders.value && !form.clientId) {
-    showError('Выберите клиента')
     return
   }
 
@@ -284,39 +688,23 @@ async function submit(): Promise<void> {
     options: item.options,
     quantity: item.quantity,
   }))
-
-  const equipment: OrderEquipmentPayload[] = []
-  for (const item of equipmentItems.value) {
-    const name = item.name.trim()
-    const model = item.model.trim()
-    const barcode = item.barcode.trim()
-    const serialNumber = item.serialNumber.trim()
-    const comment = item.comment.trim()
-    if (!name && !model && !barcode && !serialNumber && !comment) continue
-    if (!name) {
-      showError('Укажите название оборудования')
-      return
-    }
-    if (!barcode) {
-      showError('Укажите штрихкод оборудования')
-      return
-    }
-    equipment.push({
-      name,
-      model,
-      barcode,
-      serial_number: serialNumber,
-      comment,
-    })
-  }
+  const tasks = taskItems.value.map((item) => item.payload)
+  const useTasks = tasks.length > 0
 
   saving.value = true
   try {
     const order = await ordersApi.create({
-      items,
-      equipment,
+      ...(useTasks ? { tasks } : { items }),
+      ...(draftProducts.value.length
+        ? {
+            products: draftProducts.value.map((item) => ({
+              ...(item.productId ? { product_id: item.productId } : {}),
+              ...(item.equipmentId ? { equipment_id: item.equipmentId } : {}),
+              quantity: item.quantity,
+            })),
+          }
+        : {}),
       ...(canManageOrders.value && form.clientId ? { client_id: form.clientId } : {}),
-      ...(canManageOrders.value && form.engineerId ? { engineer_id: form.engineerId } : {}),
       contact_name: form.contactName.trim(),
       contact_phone: form.contactPhone.trim(),
       fulfillment_type: form.fulfillment,
@@ -336,284 +724,201 @@ async function submit(): Promise<void> {
 </script>
 
 <template>
-  <div>
+  <div class="space-y-6">
     <PageHeader
       title="Новый заказ"
-      description="Соберите корзину из одной или нескольких услуг и оформите заказ."
+      description="Выберите клиента, добавьте задачи и оформите заказ."
     >
       <template #actions>
-        <AppButton to="/orders" variant="ghost">
-        <template #icon><AppIcon name="arrow-left" class="size-4" /></template>
+        <a-button @click="router.push('/orders')">
+          <template #icon><AppIcon name="arrow-left" class="size-4" /></template>
           К списку
-        </AppButton>
+        </a-button>
       </template>
     </PageHeader>
 
-    <p v-if="error" class="mb-5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-700" role="alert">
-      {{ error }}
-    </p>
-
-    <div class="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
-      <form class="space-y-5" @submit.prevent="submit">
-        <AppCard>
-          <div class="flex items-start justify-between gap-3 border-b border-slate-100 px-5 py-4">
+    <a-row :gutter="[24, 24]" class="items-start">
+      <a-col :xs="24" :lg="15" :xl="16">
+        <a-form layout="vertical" class="space-y-5" @submit.prevent="submit">
+          <section class="space-y-4 border-b border-slate-100 pb-5">
             <div>
-              <h2 class="text-sm font-semibold text-slate-900">Корзина</h2>
-              <p class="mt-0.5 text-xs text-slate-500">Можно добавить несколько услуг в один заказ.</p>
-            </div>
-            <span class="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600">
-              {{ itemsCount }} поз.
-            </span>
-          </div>
-
-          <div v-if="canManageOrders" class="grid gap-4 border-b border-slate-100 p-5 sm:grid-cols-2">
-            <AppSelect
-              v-model="form.clientId"
-              label="Клиент"
-              :options="clientOptions"
-              placeholder="Клиент не выбран"
-            />
-            <AppSelect
-              v-model="form.engineerId"
-              label="Инженер"
-              :options="engineerOptions"
-              placeholder="Назначить позже"
-            />
-          </div>
-
-          <div class="p-5 flex flex-col gap-4">
-            <div v-if="cartItems.length" class="space-y-3">
-              <div
-                v-for="item in cartItems"
-                :key="item.key"
-                class="flex items-start justify-between gap-4 rounded-xl border border-slate-200 p-3.5"
-              >
-                <div class="min-w-0">
-                  <p class="text-sm font-medium text-slate-900">{{ item.service.name }}</p>
-                  <p v-if="optionSummary(item.service, item.options)" class="mt-0.5 text-xs text-slate-500">
-                    {{ optionSummary(item.service, item.options) }}
-                  </p>
-                  <p class="mt-1 text-xs text-slate-500">
-                    {{ item.quantity }} × {{ formatPrice(item.unitPrice, item.service.currency) }}
-                  </p>
-                </div>
-                <div class="flex items-center gap-3">
-                  <span class="text-sm font-semibold tabular-nums text-slate-900">
-                    {{ formatPrice(item.quantity * item.unitPrice, item.service.currency) }}
-                  </span>
-                  <a-button
-                    type="text"
-                    danger
-                    shape="circle"
-                    size="small"
-                    aria-label="Удалить позицию"
-                    @click="removeItem(item.key)"
-                  >
-        <template #icon><AppIcon name="close" class="size-4" /></template>
-                  </a-button>
-                </div>
-              </div>
+              <h2 class="text-base font-semibold text-slate-900">Параметры заказа</h2>
             </div>
 
-            <div
-              v-else
-              class="rounded-xl border border-dashed border-slate-300 bg-slate-50/60 px-6 py-8 text-center"
-            >
-              <AppIcon name="catalog" class="mx-auto size-8 text-slate-300" />
-              <p class="mt-3 text-sm font-medium text-slate-700">Корзина пуста</p>
-              <p class="mt-1 text-xs text-slate-500">
-                Добавьте услугу из каталога — в заказе может быть несколько позиций.
-              </p>
-            </div>
-
-            <AppButton variant="secondary" size="sm" class="mt-3" :disabled="loading" @click="openAddService">
-        <template #icon><AppIcon name="plus" class="size-4" /></template>
-              Добавить услугу
-            </AppButton>
-          </div>
-
-          <div class="flex items-center justify-between gap-4 border-t border-slate-100 bg-slate-50/60 px-5 py-3.5">
-            <span class="text-sm text-slate-500">Итого по корзине</span>
-            <span class="text-lg font-semibold tabular-nums text-slate-900">
-              {{ cartItems.length ? formatPrice(cartTotal, cartCurrency) : '—' }}
-            </span>
-          </div>
-        </AppCard>
-
-        <AppCard>
-          <div class="border-b border-slate-100 px-5 py-4">
-            <h2 class="text-sm font-semibold text-slate-900">Получение</h2>
-          </div>
-
-          <div class="space-y-4 p-5">
-            <div class="grid gap-3 sm:grid-cols-3">
-              <div
-                v-for="option in fulfillmentOptions"
-                :key="option.value"
-                class="flex cursor-pointer gap-3 rounded-xl border p-3 transition"
-                :class="
-                  form.fulfillment === option.value
-                    ? 'border-brand-500 bg-brand-50/60 ring-1 ring-brand-500'
-                    : 'border-slate-200 hover:border-slate-300'
-                "
-                @click="form.fulfillment = option.value"
-              >
-                <a-radio
-                  :checked="form.fulfillment === option.value"
-                  @change="form.fulfillment = option.value"
+            <a-row v-if="canManageOrders" :gutter="16">
+              <a-col :xs="24" :sm="24">
+                <EntitySelect
+                  v-model="form.clientId"
+                  label="Клиент"
+                  :options="clientOptions"
+                  :loading="clientSearchLoading"
+                  remote
+                  placeholder="Начните вводить имя или телефон"
+                  empty-text="Введите ФИО или телефон"
+                  create-label="Добавить клиента"
+                  @search="searchClients"
+                  @select="selectClient"
+                  @create="openClientModal"
                 />
-                <span class="min-w-0">
-                  <span class="block text-sm font-medium text-slate-900">{{ option.label }}</span>
-                  <span class="mt-0.5 block text-xs leading-relaxed text-slate-500">{{ option.hint }}</span>
-                </span>
-              </div>
-            </div>
+              </a-col>
+            </a-row>
+            <p v-else class="text-sm text-slate-500">
+              Заказ оформляется на вас.
+            </p>
 
-            <AppInput
-              v-if="isDelivery"
-              v-model="form.address"
-              label="Адрес"
-              placeholder="Город, улица, дом, офис"
-              required
-            />
+            <a-row :gutter="16">
+              <a-col :xs="24" :sm="12">
+                <a-form-item label="Контактное лицо">
+                  <a-input
+                    v-model:value="form.contactName"
+                    placeholder="ФИО контактного лица"
+                    :maxlength="200"
+                  />
+                </a-form-item>
+              </a-col>
+              <a-col :xs="24" :sm="12">
+                <a-form-item label="Телефон">
+                  <a-input
+                    v-model:value="form.contactPhone"
+                    placeholder="+7 900 000-00-00"
+                    :maxlength="32"
+                  />
+                </a-form-item>
+              </a-col>
+            </a-row>
+          </section>
 
-            <div class="grid gap-4 sm:grid-cols-2">
-              <AppInput v-model="form.contactName" label="Контактное лицо" required />
-              <AppInput v-model="form.contactPhone" label="Телефон" type="tel" required />
-            </div>
-          </div>
-        </AppCard>
-
-        <AppCard>
-          <div class="flex items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
-            <div>
-              <h2 class="text-sm font-semibold text-slate-900">Оборудование клиента</h2>
-              <p class="mt-0.5 text-xs text-slate-500">Каждая единица оборудования добавляется отдельно.</p>
-            </div>
-            <AppButton variant="secondary" size="sm" @click="addEquipment">
-              <template #icon><AppIcon name="plus" class="size-4" /></template>
-              Добавить
-            </AppButton>
-          </div>
-
-          <div class="space-y-3 p-5">
+          <OrderComposition
+            :items="compositionItems"
+            :count="itemsCount"
+            :currency="cartCurrency"
+            :can-add="true"
+            :add-label="canManageOrders ? 'Добавить задачу' : 'Добавить услугу'"
+            :empty-text="canManageOrders ? 'В заказе пока нет задач' : 'В заказе пока нет услуг'"
+            :editable="canManageOrders"
+            removable
+            @add="canManageOrders ? openTaskForm() : openAddService()"
+            @edit="editCompositionTask"
+            @remove="removeCompositionTask"
+            @open-equipment="openEquipmentPage"
+          >
             <div
-              v-if="equipmentItems.length === 0"
-              class="rounded-xl border border-dashed border-slate-300 px-4 py-5 text-center text-sm text-slate-500"
-            >
-              Оборудование не добавлено. Это необязательно.
-            </div>
-
-            <div
-              v-for="item in equipmentItems"
+              v-for="item in cartItems"
               :key="item.key"
-              class="space-y-3 rounded-xl border border-slate-200 p-3"
+              class="flex items-start justify-between gap-4 rounded-xl border border-slate-200 p-3.5"
             >
-              <div class="grid gap-3 sm:grid-cols-2">
-                <AppInput v-model="item.name" label="Название" placeholder="Принтер HP LaserJet" required />
-                <AppInput v-model="item.model" label="Модель" placeholder="LaserJet Pro M404dn" />
+              <div class="min-w-0">
+                <p class="text-sm font-medium text-slate-900">{{ item.service.name }}</p>
+                <p v-if="optionSummary(item.service, item.options)" class="mt-0.5 text-xs text-slate-500">
+                  {{ optionSummary(item.service, item.options) }}
+                </p>
+                <p class="mt-1 text-xs text-slate-500">
+                  {{ item.quantity }} × {{ formatPrice(item.unitPrice, item.service.currency) }}
+                </p>
               </div>
-              <div class="grid gap-3 sm:grid-cols-2">
-                <AppInput v-model="item.barcode" label="Штрихкод" placeholder="Штрихкод единицы" required />
-                <AppInput v-model="item.serialNumber" label="Серийный номер" placeholder="S/N" />
-              </div>
-              <div class="grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
-                <AppInput v-model="item.comment" label="Комментарий" placeholder="Состояние, комплектация" />
-                <a-button
-                  type="text"
-                  danger
-                  shape="circle"
-                  aria-label="Удалить оборудование"
-                  @click="removeEquipment(item.key)"
-                >
+              <div class="flex items-center gap-3">
+                <span class="text-sm font-semibold tabular-nums text-slate-900">
+                  {{ formatPrice(item.quantity * item.unitPrice, item.service.currency) }}
+                </span>
+                <a-button type="text" danger shape="circle" size="small" @click="removeItem(item.key)">
                   <template #icon><AppIcon name="close" class="size-4" /></template>
                 </a-button>
               </div>
             </div>
-          </div>
-        </AppCard>
 
-        <AppCard>
-          <div class="border-b border-slate-100 px-5 py-4">
-            <h2 class="text-sm font-semibold text-slate-900">Детали и сроки</h2>
-          </div>
-
-          <div class="p-5 flex flex-col gap-4">
-            <AppTextarea v-model="form.comment" label="Комментарий" placeholder="Опишите проблему или пожелания" />
-            <AppCheckbox v-model="form.isAsap" label="Как можно скорее" description="Заказ будет помечен как срочный" />
-            <div>
-              <label class="mb-1.5 block text-sm font-medium text-slate-700">Дата и время выполнения</label>
-              <input
-                v-model="form.dueDate"
-                type="datetime-local"
-                step="60"
-                class="block h-11 w-full rounded-xl border border-slate-200 bg-white px-3.5 text-sm text-slate-900 shadow-sm outline-none transition focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10"
-              />
-            </div>
-          </div>
-        </AppCard>
-
-        <AppCard>
-          <div class="border-b border-slate-100 px-5 py-4">
-            <h2 class="text-sm font-semibold text-slate-900">Оплата</h2>
-          </div>
-
-          <div class="grid gap-3 p-5 sm:grid-cols-2">
             <div
-              v-for="option in paymentOptions"
-              :key="option.value"
-              class="flex cursor-pointer gap-3 rounded-xl border p-3 transition"
-              :class="
-                form.paymentMethod === option.value
-                  ? 'border-brand-500 bg-brand-50/60 ring-1 ring-brand-500'
-                  : 'border-slate-200 hover:border-slate-300'
-              "
-              @click="form.paymentMethod = option.value"
+              v-for="item in draftProducts"
+              :key="item.key"
+              class="flex items-start justify-between gap-4 rounded-xl border border-amber-100 bg-amber-50/30 p-3.5"
             >
-              <a-radio
-                :checked="form.paymentMethod === option.value"
-                @change="form.paymentMethod = option.value"
+              <div class="min-w-0">
+                <p class="text-sm font-medium text-slate-900">{{ item.name }}</p>
+                <p class="mt-1 text-xs text-slate-500">
+                  {{ item.quantity }} × {{ formatPrice(item.price) }}
+                </p>
+              </div>
+              <div class="flex items-center gap-3">
+                <span class="text-sm font-semibold tabular-nums text-slate-900">
+                  {{ formatPrice(item.quantity * item.price) }}
+                </span>
+                <a-button type="text" danger shape="circle" size="small" @click="removeDraftProduct(item.key)">
+                  <template #icon><AppIcon name="close" class="size-4" /></template>
+                </a-button>
+              </div>
+            </div>
+          </OrderComposition>
+
+          <section class="space-y-4 pb-2">
+            <div>
+              <h2 class="text-base font-semibold text-slate-900">Дополнительно</h2>
+            </div>
+
+            <a-form-item label="Комментарий к заказу">
+              <a-textarea
+                v-model:value="form.comment"
+                :rows="4"
+                placeholder="Опишите проблему или пожелания"
               />
-              <span>
-                <span class="block text-sm font-medium text-slate-900">{{ option.label }}</span>
-                <span class="mt-0.5 block text-xs text-slate-500">{{ option.hint }}</span>
-              </span>
+            </a-form-item>
+
+            <div class="mb-4">
+              <a-checkbox v-model:checked="form.isAsap">
+                Как можно скорее
+                <span class="ml-2 text-xs text-slate-500">Заказ будет помечен как срочный</span>
+              </a-checkbox>
+            </div>
+
+            <a-form-item v-if="!form.isAsap" label="Дата и время выполнения">
+              <a-input v-model:value="form.dueDate" type="datetime-local" size="large" />
+            </a-form-item>
+          </section>
+        </a-form>
+      </a-col>
+
+      <a-col :xs="24" :lg="9" :xl="8">
+        <div class="space-y-4 lg:sticky lg:top-6">
+          <div class="space-y-3 border-b border-slate-100 pb-4">
+            <h2 class="text-base font-semibold text-slate-900">Итого</h2>
+            <div class="flex items-center justify-between text-sm">
+              <span class="text-slate-500">Позиции</span>
+              <span class="font-medium tabular-nums">{{ itemsCount }}</span>
+            </div>
+            <div class="flex items-center justify-between text-sm">
+              <span class="text-slate-500">Задачи</span>
+              <span class="font-medium tabular-nums">{{ taskItems.length }}</span>
+            </div>
+            <div class="flex items-center justify-between text-sm">
+              <span class="text-slate-500">Услуги</span>
+              <span class="font-medium tabular-nums">{{ cartItems.length }}</span>
             </div>
           </div>
-        </AppCard>
-      </form>
 
-      <aside class="lg:sticky lg:top-10 lg:self-start">
-        <AppCard>
-          <div class="p-5">
-            <h2 class="text-sm font-semibold text-slate-900">Итого</h2>
-            <dl class="mt-4 space-y-2.5 text-sm">
-              <div class="flex items-center justify-between gap-4">
-                <dt class="text-slate-500">Позиции</dt>
-                <dd class="tabular-nums font-medium text-slate-900">{{ itemsCount }}</dd>
-              </div>
-              <div class="flex items-center justify-between gap-4">
-                <dt class="text-slate-500">Услуги</dt>
-                <dd class="tabular-nums font-medium text-slate-900">{{ cartItems.length }}</dd>
-              </div>
-            </dl>
-            <div class="mt-4 border-t border-slate-100 pt-4">
-              <p class="text-xs text-slate-500">К оплате</p>
-              <p class="mt-1 text-3xl font-semibold tracking-tight text-slate-900">
-                {{ cartItems.length ? formatPrice(cartTotal, cartCurrency) : '—' }}
-              </p>
-            </div>
-            <AppButton block class="mt-4" type="button" :loading="saving" :disabled="cartItems.length === 0" @click="submit">
-              Оформить заказ
-            </AppButton>
-            <p v-if="cartItems.length === 0" class="mt-2 text-center text-xs text-slate-400">
-              Добавьте хотя бы одну услугу в корзину
+          <div>
+            <p class="text-xs text-slate-500">Начальная стоимость</p>
+            <p class="mt-1 text-3xl font-semibold tracking-tight text-slate-900">
+              {{ cartItems.length || taskItems.length || draftProducts.length ? formatPrice(cartTotal, cartCurrency) : '—' }}
             </p>
           </div>
-        </AppCard>
-      </aside>
-    </div>
 
+          <a-button
+            type="primary"
+            size="large"
+            block
+            :loading="saving"
+            :disabled="cartItems.length === 0 && taskItems.length === 0"
+            @click="submit"
+          >
+            Оформить заказ
+          </a-button>
+          <p
+            v-if="cartItems.length === 0 && taskItems.length === 0"
+            class="text-center text-xs text-slate-400"
+          >
+            Добавьте хотя бы одну задачу
+          </p>
+        </div>
+      </a-col>
+    </a-row>
     <AppModal
       v-if="showAddService"
       title="Добавить услугу"
@@ -668,9 +973,7 @@ async function submit(): Promise<void> {
           placeholder="Общий комментарий клиента к этой услуге"
         />
 
-        <p v-if="addError" class="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
-          {{ addError }}
-        </p>
+        <p v-if="addError" class="hidden">{{ addError }}</p>
       </div>
 
       <template #footer>
@@ -678,5 +981,89 @@ async function submit(): Promise<void> {
         <AppButton :disabled="!selectedService" @click="addToCart">Добавить</AppButton>
       </template>
     </AppModal>
+
+    <AppModal
+      v-if="showTaskTypePicker"
+      title="Выберите тип задачи"
+      description="Сначала выберите шаблон, затем заполните параметры задачи."
+      @close="showTaskTypePicker = false"
+    >
+      <div class="space-y-4">
+        <AppSelect
+          v-model="selectedTaskTypeId"
+          label="Тип задачи"
+          :options="taskTypeOptions"
+          placeholder="Выберите тип задачи"
+        />
+        <p v-if="taskTypes.length === 0" class="text-sm text-amber-600">
+          Нет активных типов задач. Создайте тип задачи в настройках.
+        </p>
+        <div class="flex justify-end gap-2">
+          <AppButton variant="secondary" @click="showTaskTypePicker = false">Отмена</AppButton>
+          <AppButton :disabled="!selectedTaskTypeId" @click="continueTaskForm">Далее</AppButton>
+        </div>
+      </div>
+    </AppModal>
+
+    <a-modal
+      :open="showTaskForm"
+      :title="editingTaskKey ? 'Изменить задачу' : (selectedTaskType?.name || 'Задача')"
+      width="760px"
+      :footer="null"
+      centered
+      destroy-on-close
+      :mask-closable="false"
+      @cancel="closeTaskForm"
+    >
+      <CartridgeTaskForm
+        :client-id="form.clientId"
+        :task-type-id="selectedTaskTypeId"
+        :initial-task="editingTask?.payload"
+        :engineers="engineers"
+        @saved="addTask"
+        @cancel="closeTaskForm"
+      />
+    </a-modal>
+
+    <a-modal
+      :open="showClientModal"
+      title="Новый клиент"
+      :footer="null"
+      centered
+      :mask-closable="false"
+      @cancel="showClientModal = false"
+    >
+      <a-form layout="vertical">
+        <a-row :gutter="12">
+          <a-col :xs="24" :sm="12">
+            <a-form-item label="Фамилия" required>
+              <a-input v-model:value="clientForm.last_name" />
+            </a-form-item>
+          </a-col>
+          <a-col :xs="24" :sm="12">
+            <a-form-item label="Имя" required>
+              <a-input v-model:value="clientForm.first_name" />
+            </a-form-item>
+          </a-col>
+          <a-col :xs="24" :sm="12">
+            <a-form-item label="Отчество">
+              <a-input v-model:value="clientForm.middle_name" />
+            </a-form-item>
+          </a-col>
+          <a-col :xs="24" :sm="12">
+            <a-form-item label="Телефон" required>
+              <a-input v-model:value="clientForm.phone" type="tel" />
+            </a-form-item>
+          </a-col>
+        </a-row>
+        <p v-if="clientError" class="text-sm text-red-600">{{ clientError }}</p>
+        <a-space class="flex justify-end">
+          <a-button @click="showClientModal = false">Отмена</a-button>
+          <a-button type="primary" :loading="clientSaving" @click="createClient">
+            Создать клиента
+          </a-button>
+        </a-space>
+      </a-form>
+    </a-modal>
   </div>
 </template>

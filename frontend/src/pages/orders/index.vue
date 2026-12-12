@@ -8,7 +8,6 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 
 import { ordersApi } from '@/api/orders'
-import { usersApi } from '@/api/users'
 import OrderCard from '@/components/domain/OrderCard.vue'
 import AppBadge from '@/components/ui/AppBadge.vue'
 import AppButton from '@/components/ui/AppButton.vue'
@@ -20,10 +19,10 @@ import AppSelect from '@/components/ui/AppSelect.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import { ORDER_STATUS_FILTERS, ORDER_STATUS_META, PAYMENT_STATUS_META } from '@/constants/orders'
 import { useAuthStore } from '@/stores/auth'
-import type { Order, OrderStatus, User } from '@/types'
+import type { Order, OrderStatus } from '@/types'
 import type { BadgeTone } from '@/types/ui'
 import { errorText } from '@/utils/errors'
-import { formatDate, formatDateTime, formatPersonName, formatPrice } from '@/utils/format'
+import { formatDate, formatDateTime, formatPrice } from '@/utils/format'
 
 const auth = useAuthStore()
 const router = useRouter()
@@ -50,8 +49,6 @@ let pageObserver: IntersectionObserver | undefined
 const selected = ref<Order | null>(null)
 const detailLoading = ref(false)
 const actionLoading = ref(false)
-const engineers = ref<User[]>([])
-const assignEngineerId = ref('')
 
 const statusOptions = ORDER_STATUS_FILTERS
 
@@ -66,10 +63,6 @@ const pageDescription = computed(() => {
   if (isEngineer.value) return 'Задачи по вашим компетенциям.'
   return 'Все заказы компании: распределение инженеров, статусы и оплата.'
 })
-
-const engineerOptions = computed(() =>
-  engineers.value.map((engineer) => ({ value: engineer.id, label: formatPersonName(engineer) })),
-)
 
 function statusTone(status: OrderStatus): BadgeTone {
   return ORDER_STATUS_META[status].tone
@@ -133,19 +126,8 @@ async function loadNextIfNeeded(): Promise<void> {
   }
 }
 
-async function loadEngineers(): Promise<void> {
-  if (!canManageOrders.value) return
-  try {
-    const data = await usersApi.list({ role: 'engineer', limit: 100 })
-    engineers.value = data.items
-  } catch {
-    engineers.value = []
-  }
-}
-
 onMounted(() => {
   void load()
-  void loadEngineers()
 
   if (loadMoreSentinel.value && typeof IntersectionObserver !== 'undefined') {
     pageObserver = new IntersectionObserver(
@@ -211,13 +193,6 @@ async function runAction(action: () => Promise<Order>): Promise<void> {
 function claim(): void {
   if (!selected.value) return
   void runAction(() => ordersApi.claim(selected.value!.id))
-}
-
-function assign(): void {
-  if (!selected.value || !assignEngineerId.value) return
-  void runAction(() =>
-    ordersApi.assign(selected.value!.id, { engineer_id: assignEngineerId.value }),
-  )
 }
 
 function complete(): void {

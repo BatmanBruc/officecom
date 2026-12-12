@@ -103,6 +103,7 @@ export interface OrderStatusHistory {
   id: number
   status: OrderStatus
   status_code?: number
+  event_type?: string
   comment: string
   changed_by?: OrderParticipant | null
   created_at: string
@@ -138,6 +139,75 @@ export interface OrderEquipment {
   updated_at: string
 }
 
+export interface OrderProduct {
+  id: string
+  product_id?: string | null
+  product?: Product | null
+  equipment_id?: number | null
+  equipment?: EquipmentItem | null
+  product_name: string
+  quantity: number
+  unit_price: number
+  total_price: number
+  created_by?: string | null
+  created_at: string
+  updated_at: string
+}
+
+export type TaskStatus = 'new' | 'assigned' | 'in_progress' | 'waiting' | 'done' | 'canceled'
+
+export interface TaskEquipment {
+  id: string
+  task_id: string
+  client_equipment_id: number
+  equipment_name: string
+  equipment_barcode: string
+}
+
+export interface TaskServiceItem {
+  id: string
+  task_id: string
+  task_type_service_id?: string | null
+  service_group_id?: string | null
+  service_group_code?: string
+  service_id: string
+  service_name: string
+  quantity: number
+  unit_price?: number
+  total_price?: number
+}
+
+export interface TaskProductItem {
+  id: string
+  task_id: string
+  task_type_product_id?: string | null
+  product_type_id?: number | null
+  product_id: string
+  product_name: string
+  quantity: number
+  unit_price?: number
+  total_price?: number
+}
+
+export interface OrderTask {
+  id: string
+  order_id: string
+  task_type_id?: string | null
+  task_type_name: string
+  engineer_id?: string | null
+  status: TaskStatus
+  client_comment: string
+  work_done: string
+  waiting_reason: string
+  due_date?: string | null
+  completed_at?: string | null
+  equipment: TaskEquipment[]
+  services: TaskServiceItem[]
+  products: TaskProductItem[]
+  created_at: string
+  updated_at: string
+}
+
 export interface Order {
   id: string
   external_id?: string
@@ -149,6 +219,8 @@ export interface Order {
   status_code?: number
 
   items: OrderItem[]
+  tasks?: OrderTask[]
+  products?: OrderProduct[]
   equipment: OrderEquipment[]
 
   client?: OrderParticipant | null
@@ -222,8 +294,16 @@ export interface OrderEquipmentPayload {
   comment?: string
 }
 
+export interface CreateOrderProductPayload {
+  product_id?: string
+  equipment_id?: number
+  quantity: number
+}
+
 export interface CreateOrderPayload {
-  items: CreateOrderItemPayload[]
+  items?: CreateOrderItemPayload[]
+  tasks?: OrderTaskPayload[]
+  products?: CreateOrderProductPayload[]
   equipment?: OrderEquipmentPayload[]
   client_id?: string
   engineer_id?: string | null
@@ -319,7 +399,10 @@ export interface EquipmentItem {
   id: number
   type_id: number
   type?: EquipmentType
+  name: string
   barcode?: string | null
+  owner_type: 'client' | 'company'
+  sale_price: number
   attributes: Record<string, unknown>
   created_at: string
   updated_at: string
@@ -327,7 +410,10 @@ export interface EquipmentItem {
 
 export interface EquipmentWritePayload {
   type_id: number
+  name?: string
   barcode?: string
+  owner_type?: 'client' | 'company'
+  sale_price?: number
   attributes: Record<string, unknown>
 }
 
@@ -345,6 +431,88 @@ export interface ClientEquipment {
   updated_at: string
 }
 
+export interface ProductType {
+  id: number
+  code: string
+  name: string
+  created_at: string
+}
+
+export interface TaskTypeEquipment {
+  id: string
+  task_type_id: string
+  equipment_type_id: number
+  equipment_type?: { id: number; code: string; name: string }
+  min_quantity: number
+  max_quantity: number
+  sort_order: number
+}
+
+export interface TaskTypeServiceGroup {
+  id: string
+  task_type_id: string
+  code: string
+  name: string
+  min_select: number
+  max_select: number
+  sort_order: number
+}
+
+export interface TaskTypeService {
+  id: string
+  task_type_id: string
+  group_id?: string | null
+  service_id: string
+  service?: Service
+  quantity: number
+  is_default: boolean
+  sort_order: number
+}
+
+export interface TaskTypeProduct {
+  id: string
+  task_type_id: string
+  product_type_id: number
+  product_type?: ProductType
+  quantity: number
+  required: boolean
+  sort_order: number
+}
+
+export interface TaskType {
+  id: string
+  code: string
+  name: string
+  description: string
+  is_active: boolean
+  equipment: TaskTypeEquipment[]
+  service_groups: TaskTypeServiceGroup[]
+  services: TaskTypeService[]
+  products: TaskTypeProduct[]
+  created_at: string
+  updated_at: string
+}
+
+export interface OrderTaskServiceSelection {
+  task_type_service_id: string
+  service_id: string
+}
+
+export interface OrderTaskProductSelection {
+  task_type_product_id: string
+  product_id: string
+}
+
+export interface OrderTaskPayload {
+  task_type_id: string
+  engineer_id?: string | null
+  equipment_ids: number[]
+  service_selections: OrderTaskServiceSelection[]
+  product_selections: OrderTaskProductSelection[]
+  comment?: string
+  due_date?: string | null
+}
+
 export interface Product {
   id: string
   barcode: string
@@ -352,6 +520,8 @@ export interface Product {
   price: number
   manufacturer: string | null
   vendor: string | null
+  product_type_id?: number | null
+  product_type?: ProductType | null
   created_at: string
   updated_at: string
 }

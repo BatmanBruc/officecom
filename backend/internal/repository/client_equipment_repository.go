@@ -40,6 +40,30 @@ func (r *clientEquipmentRepository) FindByID(
 	return &item, nil
 }
 
+func (r *clientEquipmentRepository) Update(
+	ctx context.Context,
+	item *domain.ClientEquipment,
+) error {
+	return wrapError("update client equipment", r.db.WithContext(ctx).
+		Omit("Equipment", "Client").
+		Save(item).
+		Error)
+}
+
+func (r *clientEquipmentRepository) FindByBarcode(
+	ctx context.Context,
+	barcode string,
+) (*domain.ClientEquipment, error) {
+	var item domain.ClientEquipment
+	if err := r.db.WithContext(ctx).
+		Where("barcode = ?", strings.TrimSpace(barcode)).
+		First(&item).
+		Error; err != nil {
+		return nil, wrapError("find client equipment by barcode", err)
+	}
+	return &item, nil
+}
+
 func (r *clientEquipmentRepository) List(
 	ctx context.Context,
 	filter ClientEquipmentFilter,

@@ -10,9 +10,15 @@ definePage({
 })
 
 import { computed, onMounted, reactive, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { message } from 'antdv-next'
 
+import { clientEquipmentApi } from '@/api/clientEquipment'
+import { barcodesApi } from '@/api/barcodes'
 import { equipmentApi } from '@/api/equipment'
+import { usersApi } from '@/api/users'
 import AppButton from '@/components/ui/AppButton.vue'
+import BarcodeField from '@/components/ui/BarcodeField.vue'
 import AppCard from '@/components/ui/AppCard.vue'
 import AppCheckbox from '@/components/ui/AppCheckbox.vue'
 import AppEmptyState from '@/components/ui/AppEmptyState.vue'
@@ -20,36 +26,83 @@ import AppIcon from '@/components/ui/AppIcon.vue'
 import AppInput from '@/components/ui/AppInput.vue'
 import AppModal from '@/components/ui/AppModal.vue'
 import AppSelect from '@/components/ui/AppSelect.vue'
+import EntitySelect, { type EntitySelectOption } from '@/components/ui/EntitySelect.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import type {
+  ClientEquipment,
   EquipmentFieldOption,
   EquipmentItem,
   EquipmentType,
   EquipmentTypeField,
+  User,
 } from '@/types'
 import { apiErrorText, showApiError } from '@/utils/errors'
+import { formatPersonName } from '@/utils/format'
 
 const types = ref<EquipmentType[]>([])
 const items = ref<EquipmentItem[]>([])
 const total = ref(0)
+const route = useRoute()
+const router = useRouter()
 const page = ref(1)
 const limit = 20
 const search = ref('')
 const typeFilter = ref('')
 const loading = ref(false)
 const saving = ref(false)
+const barcodeValid = ref(true)
 const error = ref('')
 const formError = ref('')
 const showForm = ref(false)
 const editingId = ref<number | null>(null)
+const linkId = ref<number | null>(null)
+const clients = ref<User[]>([])
+const clientSearchLoading = ref(false)
+const selectedClientOption = ref<EntitySelectOption>()
+const showClientModal = ref(false)
+const clientSaving = ref(false)
+const clientError = ref('')
+const clientForm = reactive({
+  last_name: '',
+  first_name: '',
+  middle_name: '',
+  phone: '',
+})
 
 const form = reactive({
   type_id: '',
+  name: '',
   barcode: '',
+  owner_type: 'company' as 'client' | 'company',
+  sale_price: '',
+  client_id: '',
   attributes: {} as Record<string, unknown>,
 })
 
+const ownerOptions = [
+  { value: 'client', label: 'У клиента' },
+  { value: 'company', label: 'В компании' },
+]
+
+const barcodeType = computed<'cartridge' | 'equipment'>(() =>
+  selectedType.value?.code === 'cartridge' ? 'cartridge' : 'equipment',
+)
+
 const typeOptions = computed(() => types.value.map((item) => ({ value: String(item.id), label: item.name })))
+const clientOptions = computed<EntitySelectOption[]>(() => {
+  const options: EntitySelectOption[] = clients.value.map((client) => ({
+    value: client.id,
+    label: formatPersonName(client),
+    description: client.phone ?? '',
+  }))
+  if (
+    selectedClientOption.value &&
+    !options.some((option) => option.value === selectedClientOption.value?.value)
+  ) {
+    options.unshift(selectedClientOption.value)
+  }
+  return options
+})
 const selectedType = computed(() => types.value.find((item) => String(item.id) === form.type_id) ?? null)
 const fields = computed(() =>
   (selectedType.value?.fields ?? []).filter((field) => field.is_active).sort((a, b) => a.sort_order - b.sort_order),
@@ -104,24 +157,147 @@ onMounted(async () => {
     showApiError(caught, 'Не удалось загрузить типы оборудования')
   }
   await load()
+  await openEditFromQuery()
 })
+
+function openDetails(item: EquipmentItem): void {
+  const href = router.resolve({
+    name: 'equipment-detail',
+    params: { id: String(item.id) },
+  }).href
+  window.open(href, '_blank')
+}
+
+async function openEditFromQuery(): Promise<void> {
+  const raw = route.query.edit
+  const id = Number(Array.isArray(raw) ? raw[0] : raw)
+  if (!id) return
+  let item = items.value.find((entry) => entry.id === id)
+  if (!item) {
+    try {
+      item = await equipmentApi.get(id)
+    } catch {
+      return
+    }
+  }
+  openEdit(item)
+  const query = { ...route.query }
+  delete query.edit
+  void router.replace({ query })
+}
+
+let clientSearchTimer: ReturnType<typeof setTimeout> | undefined
+async function searchClients(query: string): Promise<void> {
+  if (clientSearchTimer) clearTimeout(clientSearchTimer)
+  const value = query.trim()
+  if (!value) {
+    clients.value = []
+    clientSearchLoading.value = false
+    return
+  }
+  clientSearchTimer = setTimeout(async () => {
+    clientSearchLoading.value = true
+    try {
+      const data = await usersApi.list({ role: 'client', search: value, limit: 5 })
+      clients.value = data.items
+    } catch {
+      clients.value = []
+    } finally {
+      clientSearchLoading.value = false
+    }
+  }, 300)
+}
+
+function openClientModal(): void {
+  clientForm.last_name = ''
+  clientForm.first_name = ''
+  clientForm.middle_name = ''
+  clientForm.phone = ''
+  clientError.value = ''
+  showClientModal.value = true
+}
+
+async function createClient(): Promise<void> {
+  clientError.value = ''
+  if (!clientForm.last_name.trim() || !clientForm.first_name.trim()) {
+    clientError.value = 'Укажите фамилию и имя'
+    return
+  }
+  if (!clientForm.phone.trim()) {
+    clientError.value = 'Укажите телефон'
+    return
+  }
+  clientSaving.value = true
+  try {
+    const stamp = Date.now()
+    const client = await usersApi.create({
+      last_name: clientForm.last_name.trim(),
+      first_name: clientForm.first_name.trim(),
+      middle_name: clientForm.middle_name.trim(),
+      phone: clientForm.phone.trim(),
+      email: `client-${stamp}@officecom.local`,
+      password: `Client-${stamp}!`,
+      role: 'client',
+    })
+    clients.value = [...clients.value, client]
+    selectedClientOption.value = {
+      value: client.id,
+      label: formatPersonName(client),
+      description: client.phone ?? '',
+    }
+    form.client_id = client.id
+    showClientModal.value = false
+    message.success('Клиент создан')
+  } catch (caught) {
+    clientError.value = apiErrorText(caught, 'Не удалось создать клиента')
+  } finally {
+    clientSaving.value = false
+  }
+}
 
 function openCreate(): void {
   editingId.value = null
+  linkId.value = null
   form.type_id = types.value[0] ? String(types.value[0].id) : ''
+  form.name = ''
   form.barcode = ''
+  form.owner_type = 'company'
+  form.sale_price = ''
+  form.client_id = ''
+  selectedClientOption.value = undefined
   form.attributes = {}
   formError.value = ''
   showForm.value = true
 }
 
-function openEdit(item: EquipmentItem): void {
+async function openEdit(item: EquipmentItem): Promise<void> {
   editingId.value = item.id
   form.type_id = String(item.type_id)
+  form.name = item.name ?? ''
   form.barcode = item.barcode ?? ''
+  form.owner_type = item.owner_type ?? 'company'
+  form.sale_price = item.sale_price ? String(item.sale_price) : ''
+  form.client_id = ''
+  selectedClientOption.value = undefined
+  linkId.value = null
   form.attributes = { ...(item.attributes ?? {}) }
   formError.value = ''
   showForm.value = true
+  try {
+    const page = await clientEquipmentApi.list({ equipment_id: item.id, limit: 1 })
+    const link: ClientEquipment | undefined = page.items[0]
+    if (link) {
+      linkId.value = link.id
+      form.client_id = link.client_id ?? ''
+      selectedClientOption.value = {
+        value: link.client_id ?? '',
+        label: link.client ? formatPersonName(link.client) : link.client_name || 'Клиент',
+        description: link.client?.phone ?? link.client_phone ?? '',
+      }
+    }
+  } catch {
+    // оборудование можно редактировать и без загруженной привязки
+  }
 }
 
 function valueOf(field: EquipmentTypeField): string {
@@ -167,19 +343,45 @@ async function save(): Promise<void> {
     formError.value = 'Выберите тип оборудования'
     return
   }
+  if (form.barcode.trim() && !barcodeValid.value) {
+    formError.value = 'Исправьте штрихкод или сгенерируйте новый'
+    return
+  }
   saving.value = true
   formError.value = ''
   try {
     const payload = {
       type_id: Number(form.type_id),
+      ...(form.name.trim() ? { name: form.name.trim() } : {}),
       ...(form.barcode.trim() ? { barcode: form.barcode.trim() } : {}),
+      owner_type: form.owner_type,
+      ...(form.sale_price !== '' ? { sale_price: Number(form.sale_price) } : {}),
       attributes: { ...form.attributes },
     }
-    if (editingId.value) {
-      await equipmentApi.update(editingId.value, payload)
-    } else {
-      await equipmentApi.create(payload)
+    const equipment = editingId.value
+      ? await equipmentApi.update(editingId.value, payload)
+      : await equipmentApi.create(payload)
+
+    if (form.owner_type === 'client' && form.client_id) {
+      if (linkId.value) {
+        await clientEquipmentApi.update(linkId.value, form.client_id)
+      } else {
+        const barcode =
+          equipment.barcode ||
+          (await barcodesApi.generate('cartridge')).barcode
+        const link = await clientEquipmentApi.create({
+          name: equipment.name || `Оборудование#${equipment.id}`,
+          barcode,
+          equipment_id: equipment.id,
+          client_id: form.client_id,
+        })
+        linkId.value = link.id
+      }
+    } else if (form.owner_type === 'company' && linkId.value) {
+      await clientEquipmentApi.remove(linkId.value)
+      linkId.value = null
     }
+
     showForm.value = false
     await load()
   } catch (caught) {
@@ -241,11 +443,18 @@ function attributeSummary(item: EquipmentItem): string {
           class="cursor-pointer p-5 transition hover:border-brand-300"
           role="button"
           tabindex="0"
-          @click="openEdit(item)"
-          @keydown.enter="openEdit(item)"
+          @click="openDetails(item)"
+          @keydown.enter="openDetails(item)"
         >
-          <p class="font-mono text-sm font-semibold text-slate-900">{{ item.barcode || 'Без штрихкода' }}</p>
-          <p class="mt-1 text-xs text-slate-500">{{ item.type?.name || '—' }}</p>
+          <div class="flex items-start justify-between gap-3">
+            <div class="min-w-0">
+              <p class="font-mono text-sm font-semibold text-slate-900">{{ item.name || 'Без наименования' }}</p>
+              <p class="mt-1 text-xs text-slate-500">{{ item.type?.name || '—' }}</p>
+            </div>
+            <AppButton variant="secondary" size="sm" @click.stop="openEdit(item)">
+              Изменить
+            </AppButton>
+          </div>
           <p class="mt-3 line-clamp-2 text-xs text-slate-500">{{ attributeSummary(item) }}</p>
         </AppCard>
       </div>
@@ -266,7 +475,35 @@ function attributeSummary(item: EquipmentItem): string {
       <div class="space-y-4">
         <div class="grid gap-4 sm:grid-cols-2">
           <AppSelect v-model="form.type_id" label="Тип оборудования" :options="typeOptions" />
-          <AppInput v-model="form.barcode" label="Штрихкод" />
+          <AppInput v-model="form.name" label="Наименование" placeholder="Оставьте пустым для автоматического" />
+          <BarcodeField
+            v-model="form.barcode"
+            :barcode-type="barcodeType"
+            hint="Введите 13 цифр или сгенерируйте новый код"
+            @validity="barcodeValid = $event"
+          />
+          <AppSelect v-model="form.owner_type" label="Владелец" :options="ownerOptions" />
+          <AppInput
+            v-if="form.owner_type === 'company'"
+            v-model="form.sale_price"
+            label="Цена продажи, ₽"
+            type="number"
+            placeholder="Например, 1500"
+          />
+          <EntitySelect
+            v-if="form.owner_type === 'client'"
+            v-model="form.client_id"
+            label="Клиент"
+            :options="clientOptions"
+            :loading="clientSearchLoading"
+            remote
+            placeholder="Начните вводить имя или телефон"
+            empty-text="Введите ФИО или телефон"
+            create-label="Добавить клиента"
+            @search="searchClients"
+            @select="selectedClientOption = $event"
+            @create="openClientModal"
+          />
         </div>
 
         <div v-if="selectedType" class="grid gap-4 sm:grid-cols-2">
@@ -308,6 +545,28 @@ function attributeSummary(item: EquipmentItem): string {
       <template #footer>
         <AppButton variant="secondary" @click="showForm = false">Отмена</AppButton>
         <AppButton :loading="saving" @click="save">Сохранить</AppButton>
+      </template>
+    </AppModal>
+
+    <AppModal
+      v-if="showClientModal"
+      title="Новый клиент"
+      description="Укажите ФИО и телефон. Клиент сразу будет выбран для оборудования."
+      @close="showClientModal = false"
+    >
+      <div class="space-y-4">
+        <div class="grid gap-4 sm:grid-cols-2">
+          <AppInput v-model="clientForm.last_name" label="Фамилия" required />
+          <AppInput v-model="clientForm.first_name" label="Имя" required />
+          <AppInput v-model="clientForm.middle_name" label="Отчество" />
+          <AppInput v-model="clientForm.phone" label="Телефон" type="tel" required />
+        </div>
+        <p v-if="clientError" class="text-sm text-red-600">{{ clientError }}</p>
+      </div>
+
+      <template #footer>
+        <AppButton variant="secondary" @click="showClientModal = false">Отмена</AppButton>
+        <AppButton :loading="clientSaving" @click="createClient">Создать клиента</AppButton>
       </template>
     </AppModal>
   </div>

@@ -44,6 +44,7 @@ type CreateServiceInput struct {
 	BasePrice       float64
 	WithoutPrice    bool
 	Currency        string
+	EquipmentTypeID *uint64
 	Options         domain.ServiceOptions
 	IsActive        *bool
 	SortOrder       int
@@ -61,6 +62,7 @@ type UpdateServiceInput struct {
 	BasePrice       *float64
 	WithoutPrice    *bool
 	Currency        *string
+	EquipmentTypeID *uint64
 	Options         *domain.ServiceOptions
 	IsActive        *bool
 	SortOrder       *int
@@ -158,6 +160,7 @@ func (s *CatalogService) CreateService(
 		BasePrice:       input.BasePrice,
 		WithoutPrice:    input.WithoutPrice,
 		Currency:        currency,
+		EquipmentTypeID: input.EquipmentTypeID,
 		Options:         input.Options,
 		IsActive:        isActive,
 		SortOrder:       input.SortOrder,
@@ -184,8 +187,8 @@ func (s *CatalogService) UpdateService(
 
 	if input.Slug == nil && input.Name == nil && input.Description == nil &&
 		input.TechnicalDocURL == nil && input.BasePrice == nil && input.Currency == nil &&
-		input.WithoutPrice == nil && input.Options == nil && input.IsActive == nil &&
-		input.SortOrder == nil {
+		input.WithoutPrice == nil && input.EquipmentTypeID == nil && input.Options == nil &&
+		input.IsActive == nil && input.SortOrder == nil {
 		return nil, invalid("нет полей для изменения")
 	}
 
@@ -225,6 +228,9 @@ func (s *CatalogService) UpdateService(
 		if service.WithoutPrice {
 			service.BasePrice = 0
 		}
+	}
+	if input.EquipmentTypeID != nil {
+		service.EquipmentTypeID = input.EquipmentTypeID
 	}
 	if input.Currency != nil {
 		currency, err := normalizeCurrency(*input.Currency)

@@ -34,7 +34,7 @@ func (r *orderRepository) Create(ctx context.Context, order *domain.Order) error
 
 	return wrapError("create order", r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.
-			Omit("Client", "Manager", "Engineer", "Items.Service", "Equipment", "StatusHistory").
+			Omit("Client", "Manager", "Engineer", "Items.Service", "Equipment", "Products", "Tasks", "StatusHistory").
 			Create(order).
 			Error; err != nil {
 			return err
@@ -51,13 +51,32 @@ func (r *orderRepository) Create(ctx context.Context, order *domain.Order) error
 				return err
 			}
 		}
-		return nil
+		for index := range order.Products {
+			order.Products[index].OrderID = order.ID
+			if err := tx.Create(&order.Products[index]).Error; err != nil {
+				return err
+			}
+		}
+		for index := range order.Tasks {
+			task := &order.Tasks[index]
+			task.OrderID = order.ID
+			if err := tx.
+				Omit("Order", "Engineer", "Equipment", "Services", "Products").
+				Create(task).
+				Error; err != nil {
+				return err
+			}
+			if err := createTaskLinks(tx, task); err != nil {
+				return err
+			}
+		}
+		return recalculateOrderTotal(tx, order.ID)
 	}))
 }
 
 func (r *orderRepository) Update(ctx context.Context, order *domain.Order) error {
 	return wrapError("update order", r.db.WithContext(ctx).
-		Omit("Client", "Manager", "Engineer", "Items", "Equipment", "StatusHistory").
+		Omit("Client", "Manager", "Engineer", "Items", "Equipment", "Products", "StatusHistory").
 		Save(order).
 		Error)
 }
@@ -69,7 +88,6 @@ func (r *orderRepository) UpdateItem(ctx context.Context, item *domain.OrderItem
 func (r *orderRepository) UpdateItemPrice(
 	ctx context.Context,
 	item *domain.OrderItem,
-	orderTotal float64,
 ) error {
 	return wrapError("update order item price", r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Model(&domain.OrderItem{}).
@@ -83,44 +101,14 @@ func (r *orderRepository) UpdateItemPrice(
 			}).Error; err != nil {
 			return err
 		}
-		return tx.Model(&domain.Order{}).
-			Where("id = ?", item.OrderID).
-			Update("total_price", orderTotal).Error
-	}))
-}
-
-func (r *orderRepository) UpdateItemService(
-	ctx context.Context,
-	item *domain.OrderItem,
-	orderTotal float64,
-) error {
-	return wrapError("update order item service", r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Model(&domain.OrderItem{}).
-			Where("id = ?", item.ID).
-			Updates(map[string]any{
-				"service_id":               item.ServiceID,
-				"service_name":             item.ServiceName,
-				"technical_doc_url":        item.TechnicalDocURL,
-				"options":                  item.Options,
-				"quantity":                 item.Quantity,
-				"unit_price":               item.UnitPrice,
-				"total_price":              item.TotalPrice,
-				"initial_unit_price":       item.InitialUnitPrice,
-				"price_adjustment_comment": item.PriceAdjustmentComment,
-				"price_adjusted_at":        item.PriceAdjustedAt,
-			}).Error; err != nil {
-			return err
-		}
-		return tx.Model(&domain.Order{}).
-			Where("id = ?", item.OrderID).
-			Update("total_price", orderTotal).Error
+		return recalculateOrderTotal(tx, item.OrderID)
 	}))
 }
 
 func (r *orderRepository) UpdateEquipment(ctx context.Context, order *domain.Order) error {
 	return wrapError("update order equipment", r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.
-			Omit("Client", "Manager", "Engineer", "Items", "Equipment", "StatusHistory").
+			Omit("Client", "Manager", "Engineer", "Items", "Equipment", "Products", "StatusHistory").
 			Save(order).
 			Error; err != nil {
 			return err
@@ -139,10 +127,71 @@ func (r *orderRepository) UpdateEquipment(ctx context.Context, order *domain.Ord
 	}))
 }
 
+func (r *orderRepository) AddEquipment(
+	ctx context.Context,
+	equipment *domain.OrderEquipment,
+) error {
+	if equipment.ID == uuid.Nil {
+		equipment.ID = uuid.New()
+	}
+	return wrapError("add order equipment", r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var count int64
+		if err := tx.Model(&domain.OrderEquipment{}).
+			Where("order_id = ? AND barcode = ?", equipment.OrderID, equipment.Barcode).
+			Count(&count).
+			Error; err != nil {
+			return err
+		}
+		if count > 0 {
+			return nil
+		}
+		return tx.Create(equipment).Error
+	}))
+}
+
+func (r *orderRepository) AddProduct(
+	ctx context.Context,
+	product *domain.OrderProduct,
+) error {
+	if product.ID == uuid.Nil {
+		product.ID = uuid.New()
+	}
+	return wrapError("add order product", r.db.WithContext(ctx).Create(product).Error)
+}
+
+func (r *orderRepository) FindProduct(
+	ctx context.Context,
+	orderID, productID uuid.UUID,
+) (*domain.OrderProduct, error) {
+	var item domain.OrderProduct
+	if err := r.db.WithContext(ctx).
+		Where("id = ? AND order_id = ?", productID, orderID).
+		First(&item).
+		Error; err != nil {
+		return nil, wrapError("find order product", err)
+	}
+	return &item, nil
+}
+
+func (r *orderRepository) DeleteProduct(
+	ctx context.Context,
+	product *domain.OrderProduct,
+) error {
+	return wrapError("delete order product", r.db.WithContext(ctx).
+		Delete(&domain.OrderProduct{}, "id = ?", product.ID).
+		Error)
+}
+
+func (r *orderRepository) RecalculateTotal(ctx context.Context, orderID uuid.UUID) error {
+	return wrapError("recalculate order total", r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return recalculateOrderTotal(tx, orderID)
+	}))
+}
+
 func (r *orderRepository) UpdateWithItems(ctx context.Context, order *domain.Order) error {
 	return wrapError("update order with items", r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.
-			Omit("Client", "Manager", "Engineer", "Items", "Equipment", "StatusHistory").
+			Omit("Client", "Manager", "Engineer", "Items", "Equipment", "Products", "StatusHistory").
 			Save(order).
 			Error; err != nil {
 			return err
@@ -159,7 +208,7 @@ func (r *orderRepository) UpdateWithItems(ctx context.Context, order *domain.Ord
 				return err
 			}
 		}
-		return nil
+		return recalculateOrderTotal(tx, order.ID)
 	}))
 }
 
@@ -174,7 +223,7 @@ func (r *orderRepository) UpdateWithHistory(
 
 	return wrapError("update order with history", r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.
-			Omit("Client", "Manager", "Engineer", "Items", "Equipment", "StatusHistory").
+			Omit("Client", "Manager", "Engineer", "Items", "Equipment", "Products", "StatusHistory").
 			Save(order).
 			Error; err != nil {
 			return err
@@ -212,12 +261,22 @@ func (r *orderRepository) List(ctx context.Context, filter OrderFilter) ([]domai
 
 		if filter.Status != nil {
 			query = query.Where("status = ?", *filter.Status)
+		} else {
+			// По умолчанию скрываем выданные заказы (код 6).
+			// Они доступны только при явном выборе статуса.
+			query = query.Where("status <> ?", domain.OrderStatusIssued)
 		}
 		if filter.ClientID != nil {
 			query = query.Where("client_id = ?", *filter.ClientID)
 		}
 		if filter.EngineerID != nil {
 			query = query.Where("engineer_id = ?", *filter.EngineerID)
+		}
+		if filter.TaskEngineerID != nil {
+			query = query.Where(
+				"EXISTS (SELECT 1 FROM tasks t WHERE t.order_id = orders.id AND t.engineer_id = ? AND t.status <> 'canceled')",
+				*filter.TaskEngineerID,
+			)
 		}
 		if filter.IsAsap != nil {
 			query = query.Where("is_asap = ?", *filter.IsAsap)
@@ -307,8 +366,17 @@ func (r *orderRepository) orderWithDetails(db *gorm.DB) *gorm.DB {
 			return query.Order("position ASC")
 		}).
 		Preload("Items.Service").
-		Preload("Items.Cartridge").
+		Preload("Tasks", func(query *gorm.DB) *gorm.DB {
+			return query.Order("position ASC, created_at ASC")
+		}).
+		Preload("Tasks.Engineer").
+		Preload("Tasks.Equipment").
+		Preload("Tasks.Services").
+		Preload("Tasks.Products").
 		Preload("Equipment").
+		Preload("Products").
+		Preload("Products.Product").
+		Preload("Products.Equipment").
 		Preload("StatusHistory", func(query *gorm.DB) *gorm.DB {
 			return query.Order("created_at ASC")
 		}).

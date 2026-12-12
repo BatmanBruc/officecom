@@ -4,6 +4,17 @@ import (
 	"time"
 )
 
+type EquipmentOwnerType string
+
+const (
+	EquipmentOwnerClient  EquipmentOwnerType = "client"
+	EquipmentOwnerCompany EquipmentOwnerType = "company"
+)
+
+func (o EquipmentOwnerType) Valid() bool {
+	return o == EquipmentOwnerClient || o == EquipmentOwnerCompany
+}
+
 // EquipmentType — тип оборудования и его схема полей.
 type EquipmentType struct {
 	ID          uint64 `gorm:"primaryKey" json:"id"`
@@ -50,11 +61,14 @@ type EquipmentFieldOption struct {
 
 // Equipment — конкретная единица оборудования.
 type Equipment struct {
-	ID         uint64         `gorm:"primaryKey" json:"id"`
-	TypeID     uint64         `gorm:"not null;index" json:"type_id"`
-	Type       *EquipmentType `gorm:"foreignKey:TypeID;constraint:OnUpdate:CASCADE,OnDelete:RESTRICT;" json:"type,omitempty"`
-	Barcode    *string        `gorm:"type:text;uniqueIndex" json:"barcode,omitempty"`
-	Attributes JSONB          `gorm:"type:jsonb;not null;default:'{}'" json:"attributes"`
+	ID         uint64             `gorm:"primaryKey" json:"id"`
+	TypeID     uint64             `gorm:"not null;index" json:"type_id"`
+	Type       *EquipmentType     `gorm:"foreignKey:TypeID;constraint:OnUpdate:CASCADE,OnDelete:RESTRICT;" json:"type,omitempty"`
+	Name       string             `gorm:"type:text;not null;default:''" json:"name"`
+	Barcode    *string            `gorm:"type:text;uniqueIndex" json:"barcode,omitempty"`
+	OwnerType  EquipmentOwnerType `gorm:"type:varchar(20);not null;default:'company';index" json:"owner_type"`
+	SalePrice  float64            `gorm:"type:numeric(12,2);not null;default:0" json:"sale_price"`
+	Attributes JSONB              `gorm:"type:jsonb;not null;default:'{}'" json:"attributes"`
 
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`

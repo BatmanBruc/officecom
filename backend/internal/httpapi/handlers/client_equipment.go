@@ -18,6 +18,7 @@ import (
 // ClientEquipmentService — операции с оборудованием клиентов.
 type ClientEquipmentService interface {
 	Create(ctx context.Context, input service.CreateClientEquipmentInput) (*domain.ClientEquipment, error)
+	Update(ctx context.Context, id uint64, input service.UpdateClientEquipmentInput) (*domain.ClientEquipment, error)
 	List(ctx context.Context, filter repository.ClientEquipmentFilter) ([]domain.ClientEquipment, int64, error)
 	Get(ctx context.Context, id uint64) (*domain.ClientEquipment, error)
 	Delete(ctx context.Context, id uint64) error
@@ -61,6 +62,31 @@ func (h *ClientEquipmentHandler) Create(c *gin.Context) {
 		return
 	}
 	response.JSON(c, http.StatusCreated, item)
+}
+
+type updateClientEquipmentRequest struct {
+	ClientID *uuid.UUID `json:"client_id"`
+}
+
+// Update — PATCH /client-equipment/:clientEquipmentID.
+func (h *ClientEquipmentHandler) Update(c *gin.Context) {
+	id, ok := equipmentIDParam(c, "clientEquipmentID")
+	if !ok {
+		return
+	}
+	var request updateClientEquipmentRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "Некорректный JSON запроса")
+		return
+	}
+	item, err := h.service.Update(c.Request.Context(), id, service.UpdateClientEquipmentInput{
+		ClientID: request.ClientID,
+	})
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	response.JSON(c, http.StatusOK, item)
 }
 
 func (h *ClientEquipmentHandler) List(c *gin.Context) {

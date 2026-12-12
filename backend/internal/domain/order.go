@@ -38,8 +38,14 @@ type Order struct {
 	// Items — позиции корзины.
 	Items []OrderItem `gorm:"foreignKey:OrderID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;" json:"items"`
 
+	// Tasks — рабочие задачи по заказу.
+	Tasks []Task `gorm:"foreignKey:OrderID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;" json:"tasks,omitempty"`
+
 	// Equipment — оборудование, которое клиент передал для выполнения заказа.
 	Equipment []OrderEquipment `gorm:"foreignKey:OrderID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;" json:"equipment"`
+
+	// Products — товары, добавленные в заказ отдельно от задач.
+	Products []OrderProduct `gorm:"foreignKey:OrderID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;" json:"products"`
 
 	FulfillmentType FulfillmentType `gorm:"type:varchar(20);not null;check:fulfillment_type IN ('pickup','remote','delivery')" json:"fulfillment_type"`
 	Address         string          `gorm:"size:500" json:"address"`
@@ -89,8 +95,43 @@ func (o *Order) AfterFind(*gorm.DB) error {
 	if o.Items == nil {
 		o.Items = []OrderItem{}
 	}
+	if o.Tasks == nil {
+		o.Tasks = []Task{}
+	}
 	if o.Equipment == nil {
 		o.Equipment = []OrderEquipment{}
+	}
+	if o.Products == nil {
+		o.Products = []OrderProduct{}
+	}
+	return nil
+}
+
+// OrderProduct вЂ” С‚РѕРІР°СЂ, РґРѕР±Р°РІР»РµРЅРЅС‹Р№ РІ Р·Р°РєР°Р· РЅР°РїСЂСЏРјСѓСЋ.
+type OrderProduct struct {
+	ID      uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
+	OrderID uuid.UUID `gorm:"type:uuid;not null;index" json:"-"`
+
+	ProductID *uuid.UUID `gorm:"index" json:"product_id,omitempty"`
+	Product   *Product   `gorm:"constraint:OnUpdate:CASCADE,OnDelete:RESTRICT;" json:"product,omitempty"`
+
+	ProductName string  `gorm:"type:text;not null;default:''" json:"product_name"`
+	Quantity    int     `gorm:"not null;default:1" json:"quantity"`
+	UnitPrice   float64 `gorm:"type:numeric(12,2);not null;default:0" json:"unit_price"`
+	TotalPrice  float64 `gorm:"type:numeric(12,2);not null;default:0" json:"total_price"`
+
+	EquipmentID *uint64    `gorm:"index" json:"equipment_id,omitempty"`
+	Equipment   *Equipment `gorm:"foreignKey:EquipmentID;constraint:OnUpdate:CASCADE,OnDelete:SET NULL;" json:"equipment,omitempty"`
+
+	CreatedBy *uuid.UUID `gorm:"type:uuid" json:"created_by,omitempty"`
+	CreatedAt time.Time  `json:"created_at"`
+	UpdatedAt time.Time  `json:"updated_at"`
+}
+
+// BeforeCreate РЅР°Р·РЅР°С‡Р°РµС‚ UUID, РµСЃР»Рё РѕРЅ РЅРµ Р·Р°РґР°РЅ СЏРІРЅРѕ.
+func (p *OrderProduct) BeforeCreate(*gorm.DB) error {
+	if p.ID == uuid.Nil {
+		p.ID = uuid.New()
 	}
 	return nil
 }
@@ -125,12 +166,6 @@ type OrderItem struct {
 
 	ServiceID uuid.UUID `gorm:"type:uuid;not null;index" json:"service_id"`
 	Service   *Service  `gorm:"constraint:OnUpdate:CASCADE,OnDelete:RESTRICT;" json:"service,omitempty"`
-
-	// Задача может быть привязана к конкретному оборудованию клиента.
-	ClientEquipmentID *uint64          `gorm:"index" json:"client_equipment_id,omitempty"`
-	ClientEquipment   *ClientEquipment `gorm:"foreignKey:ClientEquipmentID;constraint:OnUpdate:CASCADE,OnDelete:SET NULL;" json:"client_equipment,omitempty"`
-	EquipmentName     string           `gorm:"type:text;not null;default:''" json:"equipment_name"`
-	EquipmentBarcode  string           `gorm:"type:text;not null;default:''" json:"equipment_barcode"`
 
 	// Снимок каталожных данных на момент оформления.
 	ServiceName     string `gorm:"size:200;not null" json:"service_name"`
@@ -202,8 +237,10 @@ type OrderStatusHistory struct {
 	OrderID uuid.UUID   `gorm:"type:uuid;not null;index" json:"order_id"`
 	Status  OrderStatus `gorm:"type:varchar(20);not null" json:"status"`
 	// StatusCode — числовой код статуса для API и фронтенда.
-	StatusCode int    `gorm:"-" json:"status_code"`
-	Comment    string `gorm:"type:text" json:"comment"`
+	StatusCode int `gorm:"-" json:"status_code"`
+	// EventType заполняется для событий журнала (добавление позиции, оплата и т.п.).
+	EventType string `gorm:"type:varchar(40);not null;default:''" json:"event_type,omitempty"`
+	Comment   string `gorm:"type:text" json:"comment"`
 
 	ChangedByID *uuid.UUID `gorm:"type:uuid;index" json:"changed_by_id,omitempty"`
 	ChangedBy   *User      `gorm:"foreignKey:ChangedByID;constraint:OnUpdate:CASCADE,OnDelete:SET NULL;" json:"changed_by,omitempty"`

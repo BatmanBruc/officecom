@@ -125,7 +125,7 @@ func (s *OrderService) Update(ctx context.Context, input UpdateOrderInput) (*dom
 
 	itemsChanged := false
 	if input.Items != nil {
-		items, total, currency, err := s.buildItems(ctx, order.ID, order.ClientID, *input.Items)
+		items, _, currency, err := s.buildItems(ctx, order.ID, *input.Items)
 		if err != nil {
 			return nil, err
 		}
@@ -135,7 +135,6 @@ func (s *OrderService) Update(ctx context.Context, input UpdateOrderInput) (*dom
 			}
 		}
 		order.Items = items
-		order.TotalPrice = total
 		order.Currency = currency
 		itemsChanged = true
 	}
@@ -154,10 +153,20 @@ func (s *OrderService) Update(ctx context.Context, input UpdateOrderInput) (*dom
 		if err := s.orders.UpdateWithItems(ctx, order); err != nil {
 			return nil, mapRepositoryError(err)
 		}
+		if err := s.recordEvent(
+			ctx, order, input.ActorID, "items_updated", "Изменён состав услуг заказа",
+		); err != nil {
+			return nil, err
+		}
 	}
 	if equipmentChanged {
 		if err := s.orders.UpdateEquipment(ctx, order); err != nil {
 			return nil, mapRepositoryError(err)
+		}
+		if err := s.recordEvent(
+			ctx, order, input.ActorID, "equipment_updated", "Изменён состав оборудования заказа",
+		); err != nil {
+			return nil, err
 		}
 	}
 	if !itemsChanged && !equipmentChanged {

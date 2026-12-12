@@ -6,11 +6,21 @@ definePage({
 })
 
 import { computed, onMounted, ref, watch } from 'vue'
+import { message } from 'antdv-next'
+import { useRouter } from 'vue-router'
 
 import { ordersApi } from '@/api/orders'
+import { clientEquipmentApi } from '@/api/clientEquipment'
+import { equipmentApi } from '@/api/equipment'
+import { productsApi } from '@/api/products'
 import { servicesApi } from '@/api/services'
+import { tasksApi } from '@/api/tasks'
+import { taskTypesApi } from '@/api/taskTypes'
 import { usersApi } from '@/api/users'
+import { useBarcodeContext } from '@/composables/barcodeContext'
+import CartridgeTaskForm from '@/components/domain/CartridgeTaskForm.vue'
 import DetailRow from '@/components/domain/DetailRow.vue'
+import OrderComposition, { type OrderCompositionTask } from '@/components/domain/OrderComposition.vue'
 import ServiceOptionsFields from '@/components/domain/ServiceOptionsFields.vue'
 import StatusBadge from '@/components/domain/StatusBadge.vue'
 import AppBadge from '@/components/ui/AppBadge.vue'
@@ -30,20 +40,51 @@ import {
   PAYMENT_STATUS_META,
 } from '@/constants/orders'
 import { useAuthStore } from '@/stores/auth'
-import type { Order, OrderItem, OrderStatus, Service, User } from '@/types'
+import type {
+  Order,
+  OrderItem,
+  OrderProduct,
+  OrderStatus,
+  OrderTask,
+  OrderTaskPayload,
+  Product,
+  Service,
+  TaskStatus,
+  TaskType,
+  User,
+} from '@/types'
 import { errorText } from '@/utils/errors'
 import { formatDate, formatDateTime, formatPersonName, formatPrice, shortId } from '@/utils/format'
 
 const props = defineProps<{ id: string }>()
 const auth = useAuthStore()
+const router = useRouter()
 
 const order = ref<Order | null>(null)
 const services = ref<Service[]>([])
+const products = ref<Product[]>([])
 const engineers = ref<User[]>([])
-const assignEngineerId = ref('')
 const loading = ref(true)
 const actionLoading = ref(false)
 const error = ref('')
+
+const showProductModal = ref(false)
+const selectedProductId = ref('')
+const productQuantity = ref(1)
+const productSaving = ref(false)
+const productError = ref('')
+
+const showTaskModal = ref(false)
+const taskTypes = ref<TaskType[]>([])
+const selectedTaskTypeId = ref('')
+const taskAdding = ref(false)
+const taskError = ref('')
+
+const showEditTaskModal = ref(false)
+const editingTask = ref<OrderTask | null>(null)
+const editTaskPayload = ref<OrderTaskPayload | null>(null)
+const editTaskSaving = ref(false)
+const editTaskError = ref('')
 
 const showItemsEditor = ref(false)
 const editorItems = ref<EditableItem[]>([])
@@ -78,6 +119,48 @@ interface EditableItem {
   unitPrice: number
 }
 
+interface DisplayEquipment {
+  key: string
+  name: string
+  model: string
+  barcode: string
+  serial_number: string
+  comment: string
+}
+
+const TASK_STATUS_LABELS: Record<TaskStatus, string> = {
+  new: 'Новая',
+  assigned: 'Назначена',
+  in_progress: 'В работе',
+  waiting: 'В ожидании',
+  done: 'Выполнена',
+  canceled: 'Отменена',
+}
+
+const EVENT_LABELS: Record<string, string> = {
+  product_added: 'Добавлена позиция',
+  product_removed: 'Удалена позиция',
+  items_updated: 'Изменён состав услуг',
+  equipment_updated: 'Изменён состав оборудования',
+  task_added: 'Добавлена задача',
+  task_removed: 'Удалена задача',
+  task_updated: 'Изменена задача',
+  payment_confirmed: 'Оплата подтверждена',
+}
+
+function eventLabel(type?: string): string {
+  return (type && EVENT_LABELS[type]) || 'Событие'
+}
+
+const TASK_STATUS_TONES: Record<TaskStatus, 'neutral' | 'success' | 'warning' | 'danger' | 'info'> = {
+  new: 'info',
+  assigned: 'info',
+  in_progress: 'warning',
+  waiting: 'warning',
+  done: 'success',
+  canceled: 'danger',
+}
+
 const STATUS_TIMELINE_COLORS: Record<OrderStatus, string> = {
   new: '#3b82f6',
   ready_for_work: '#0ea5e9',
@@ -104,10 +187,164 @@ const canMarkItems = computed(
 const completedItemsCount = computed(
   () => order.value?.items.filter((item) => item.completed_at).length ?? 0,
 )
-const engineerOptions = computed(() =>
-  engineers.value.map((engineer) => ({ value: engineer.id, label: formatPersonName(engineer) })),
+const progressTasks = computed(
+  () => (order.value?.tasks ?? []).filter((task) => task.status !== 'canceled'),
+)
+const progressTotal = computed(() => {
+  if (!order.value) return 0
+  if (progressTasks.value.length > 0) return progressTasks.value.length
+  return order.value.items.length
+})
+const completedProgress = computed(() => {
+  if (!order.value) return 0
+  if (progressTasks.value.length > 0) {
+    return progressTasks.value.filter((task) => task.status === 'done').length
+  }
+  return completedItemsCount.value
+})
+const allTasksDone = computed(() =>
+  (order.value?.tasks ?? [])
+    .filter((task) => task.status !== 'canceled')
+    .every((task) => task.status === 'done'),
+)
+const compositionItems = computed<OrderCompositionTask[]>(() =>
+  (order.value?.tasks ?? []).map((task) => {
+    const equipmentNames = task.equipment
+      .map((item) => item.equipment_name || item.equipment_barcode)
+      .filter(Boolean)
+    const serviceNames = task.services.map((item) => item.service_name).filter(Boolean)
+    const details = [...equipmentNames, ...serviceNames]
+    const serviceTotal = task.services.reduce(
+      (sum, item) => sum + (item.unit_price ?? 0) * item.quantity,
+      0,
+    )
+    const productTotal = task.products.reduce(
+      (sum, item) => sum + (item.unit_price ?? 0) * item.quantity,
+      0,
+    )
+    return {
+      key: task.id,
+      title: `${task.task_type_name || 'Задача'}: ${details.join(' · ') || 'без оборудования'}`,
+      subtitle: 'Задача по оборудованию клиента',
+      price: serviceTotal + productTotal,
+      products: task.products.map((item) => item.product_name),
+      equipment: task.equipment.map((item) => ({
+        id: item.client_equipment_id ?? undefined,
+        name: item.equipment_name || item.equipment_barcode,
+      })),
+      statusLabel: TASK_STATUS_LABELS[task.status],
+      statusTone: TASK_STATUS_TONES[task.status],
+    }
+  }),
 )
 
+async function openTaskEquipment(clientEquipmentId: number): Promise<void> {
+  try {
+    const link = await clientEquipmentApi.get(clientEquipmentId)
+    const equipmentId = link.equipment_id ?? link.equipment?.id
+    if (!equipmentId) {
+      message.error('У оборудования не указан тип в каталоге')
+      return
+    }
+    void router.push({ name: 'equipment-detail', params: { id: String(equipmentId) } })
+  } catch (caught) {
+    message.error(errorText(caught, 'Не удалось открыть оборудование'))
+  }
+}
+
+const displayEquipment = computed<DisplayEquipment[]>(() => {
+  if (!order.value) return []
+  if (order.value.equipment?.length) {
+    return order.value.equipment.map((item) => ({
+      key: item.id,
+      name: item.name,
+      model: item.model,
+      barcode: item.barcode,
+      serial_number: item.serial_number,
+      comment: item.comment,
+    }))
+  }
+  const byBarcode = new Map<string, DisplayEquipment>()
+  for (const task of order.value.tasks ?? []) {
+    for (const item of task.equipment) {
+      if (byBarcode.has(item.equipment_barcode)) continue
+      byBarcode.set(item.equipment_barcode, {
+        key: `task-${item.id}`,
+        name: item.equipment_name || item.equipment_barcode,
+        model: '',
+        barcode: item.equipment_barcode,
+        serial_number: '',
+        comment: 'Из задачи',
+      })
+    }
+  }
+  return [...byBarcode.values()]
+})
+
+const taskEquipmentBarcodes = computed(() => {
+  const set = new Set<string>()
+  for (const task of order.value?.tasks ?? []) {
+    for (const item of task.equipment) {
+      if (item.equipment_barcode) set.add(item.equipment_barcode)
+    }
+  }
+  return set
+})
+
+const manualEquipment = computed<DisplayEquipment[]>(() => {
+  if (!order.value?.equipment?.length) return []
+  return order.value.equipment
+    .filter((item) => !taskEquipmentBarcodes.value.has(item.barcode))
+    .map((item) => ({
+      key: item.id,
+      name: item.name,
+      model: item.model,
+      barcode: item.barcode,
+      serial_number: item.serial_number,
+      comment: item.comment,
+    }))
+})
+
+interface DisplayProduct {
+  id: string
+  key: string
+  name: string
+  quantity: number
+  unitPrice?: number
+  totalPrice?: number
+  source: 'order' | 'task'
+}
+
+const displayProducts = computed<DisplayProduct[]>(() => {
+  if (!order.value) return []
+  const items: DisplayProduct[] = (order.value.products ?? []).map((item: OrderProduct) => ({
+    id: item.id,
+    key: `order-${item.id}`,
+    name: item.product_name,
+    quantity: item.quantity,
+    unitPrice: item.unit_price,
+    totalPrice: item.total_price,
+    source: 'order',
+  }))
+  for (const task of order.value.tasks ?? []) {
+    for (const item of task.products) {
+      items.push({
+        id: item.id,
+        key: `task-${item.id}`,
+        name: item.product_name,
+        quantity: item.quantity,
+        unitPrice: item.unit_price,
+        totalPrice: item.total_price,
+        source: 'task',
+      })
+    }
+  }
+  return items
+})
+
+const canAddProducts = computed(
+  () => canManage.value || (isEngineer.value && isAssignedEngineer.value),
+)
 async function load(): Promise<void> {
   loading.value = true
   error.value = ''
@@ -125,9 +362,6 @@ async function loadEngineers(): Promise<void> {
   try {
     const data = await usersApi.list({ role: 'engineer', limit: 100 })
     engineers.value = data.items
-    if (!assignEngineerId.value) {
-      assignEngineerId.value = data.items[0]?.id ?? ''
-    }
   } catch {
     engineers.value = []
   }
@@ -142,10 +376,256 @@ async function loadServices(): Promise<void> {
   }
 }
 
+const productOptions = computed(() =>
+  products.value.map((product) => ({
+    value: product.id,
+    label: `${product.name} · ${formatPrice(product.price)}`,
+  })),
+)
+
+async function loadProducts(): Promise<void> {
+  if (!canManage.value && !isEngineer.value) return
+  try {
+    const data = await productsApi.list({ limit: 100 })
+    products.value = data.items
+  } catch {
+    products.value = []
+  }
+}
+
+async function loadTaskTypes(): Promise<void> {
+  if (!canManage.value) return
+  try {
+    taskTypes.value = await taskTypesApi.list()
+  } catch {
+    taskTypes.value = []
+  }
+}
+
+function openTaskModal(): void {
+  if (!order.value?.client) {
+    message.error('Для задачи нужен клиент заказа')
+    return
+  }
+  if (!canManage.value) {
+    message.error('Добавлять задачи может менеджер или администратор')
+    return
+  }
+  selectedTaskTypeId.value = taskTypes.value[0]?.id ?? ''
+  taskError.value = ''
+  showTaskModal.value = true
+  if (taskTypes.value.length === 0) void loadTaskTypes()
+}
+
+async function saveTask(value: {
+  tasks: { payload: OrderTaskPayload }[]
+}): Promise<void> {
+  if (!order.value) return
+  taskAdding.value = true
+  taskError.value = ''
+  try {
+    for (const item of value.tasks) {
+      await tasksApi.create(order.value.id, item.payload)
+    }
+    showTaskModal.value = false
+    await load()
+    message.success('Задача добавлена')
+  } catch (caught) {
+    taskError.value = errorText(caught, 'Не удалось добавить задачу')
+  } finally {
+    taskAdding.value = false
+  }
+}
+
+function openEditTask(key: string): void {
+  const task = order.value?.tasks?.find((item) => item.id === key)
+  if (!task) return
+  if (!task.task_type_id) {
+    message.error('У задачи не указан тип, изменение недоступно')
+    return
+  }
+  editingTask.value = task
+  editTaskPayload.value = {
+    task_type_id: task.task_type_id,
+    equipment_ids: task.equipment.map((item) => item.client_equipment_id),
+    service_selections: task.services
+      .filter((item) => item.task_type_service_id)
+      .map((item) => ({
+        task_type_service_id: item.task_type_service_id!,
+        service_id: item.service_id,
+      })),
+    product_selections: task.products
+      .filter((item) => item.task_type_product_id)
+      .map((item) => ({
+        task_type_product_id: item.task_type_product_id!,
+        product_id: item.product_id,
+      })),
+    ...(task.engineer_id ? { engineer_id: task.engineer_id } : {}),
+    ...(task.client_comment ? { comment: task.client_comment } : {}),
+    ...(task.due_date ? { due_date: task.due_date } : {}),
+  }
+  editTaskError.value = ''
+  showEditTaskModal.value = true
+}
+
+async function saveEditedTask(value: {
+  tasks: { payload: OrderTaskPayload }[]
+}): Promise<void> {
+  if (!editingTask.value) return
+  const payload = value.tasks[0]?.payload
+  if (!payload) return
+
+  editTaskSaving.value = true
+  editTaskError.value = ''
+  try {
+    await tasksApi.updateComposition(editingTask.value.id, {
+      services: payload.service_selections,
+      products: payload.product_selections,
+    })
+    await tasksApi.update(editingTask.value.id, {
+      ...(payload.engineer_id
+        ? { engineer_id: payload.engineer_id }
+        : { clear_engineer: true }),
+      ...(payload.comment !== undefined ? { comment: payload.comment } : {}),
+    })
+    showEditTaskModal.value = false
+    editingTask.value = null
+    editTaskPayload.value = null
+    await load()
+    message.success('Задача изменена')
+  } catch (caught) {
+    editTaskError.value = errorText(caught, 'Не удалось изменить задачу')
+  } finally {
+    editTaskSaving.value = false
+  }
+}
+
+function closeEditTask(): void {
+  showEditTaskModal.value = false
+  editingTask.value = null
+  editTaskPayload.value = null
+  editTaskError.value = ''
+}
+
+function openProductModal(): void {
+  selectedProductId.value = ''
+  productQuantity.value = 1
+  productError.value = ''
+  showProductModal.value = true
+  if (products.value.length === 0) void loadProducts()
+}
+
+async function saveProduct(): Promise<void> {
+  if (!order.value || !selectedProductId.value) {
+    productError.value = 'Выберите товар'
+    return
+  }
+  productSaving.value = true
+  productError.value = ''
+  try {
+    order.value = await ordersApi.addProduct(
+      order.value.id,
+      selectedProductId.value,
+      productQuantity.value,
+    )
+    showProductModal.value = false
+  } catch (e) {
+    productError.value = errorText(e, 'Не удалось добавить товар')
+  } finally {
+    productSaving.value = false
+  }
+}
+
+async function addProductByBarcode(code: string): Promise<void> {
+  if (!order.value) return
+  if (!canAddProducts.value) {
+    message.error('Добавлять товары может назначенный инженер')
+    return
+  }
+  try {
+    const page = await productsApi.list({ search: code, limit: 5 })
+    const product = page.items.find((item) => item.barcode === code)
+    if (!product) {
+      message.error(`Товар со штрихкодом ${code} не найден`)
+      return
+    }
+    order.value = await ordersApi.addProduct(order.value.id, product.id, 1)
+    message.success(`Добавлен товар: ${product.name}`)
+  } catch (caught) {
+    message.error(errorText(caught, 'Не удалось добавить товар по штрихкоду'))
+  }
+}
+
+async function addEquipmentProductByBarcode(code: string): Promise<void> {
+  if (!order.value) return
+  if (!canAddProducts.value) {
+    message.error('Добавлять товары может назначенный инженер или менеджер')
+    return
+  }
+  try {
+    const linkPage = await clientEquipmentApi.list({ search: code, limit: 5 })
+    const link = linkPage.items.find(
+      (item) => item.barcode === code || item.equipment?.barcode === code,
+    )
+    let equipment = link?.equipment ?? null
+    if (!equipment) {
+      const equipmentPage = await equipmentApi.list({ search: code, limit: 5 })
+      equipment = equipmentPage.items.find((item) => item.barcode === code) ?? null
+    }
+    if (!equipment) {
+      message.error(`Оборудование со штрихкодом ${code} не найдено`)
+      return
+    }
+    if (equipment.owner_type !== 'company') {
+      message.error('Оборудование принадлежит клиенту, для него создаётся задача')
+      return
+    }
+    if (equipment.sale_price <= 0) {
+      message.error('У оборудования не указана цена продажи')
+      return
+    }
+    order.value = await ordersApi.addEquipment(order.value.id, equipment.id)
+    message.success(`Добавлено оборудование: ${equipment.name}`)
+  } catch (caught) {
+    message.error(errorText(caught, 'Не удалось добавить оборудование в заказ'))
+  }
+}
+
+useBarcodeContext({
+  id: 'order-detail.equipment-sale',
+  routes: ['order-detail'],
+  priority: 60,
+  isActive: () => Boolean(order.value),
+  handle: (code) => {
+    if (!code.startsWith('24')) return false
+    void addEquipmentProductByBarcode(code)
+    return true
+  },
+})
+
+useBarcodeContext({
+  id: 'order-detail.product-barcode',
+  routes: ['order-detail'],
+  priority: 50,
+  isActive: () => Boolean(order.value),
+  handle: (code) => {
+    if (!code.startsWith('20')) return false
+    void addProductByBarcode(code)
+    return true
+  },
+})
+
+function removeProduct(item: DisplayProduct): void {
+  if (!order.value || item.source !== 'order') return
+  void runAction(() => ordersApi.removeProduct(order.value!.id, item.id))
+}
+
 onMounted(() => {
   void load()
   void loadEngineers()
   void loadServices()
+  void loadProducts()
+  void loadTaskTypes()
 })
 
 async function runAction(action: () => Promise<Order>): Promise<void> {
@@ -164,13 +644,6 @@ async function runAction(action: () => Promise<Order>): Promise<void> {
 function claim(): void {
   if (!order.value) return
   void runAction(() => ordersApi.claim(order.value!.id))
-}
-
-function assign(): void {
-  if (!order.value || !assignEngineerId.value) return
-  void runAction(() =>
-    ordersApi.assign(order.value!.id, { engineer_id: assignEngineerId.value }),
-  )
 }
 
 function complete(): void {
@@ -438,321 +911,313 @@ const canTake = computed(() => {
   <div>
     <PageHeader
       :title="order ? `Заказ #${order.number || order.external_id || shortId(order.id)}` : `Заказ #${shortId(props.id)}`"
-      description="Услуги, получение, оплата и история статусов."
+      description="Состав заказа, оборудование, оплата и история."
+      eyebrow="Заказ"
     >
       <template #actions>
+        <AppButton
+          v-if="order?.public_token && (isClient || canManage)"
+          size="sm"
+          variant="secondary"
+          :to="order ? `/order/${order.public_token}` : ''"
+        >
+          <template #icon><AppIcon name="link" class="size-4" /></template>
+          Ссылка
+        </AppButton>
         <AppButton to="/orders" variant="ghost">
-        <template #icon><AppIcon name="arrow-left" class="size-4" /></template>
+          <template #icon><AppIcon name="arrow-left" class="size-4" /></template>
           К списку
         </AppButton>
       </template>
     </PageHeader>
 
-    <div v-if="loading" class="rounded-2xl border border-slate-200 bg-white px-5 py-12 text-center text-sm text-slate-500">
+    <div v-if="loading" class="py-16 text-center text-sm text-slate-500">
       Загрузка заказа…
     </div>
 
-    <div v-else-if="!order" class="rounded-2xl border border-red-200 bg-red-50 px-5 py-6 text-sm text-red-700">
+    <div v-else-if="!order" class="rounded-xl border border-red-200 bg-red-50 px-5 py-6 text-sm text-red-700">
       {{ error || 'Заказ не найден' }}
       <AppButton variant="secondary" class="mt-3" @click="load">Повторить</AppButton>
     </div>
 
-    <div v-else class="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
-      <div class="space-y-5">
-        <p v-if="error" class="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-700">
-          {{ error }}
-        </p>
+    <div v-else class="space-y-6">
+      <p v-if="error" class="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-700">
+        {{ error }}
+      </p>
 
-        <AppCard>
-          <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
-            <div class="flex items-center gap-2">
-              <StatusBadge :status="order.status" />
-              <AppBadge :tone="PAYMENT_STATUS_META[order.payment_status].tone">
-                {{ PAYMENT_STATUS_META[order.payment_status].label }}
-              </AppBadge>
-              <AppBadge v-if="order.is_asap" tone="danger">Срочно</AppBadge>
-            </div>
-            <div class="text-right text-xs text-slate-500">
-              <p>{{ formatDate(order.created_at) }}</p>
-              <p class="mt-0.5">Выполнено {{ completedItemsCount }} из {{ order.items.length }}</p>
-            </div>
-          </div>
-
-          <div class="divide-y divide-slate-100 px-5">
-            <div
-              v-for="item in order.items"
-              :key="item.id"
-              class=""
-            >
-              <div class="flex items-start justify-between gap-4 py-3.5">
-                <div class="min-w-0 flex-1">
-                  <div class="flex flex-wrap items-center gap-2">
-                    <p class="text-sm font-medium text-slate-900">{{ item.service_name }}</p>
-                    <AppBadge v-if="item.completed_at" tone="success">Выполнено</AppBadge>
-                  </div>
-                  <p v-if="item.options.length" class="mt-0.5 text-xs text-slate-500">
-                    {{ item.options.map((option) => `${option.label}: ${option.value_label ?? option.value}`).join(' · ') }}
-                  </p>
-                  <p v-if="item.comment" class="mt-1 whitespace-pre-line text-xs text-slate-600">
-                    Комментарий: {{ item.comment }}
-                  </p>
-                  <p class="mt-1 text-xs text-slate-500">
-                    {{ item.quantity }} × {{ formatPrice(item.unit_price, order.currency) }}
-                  </p>
-                  <p
-                    v-if="item.initial_unit_price && item.initial_unit_price !== item.unit_price"
-                    class="mt-0.5 text-xs text-slate-400"
+      <a-row :gutter="[24, 24]" class="items-start">
+        <a-col :xs="24" :lg="15" :xl="16">
+          <a-form layout="vertical" class="space-y-5">
+            <section class="space-y-4 border-b border-slate-100 pb-5">
+              <div class="flex flex-wrap items-center justify-between gap-3">
+                <h2 class="text-base font-semibold text-slate-900">Параметры заказа</h2>
+                <div class="flex flex-wrap items-center gap-2">
+                  <button
+                    v-if="canManage"
+                    type="button"
+                    class="rounded-full transition hover:ring-2 hover:ring-brand-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-400"
+                    title="Изменить статус"
+                    @click="openStatusModal"
                   >
-                    Начальная цена: {{ formatPrice(item.initial_unit_price, order.currency) }}
-                  </p>
-                  <p v-if="item.price_adjustment_comment" class="mt-1 text-xs text-amber-700">
-                    Изменение цены: {{ item.price_adjustment_comment }}
-                  </p>
+                    <StatusBadge :status="order.status" />
+                  </button>
+                  <StatusBadge v-else :status="order.status" />
+                  <AppBadge v-if="order.is_asap" tone="danger">Срочно</AppBadge>
                 </div>
-                <span class="text-sm font-semibold tabular-nums text-slate-900">
-                  {{ formatPrice(item.total_price, order.currency) }}
-                </span>
               </div>
-              <div
-                v-if="item.completed_at"
-                class="mt-2 rounded-lg border border-emerald-100 bg-emerald-50/60 px-3 py-2"
-              >
-                <p class="text-xs font-medium text-emerald-800">Что сделано</p>
-                <p class="mt-0.5 whitespace-pre-line text-xs text-emerald-900">{{ item.work_done }}</p>
-                <p class="mt-1 text-xs text-emerald-700">{{ formatDate(item.completed_at) }}</p>
+
+              <a-row :gutter="[16, 12]">
+                <a-col :xs="24" :sm="12">
+                  <p class="text-xs text-slate-500">Клиент</p>
+                  <p class="mt-1 text-sm font-medium text-slate-900">
+                    {{ order.client ? formatPersonName(order.client) : order.contact_name || 'Не указан' }}
+                  </p>
+                </a-col>
+                <a-col :xs="24" :sm="12">
+                  <p class="text-xs text-slate-500">Создан</p>
+                  <p class="mt-1 text-sm font-medium text-slate-900">{{ formatDateTime(order.created_at) }}</p>
+                </a-col>
+                <a-col :xs="24" :sm="12">
+                  <p class="text-xs text-slate-500">Выполнение</p>
+                  <p class="mt-1 text-sm font-medium text-slate-900">
+                    {{ order.is_asap ? 'Как можно скорее' : formatDateTime(order.due_date) }}
+                  </p>
+                </a-col>
+              </a-row>
+            </section>
+
+            <OrderComposition
+              :items="compositionItems"
+              :count="order.tasks?.length ?? 0"
+              :currency="order.currency"
+              :can-add="canManage"
+              :editable="canManage"
+              add-label="Добавить задачу"
+              empty-text="В заказе пока нет задач"
+              @add="openTaskModal"
+              @edit="openEditTask"
+              @open-equipment="openTaskEquipment"
+            />
+
+            <section v-if="order.items.length" class="space-y-3 border-b border-slate-100 pb-5">
+              <div class="flex items-center justify-between gap-3">
+                <div>
+                  <h2 class="text-base font-semibold text-slate-900">Услуги</h2>
+                  <p class="mt-0.5 text-xs text-slate-500">Отдельные услуги из старых заказов</p>
+                </div>
+                <a-tag>{{ order.items.length }}</a-tag>
               </div>
-              <AppButton
-                v-else-if="canMarkItems"
-                variant="secondary"
-                class="mt-2"
-                @click="openCompleteItem(item)"
-              >
-                Отметить выполненной
-              </AppButton>
-              <AppButton
-                v-if="canMarkItems"
-                variant="ghost"
-                class="mt-2 ml-2"
-                @click="openPriceItem(item)"
-              >
-                Изменить цену
-              </AppButton>
-            </div>
-          </div>
 
-          <div class="flex items-center justify-between border-t border-slate-100 bg-slate-50/60 px-5 py-3.5">
-            <span class="text-sm text-slate-500">Итого</span>
-            <span class="text-lg font-semibold tabular-nums text-slate-900">
-              {{ formatPrice(order.total_price, order.currency) }}
-            </span>
-          </div>
-        </AppCard>
+              <div class="space-y-3">
+                <div
+                  v-for="item in order.items"
+                  :key="item.id"
+                  class="rounded-xl border border-slate-200 p-3.5"
+                >
+                  <div class="flex items-start justify-between gap-4">
+                    <div class="min-w-0">
+                      <div class="flex flex-wrap items-center gap-2">
+                        <p class="text-sm font-medium text-slate-900">{{ item.service_name }}</p>
+                        <AppBadge v-if="item.completed_at" tone="success">Выполнено</AppBadge>
+                      </div>
+                      <p v-if="item.options.length" class="mt-0.5 text-xs text-slate-500">
+                        {{ item.options.map((option) => `${option.label}: ${option.value_label ?? option.value}`).join(' · ') }}
+                      </p>
+                      <p v-if="item.comment" class="mt-1 whitespace-pre-line text-xs text-slate-600">
+                        Комментарий: {{ item.comment }}
+                      </p>
+                      <p class="mt-1 text-xs text-slate-500">
+                        {{ item.quantity }} × {{ formatPrice(item.unit_price, order.currency) }}
+                      </p>
+                      <p
+                        v-if="item.initial_unit_price && item.initial_unit_price !== item.unit_price"
+                        class="mt-0.5 text-xs text-slate-400"
+                      >
+                        Начальная цена: {{ formatPrice(item.initial_unit_price, order.currency) }}
+                      </p>
+                      <p v-if="item.price_adjustment_comment" class="mt-1 text-xs text-amber-700">
+                        Изменение цены: {{ item.price_adjustment_comment }}
+                      </p>
+                    </div>
+                    <span class="shrink-0 text-sm font-semibold tabular-nums text-slate-900">
+                      {{ formatPrice(item.total_price, order.currency) }}
+                    </span>
+                  </div>
 
-        <AppCard v-if="order.equipment?.length">
-          <div class="flex items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
-            <h2 class="text-sm font-semibold text-slate-900">Оборудование клиента</h2>
-            <span class="text-xs text-slate-400">{{ order.equipment.length }}</span>
-          </div>
-          <div class="divide-y divide-slate-100 px-5">
-            <div v-for="item in order.equipment" :key="item.id" class="py-3.5">
-              <div class="flex items-start justify-between gap-3">
-                <div class="min-w-0">
+                  <div v-if="item.completed_at" class="mt-2 rounded-lg border border-emerald-100 bg-emerald-50/60 px-3 py-2">
+                    <p class="text-xs font-medium text-emerald-800">Что сделано</p>
+                    <p class="mt-0.5 whitespace-pre-line text-xs text-emerald-900">{{ item.work_done }}</p>
+                    <p class="mt-1 text-xs text-emerald-700">{{ formatDate(item.completed_at) }}</p>
+                  </div>
+
+                  <div v-if="canMarkItems" class="mt-2 flex flex-wrap gap-2">
+                    <AppButton v-if="!item.completed_at" size="sm" variant="secondary" @click="openCompleteItem(item)">
+                      Отметить выполненной
+                    </AppButton>
+                    <AppButton size="sm" variant="ghost" @click="openPriceItem(item)">
+                      Изменить цену
+                    </AppButton>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <section class="space-y-3 border-b border-slate-100 pb-5">
+              <div class="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 class="text-base font-semibold text-slate-900">Товары</h2>
+                  <p class="mt-0.5 text-xs text-slate-500">Добавлены отдельно и использованы в задачах</p>
+                </div>
+                <div class="flex items-center gap-2">
+                  <a-button v-if="canAddProducts" @click="openProductModal">
+                    <template #icon><AppIcon name="plus" class="size-4" /></template>
+                    Добавить товар
+                  </a-button>
+                  <a-tag>{{ displayProducts.length }}</a-tag>
+                </div>
+              </div>
+
+              <div v-if="displayProducts.length" class="space-y-2">
+                <div
+                  v-for="item in displayProducts"
+                  :key="item.key"
+                  class="flex items-start justify-between gap-3 rounded-xl border border-slate-200 p-3.5"
+                >
+                  <div class="min-w-0">
+                    <p class="text-sm font-medium text-slate-900">{{ item.name }}</p>
+                    <p class="mt-0.5 text-xs text-slate-500">
+                      {{ item.quantity }} шт.
+                      <span v-if="item.source === 'task'"> · из задачи</span>
+                      <span v-else> · добавлен отдельно</span>
+                    </p>
+                  </div>
+                  <div class="flex shrink-0 items-center gap-2">
+                    <span v-if="item.totalPrice !== undefined" class="text-sm font-semibold tabular-nums text-slate-900">
+                      {{ formatPrice(item.totalPrice, order.currency) }}
+                    </span>
+                    <a-button
+                      v-if="canAddProducts && item.source === 'order'"
+                      type="text"
+                      danger
+                      size="small"
+                      @click="removeProduct(item)"
+                    >
+                      Удалить
+                    </a-button>
+                  </div>
+                </div>
+              </div>
+              <p v-else class="text-sm text-slate-500">Товары пока не добавлены.</p>
+            </section>
+
+            <section v-if="manualEquipment.length" class="space-y-3 border-b border-slate-100 pb-5">
+              <div class="flex items-center justify-between gap-3">
+                <h2 class="text-base font-semibold text-slate-900">Оборудование клиента</h2>
+                <a-tag>{{ manualEquipment.length }}</a-tag>
+              </div>
+              <div class="grid gap-3 sm:grid-cols-2">
+                <div
+                  v-for="item in manualEquipment"
+                  :key="item.key"
+                  class="rounded-xl border border-slate-200 p-3.5"
+                >
                   <p class="text-sm font-medium text-slate-900">{{ item.name }}</p>
                   <p v-if="item.model" class="mt-0.5 text-xs text-slate-500">Модель: {{ item.model }}</p>
-                  <p class="mt-0.5 text-xs text-slate-500">Штрихкод: {{ item.barcode }}</p>
-                  <p v-if="item.serial_number" class="mt-0.5 text-xs text-slate-500">
-                    Серийный номер: {{ item.serial_number }}
-                  </p>
+                  <p v-if="item.serial_number" class="mt-0.5 text-xs text-slate-500">Серийный номер: {{ item.serial_number }}</p>
+                  <p v-if="item.barcode" class="mt-0.5 font-mono text-xs text-slate-400">{{ item.barcode }}</p>
                   <p v-if="item.comment" class="mt-1 text-xs text-slate-600">{{ item.comment }}</p>
                 </div>
               </div>
-            </div>
-          </div>
-        </AppCard>
+            </section>
 
-        <AppCard>
-          <div class="border-b border-slate-100 px-5 py-4">
-            <h2 class="text-sm font-semibold text-slate-900">Получение</h2>
-          </div>
-          <dl class="divide-y divide-slate-100 px-5">
-            <DetailRow label="Способ">{{ FULFILLMENT_LABELS[order.fulfillment_type] }}</DetailRow>
-            <DetailRow label="Адрес">{{ order.address || '—' }}</DetailRow>
-            <DetailRow label="Клиент">{{ order.client ? formatPersonName(order.client) : order.contact_name || '—' }}</DetailRow>
-            <DetailRow v-if="order.master" label="Мастер">{{ order.master }}</DetailRow>
-            <DetailRow label="Менеджер">{{ order.manager ? formatPersonName(order.manager) : '—' }}</DetailRow>
-            <DetailRow label="Инженер">{{ order.engineer ? formatPersonName(order.engineer) : '—' }}</DetailRow>
-            <DetailRow label="Дата и время выполнения">{{ formatDateTime(order.due_date) }}</DetailRow>
-            <DetailRow label="Контактное лицо">{{ order.contact_name }}</DetailRow>
-            <DetailRow label="Телефон">{{ order.contact_phone }}</DetailRow>
-          </dl>
-        </AppCard>
-
-        <AppCard>
-          <div class="border-b border-slate-100 px-5 py-4">
-            <h2 class="text-sm font-semibold text-slate-900">Комментарий</h2>
-          </div>
-          <p class="whitespace-pre-line px-5 py-4 text-sm text-slate-600">
-            {{ order.comment || '—' }}
-          </p>
-        </AppCard>
-
-        <AppCard>
-          <div class="border-b border-slate-100 px-5 py-4">
-            <h2 class="text-base font-semibold text-slate-900">История</h2>
-          </div>
-          <div class="px-5 py-5">
-            <a-timeline>
-              <a-timeline-item
-                v-for="entry in order.status_history"
-                :key="entry.id"
-                :color="STATUS_TIMELINE_COLORS[entry.status]"
-              >
-                <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
-                  <span class="text-base font-semibold text-slate-900">
-                    {{ ORDER_STATUS_META[entry.status].code }} · {{ ORDER_STATUS_META[entry.status].label }}
-                  </span>
-                  <span class="text-sm text-slate-500">{{ formatDate(entry.created_at) }}</span>
-                </div>
-                <p v-if="entry.comment" class="mt-1.5 whitespace-pre-line text-base leading-6 text-slate-700">
-                  {{ entry.comment }}
+            <section class="space-y-4 border-b border-slate-100 pb-5">
+              <h2 class="text-base font-semibold text-slate-900">Дополнительно</h2>
+              <div>
+                <p class="mb-1.5 text-sm font-medium text-slate-700">Комментарий к заказу</p>
+                <p class="whitespace-pre-line rounded-xl border border-slate-200 bg-slate-50/60 px-3.5 py-3 text-sm text-slate-700">
+                  {{ order.comment || 'Комментарий не указан' }}
                 </p>
-                <p v-if="entry.changed_by" class="mt-1 text-sm text-slate-500">
-                  {{ formatPersonName(entry.changed_by) }}
-                </p>
-              </a-timeline-item>
-            </a-timeline>
-          </div>
-        </AppCard>
-      </div>
+              </div>
+              <div class="grid gap-x-6 gap-y-2 sm:grid-cols-2">
+                <DetailRow label="Способ получения">{{ FULFILLMENT_LABELS[order.fulfillment_type] }}</DetailRow>
+                <DetailRow label="Адрес">{{ order.address || '—' }}</DetailRow>
+                <DetailRow label="Контактное лицо">{{ order.contact_name || '—' }}</DetailRow>
+                <DetailRow label="Телефон">{{ order.contact_phone || '—' }}</DetailRow>
+                <DetailRow label="Менеджер">{{ order.manager ? formatPersonName(order.manager) : '—' }}</DetailRow>
+                <DetailRow v-if="order.master" label="Мастер">{{ order.master }}</DetailRow>
+              </div>
+            </section>
 
-      <aside class="space-y-5">
-        <AppCard>
-          <div class="p-5">
-            <h2 class="text-sm font-semibold text-slate-900">Действия</h2>
-            <div class="mt-4 space-y-2">
-              <AppButton
-                v-if="canManage"
-                block
-                variant="secondary"
-                @click="openStatusModal"
-              >
-                Изменить статус
-              </AppButton>
-
-              <AppButton
-                v-if="canManage && order.status !== 'ready' && order.status !== 'return_to_client'"
-                block
-                variant="secondary"
-                @click="openItemsEditor"
-              >
-                Изменить состав заказа
-              </AppButton>
-
-              <AppButton
-                v-if="canManage && order.status === 'new' && !order.manager"
-                block
-                variant="secondary"
-                :loading="actionLoading"
-                @click="claim"
-              >
-                Взять на оформление
-              </AppButton>
-
-              <div v-if="canManage && (order.status === 'new' || order.status === 'in_work')" class="space-y-2">
-                <AppSelect
-                  v-model="assignEngineerId"
-                  label="Инженер"
-                  :options="engineerOptions"
-                  placeholder="Выберите инженера"
-                />
-                <AppButton
-                  block
-                  variant="secondary"
-                  :disabled="!assignEngineerId"
-                  :loading="actionLoading"
-                  @click="assign"
+            <section class="space-y-4">
+              <h2 class="text-base font-semibold text-slate-900">История</h2>
+              <a-timeline>
+                <a-timeline-item
+                  v-for="entry in order.status_history"
+                  :key="entry.id"
+                  :color="entry.event_type ? 'gray' : STATUS_TIMELINE_COLORS[entry.status]"
                 >
-                  Назначить инженера
-                </AppButton>
+                  <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <span class="text-sm font-semibold text-slate-900">
+                      <template v-if="entry.event_type">{{ eventLabel(entry.event_type) }}</template>
+                      <template v-else>
+                        {{ ORDER_STATUS_META[entry.status].code }} · {{ ORDER_STATUS_META[entry.status].label }}
+                      </template>
+                    </span>
+                    <span class="text-xs text-slate-500">{{ formatDate(entry.created_at) }}</span>
+                  </div>
+                  <p v-if="entry.comment" class="mt-1 whitespace-pre-line text-sm leading-6 text-slate-700">
+                    {{ entry.comment }}
+                  </p>
+                  <p v-if="entry.changed_by" class="mt-1 text-xs text-slate-500">
+                    {{ formatPersonName(entry.changed_by) }}
+                  </p>
+                </a-timeline-item>
+              </a-timeline>
+            </section>
+          </a-form>
+        </a-col>
+
+        <a-col :xs="24" :lg="9" :xl="8">
+          <div class="space-y-5 lg:sticky lg:top-6">
+            <section class="space-y-4 rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
+              <div class="flex items-center justify-between gap-3">
+                <h2 class="text-base font-semibold text-slate-900">Цена и оплата</h2>
+                <AppBadge :tone="PAYMENT_STATUS_META[order.payment_status].tone">
+                  {{ PAYMENT_STATUS_META[order.payment_status].label }}
+                </AppBadge>
               </div>
 
-              <AppButton
-                v-if="canTake"
-                block
-                variant="secondary"
-                :loading="actionLoading"
-                @click="take"
-              >
-                Взять в работу
-              </AppButton>
+              <div>
+                <p class="text-xs text-slate-500">Начальная стоимость</p>
+                <p class="mt-1 text-3xl font-semibold tracking-tight tabular-nums text-slate-900">
+                  {{ formatPrice(order.total_price, order.currency) }}
+                </p>
+              </div>
 
-              <AppButton
-                v-if="canComplete"
-                block
-                variant="success"
-                :loading="actionLoading"
-                @click="complete"
-              >
-                Завершить
-              </AppButton>
-
-              <AppButton
-                v-if="canCancel"
-                block
-                variant="danger"
-                :loading="actionLoading"
-                @click="cancel"
-              >
-                Отменить
-              </AppButton>
+              <dl class="divide-y divide-slate-200/70">
+                <DetailRow label="Способ">{{ PAYMENT_METHOD_LABELS[order.payment_method] }}</DetailRow>
+                <DetailRow label="Сумма">{{ formatPrice(order.total_price, order.currency) }}</DetailRow>
+                <DetailRow label="Оплачено">{{ formatDate(order.paid_at) }}</DetailRow>
+              </dl>
 
               <AppButton
                 v-if="canManage && order.payment_status === 'unpaid' && order.status !== 'return_to_client'"
                 block
-                variant="secondary"
+                variant="success"
                 :loading="actionLoading"
+                :disabled="!allTasksDone"
                 @click="confirmPayment"
               >
                 Подтвердить оплату
               </AppButton>
-            </div>
-
-            <p v-if="!canManage && !isEngineer && !isClient" class="mt-3 text-xs text-slate-400">
-              Нет доступных действий.
-            </p>
-            <p v-if="isClient" class="mt-3 text-xs leading-relaxed text-slate-400">
-              Онлайн-оплата пока недоступна. Наличные подтверждает менеджер.
-            </p>
+              <p v-if="canManage && order.payment_status === 'unpaid' && !allTasksDone" class="text-xs text-slate-500">
+                Подтверждение оплаты станет доступно после выполнения всех задач.
+              </p>
+            </section>
           </div>
-        </AppCard>
-
-        <AppCard>
-          <div class="p-5">
-            <div class="flex items-center justify-between gap-3">
-              <h2 class="text-sm font-semibold text-slate-900">Оплата</h2>
-              <AppBadge :tone="PAYMENT_STATUS_META[order.payment_status].tone">
-                {{ PAYMENT_STATUS_META[order.payment_status].label }}
-              </AppBadge>
-            </div>
-            <dl class="mt-2 divide-y divide-slate-100">
-              <DetailRow label="Способ">{{ PAYMENT_METHOD_LABELS[order.payment_method] }}</DetailRow>
-              <DetailRow label="Сумма">{{ formatPrice(order.total_price, order.currency) }}</DetailRow>
-              <DetailRow label="Оплачено">{{ formatDate(order.paid_at) }}</DetailRow>
-            </dl>
-            <AppButton
-              v-if="order.public_token && (isClient || canManage)"
-              variant="secondary"
-              block
-              class="mt-3"
-              :to="`/order/${order.public_token}`"
-            >
-              Публичная ссылка
-            </AppButton>
-          </div>
-        </AppCard>
-      </aside>
+        </a-col>
+      </a-row>
     </div>
-
     <AppModal
       v-if="showStatusModal && order"
       title="Статус заказа"
@@ -966,5 +1431,96 @@ const canTake = computed(() => {
         </AppButton>
       </template>
     </AppModal>
+    <a-modal
+      :open="showTaskModal"
+      title="Новая задача"
+      :footer="null"
+      width="720px"
+      :mask-closable="false"
+      @cancel="showTaskModal = false"
+    >
+      <div v-if="!order?.client" class="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+        Для задачи нужен клиент заказа.
+      </div>
+      <div v-else class="space-y-4">
+        <AppSelect
+          v-model="selectedTaskTypeId"
+          label="Тип задачи"
+          :options="taskTypes.map((type) => ({ value: type.id, label: type.name }))"
+          placeholder="Выберите тип задачи"
+        />
+        <CartridgeTaskForm
+          v-if="selectedTaskTypeId"
+          :client-id="order?.client?.id || ''"
+          :task-type-id="selectedTaskTypeId"
+          :engineers="engineers"
+          @saved="saveTask"
+          @cancel="showTaskModal = false"
+        />
+        <p v-if="taskError" class="text-sm text-red-600">{{ taskError }}</p>
+      </div>
+    </a-modal>
+
+    <a-modal
+      :open="showEditTaskModal"
+      title="Изменить задачу"
+      :footer="null"
+      width="720px"
+      :mask-closable="false"
+      @cancel="closeEditTask"
+    >
+      <div v-if="!order?.client" class="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+        Для задачи нужен клиент заказа.
+      </div>
+      <div v-else-if="editingTask && editTaskPayload" class="space-y-4">
+        <p class="text-sm text-slate-500">
+          Тип задачи: <span class="font-medium text-slate-900">{{ editingTask.task_type_name }}</span>
+        </p>
+        <a-spin :spinning="editTaskSaving">
+          <CartridgeTaskForm
+            :key="editingTask.id"
+            :client-id="order?.client?.id || ''"
+            :task-type-id="editingTask.task_type_id || ''"
+            :initial-task="editTaskPayload"
+            :engineers="engineers"
+            lock-equipment
+            submit-label="Сохранить"
+            @saved="saveEditedTask"
+            @cancel="closeEditTask"
+          />
+        </a-spin>
+        <p v-if="editTaskError" class="text-sm text-red-600">{{ editTaskError }}</p>
+      </div>
+    </a-modal>
+
+    <a-modal
+      :open="showProductModal"
+      title="Добавить товар"
+      :footer="null"
+      @cancel="showProductModal = false"
+    >
+      <a-form layout="vertical">
+        <a-form-item label="Товар">
+          <a-select
+            v-model:value="selectedProductId"
+            :options="productOptions"
+            placeholder="Выберите товар"
+            show-search
+            option-filter-prop="label"
+          />
+        </a-form-item>
+        <a-form-item label="Количество">
+          <a-input-number v-model:value="productQuantity" :min="1" :max="1000" class="w-full" />
+        </a-form-item>
+        <p v-if="productError" class="text-sm text-red-600">{{ productError }}</p>
+        <a-space class="flex justify-end">
+          <a-button @click="showProductModal = false">Отмена</a-button>
+          <a-button type="primary" :loading="productSaving" @click="saveProduct">
+            Добавить
+          </a-button>
+        </a-space>
+      </a-form>
+    </a-modal>
   </div>
 </template>
+

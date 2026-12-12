@@ -152,6 +152,20 @@ func (r *equipmentRepository) FindByID(ctx context.Context, id uint64) (*domain.
 	return &equipment, nil
 }
 
+func (r *equipmentRepository) FindByBarcode(
+	ctx context.Context,
+	barcode string,
+) (*domain.Equipment, error) {
+	var item domain.Equipment
+	if err := r.db.WithContext(ctx).
+		Where("barcode = ?", strings.TrimSpace(barcode)).
+		First(&item).
+		Error; err != nil {
+		return nil, wrapError("find equipment by barcode", err)
+	}
+	return &item, nil
+}
+
 func (r *equipmentRepository) List(
 	ctx context.Context,
 	filter EquipmentFilter,

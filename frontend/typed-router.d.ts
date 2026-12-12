@@ -51,6 +51,13 @@ declare module 'vue-router/auto-routes' {
       Record<never, never>,
       | never
     >,
+    'equipment-detail': RouteRecordInfo<
+      'equipment-detail',
+      '/equipment/:id',
+      { id: ParamValue<true> },
+      { id: ParamValue<false> },
+      | never
+    >,
     'equipment-types': RouteRecordInfo<
       'equipment-types',
       '/equipment-types',
@@ -121,6 +128,13 @@ declare module 'vue-router/auto-routes' {
       Record<never, never>,
       | never
     >,
+    'tasks': RouteRecordInfo<
+      'tasks',
+      '/tasks',
+      Record<never, never>,
+      Record<never, never>,
+      | never
+    >,
     'team': RouteRecordInfo<
       'team',
       '/team',
@@ -173,9 +187,15 @@ declare module 'vue-router/auto-routes' {
       views:
         | never
     }
-    'src/pages/equipment.vue': {
+    'src/pages/equipment/index.vue': {
       routes:
         | 'equipment'
+      views:
+        | never
+    }
+    'src/pages/equipment/[id].vue': {
+      routes:
+        | 'equipment-detail'
       views:
         | never
     }
@@ -237,6 +257,12 @@ declare module 'vue-router/auto-routes' {
     'src/pages/register.vue': {
       routes:
         | 'register'
+      views:
+        | never
+    }
+    'src/pages/tasks.vue': {
+      routes:
+        | 'tasks'
       views:
         | never
     }

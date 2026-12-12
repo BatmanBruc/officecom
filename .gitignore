@@ -34,3 +34,8 @@ frontend/ios/App/App.xcodeproj/xcuserdata/
 # Logs
 *.log
 npm-debug.log*
+
+# Local secrets/runtime
+.env
+.docker/
+_ssh_run.py

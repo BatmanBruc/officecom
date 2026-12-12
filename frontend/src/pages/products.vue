@@ -139,7 +139,9 @@ function openProduct(product: Product): void {
           tabindex="0"
         >
           <p class="truncate text-base font-semibold text-slate-900">{{ item.name }}</p>
-          <p class="mt-0.5 truncate font-mono text-xs text-slate-500">{{ item.barcode }}</p>
+          <span class="mt-2 inline-flex rounded-md bg-slate-100 px-2 py-1 text-xs font-medium text-slate-600">
+            {{ item.product_type?.name || 'Без группы' }}
+          </span>
 
           <div class="mt-4 flex items-center justify-between gap-3 border-t border-slate-100 pt-4">
             <div class="min-w-0 text-sm">

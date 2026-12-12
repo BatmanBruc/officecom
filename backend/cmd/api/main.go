@@ -46,13 +46,6 @@ func run() error {
 	}
 
 	repos := repository.New(db)
-	orderService := service.NewOrderService(
-		repos.Orders,
-		repos.Users,
-		repos.Services,
-		repos.Competencies,
-		repos.ClientEquipment,
-	)
 	catalogService := service.NewCatalogService(repos.Services)
 	productService := service.NewProductService(repos.Products)
 	actionService := service.NewActionService(repos.Actions)
@@ -62,6 +55,30 @@ func run() error {
 		repos.Equipment,
 		repos.Users,
 	)
+	taskService := service.NewTaskService(
+		repos.Tasks,
+		repos.Orders,
+		repos.Services,
+		repos.Products,
+		repos.Users,
+		repos.ClientEquipment,
+		repos.TaskTypes,
+	)
+	taskTypeService := service.NewTaskTypeService(
+		repos.TaskTypes,
+		repos.Services,
+		repos.EquipmentTypes,
+		repos.ProductTypes,
+	)
+	productTypeService := service.NewProductTypeService(repos.ProductTypes)
+	barcodeService := service.NewBarcodeService(db)
+	orderService := service.NewOrderService(
+		repos.Orders,
+		repos.Users,
+		repos.Services,
+		repos.Competencies,
+		taskService,
+	).WithProducts(repos.Products).WithEquipment(repos.Equipment, repos.ClientEquipment)
 	tokens := auth.NewManager(cfg.JWTSecret, cfg.AccessTokenTTL)
 	userService := service.NewUserService(
 		tokens,
@@ -97,6 +114,10 @@ func run() error {
 			Actions:         actionService,
 			Equipment:       equipmentService,
 			ClientEquipment: clientEquipmentService,
+			Tasks:           taskService,
+			TaskTypes:       taskTypeService,
+			ProductTypes:    productTypeService,
+			Barcodes:        barcodeService,
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,

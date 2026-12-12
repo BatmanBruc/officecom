@@ -50,7 +50,7 @@ onMounted(() => {
   <div>
     <PageHeader
       title="Товар"
-      :description="product ? `${product.name} · ${product.barcode}` : ''"
+      :description="product ? product.name : ''"
     >
       <template #actions>
         <a-button @click="router.push('/products')">
@@ -86,15 +86,15 @@ onMounted(() => {
             <dd class="mt-0.5 text-sm font-medium text-slate-900">{{ product.name }}</dd>
           </div>
           <div>
-            <dt class="text-sm text-slate-500">Штрихкод</dt>
-            <dd class="mt-0.5 break-all font-mono text-sm font-medium text-slate-900">
-              {{ product.barcode }}
-            </dd>
-          </div>
-          <div>
             <dt class="text-sm text-slate-500">Цена</dt>
             <dd class="mt-0.5 text-sm font-semibold text-brand-700">
               {{ formatPrice(product.price) }}
+            </dd>
+          </div>
+          <div>
+            <dt class="text-sm text-slate-500">Группа</dt>
+            <dd class="mt-0.5 text-sm font-medium text-slate-900">
+              {{ product.product_type?.name || 'Без группы' }}
             </dd>
           </div>
           <div>

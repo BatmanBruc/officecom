@@ -1,0 +1,142 @@
+package domain
+
+import (
+	"time"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+)
+
+// TaskStatus — статус рабочей задачи.
+type TaskStatus string
+
+const (
+	TaskStatusNew        TaskStatus = "new"
+	TaskStatusAssigned   TaskStatus = "assigned"
+	TaskStatusInProgress TaskStatus = "in_progress"
+	TaskStatusWaiting    TaskStatus = "waiting"
+	TaskStatusDone       TaskStatus = "done"
+	TaskStatusCanceled   TaskStatus = "canceled"
+)
+
+// Valid проверяет допустимость статуса задачи.
+func (s TaskStatus) Valid() bool {
+	switch s {
+	case TaskStatusNew, TaskStatusAssigned, TaskStatusInProgress, TaskStatusWaiting, TaskStatusDone, TaskStatusCanceled:
+		return true
+	default:
+		return false
+	}
+}
+
+// Task — рабочий наряд по заказу. Задача ссылается на оборудование,
+// услуги и товары, но сами справочники о задаче не знают.
+type Task struct {
+	ID      uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
+	OrderID uuid.UUID `gorm:"type:uuid;not null;index" json:"order_id"`
+	Order   *Order    `gorm:"foreignKey:OrderID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;" json:"-"`
+
+	TaskTypeID   *uuid.UUID `gorm:"type:uuid;index" json:"task_type_id,omitempty"`
+	TaskTypeName string     `gorm:"type:text;not null;default:''" json:"task_type_name"`
+
+	EngineerID *uuid.UUID `gorm:"type:uuid;index" json:"engineer_id,omitempty"`
+	Engineer   *User      `gorm:"foreignKey:EngineerID;constraint:OnUpdate:CASCADE,OnDelete:SET NULL;" json:"engineer,omitempty"`
+
+	Status TaskStatus `gorm:"type:text;not null;default:'new'" json:"status"`
+
+	ClientComment string     `gorm:"type:text;not null;default:''" json:"client_comment"`
+	WorkDone      string     `gorm:"type:text;not null;default:''" json:"work_done"`
+	WaitingReason string     `gorm:"type:text;not null;default:''" json:"waiting_reason"`
+	DueDate       *time.Time `json:"due_date,omitempty"`
+	CompletedAt   *time.Time `json:"completed_at,omitempty"`
+
+	Equipment []TaskEquipment   `gorm:"foreignKey:TaskID" json:"equipment"`
+	Services  []TaskServiceItem `gorm:"foreignKey:TaskID" json:"services"`
+	Products  []TaskProductItem `gorm:"foreignKey:TaskID" json:"products"`
+
+	Position int `gorm:"not null;default:0" json:"position"`
+
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// TableName фиксирует имя таблицы задач.
+func (Task) TableName() string {
+	return "tasks"
+}
+
+// BeforeCreate назначает UUID, если он не задан явно.
+func (t *Task) BeforeCreate(*gorm.DB) error {
+	if t.ID == uuid.Nil {
+		t.ID = uuid.New()
+	}
+	return nil
+}
+
+// TaskEquipment — оборудование клиента, входящее в задачу.
+type TaskEquipment struct {
+	ID                uint64    `gorm:"primaryKey" json:"id"`
+	TaskID            uuid.UUID `gorm:"type:uuid;not null;index" json:"task_id"`
+	ClientEquipmentID *uint64   `gorm:"index" json:"client_equipment_id,omitempty"`
+	EquipmentName     string    `gorm:"type:text;not null;default:''" json:"equipment_name"`
+	EquipmentBarcode  string    `gorm:"type:text;not null;default:''" json:"equipment_barcode"`
+}
+
+// TableName фиксирует имя таблицы.
+func (TaskEquipment) TableName() string {
+	return "task_equipment"
+}
+
+// TaskServiceItem — услуга, входящая в задачу.
+type TaskServiceItem struct {
+	ID                uint64     `gorm:"primaryKey" json:"id"`
+	TaskID            uuid.UUID  `gorm:"type:uuid;not null;index" json:"task_id"`
+	ServiceID         uuid.UUID  `gorm:"type:uuid;not null;index" json:"service_id"`
+	TaskTypeServiceID *uuid.UUID `gorm:"type:uuid" json:"task_type_service_id,omitempty"`
+	ServiceGroupID    *uuid.UUID `gorm:"type:uuid" json:"service_group_id,omitempty"`
+	ServiceGroupCode  string     `gorm:"type:text;not null;default:''" json:"service_group_code"`
+	ClientEquipmentID *uint64    `gorm:"index" json:"client_equipment_id,omitempty"`
+	ServiceName       string     `gorm:"size:200;not null" json:"service_name"`
+
+	Quantity   int     `gorm:"not null;default:1" json:"quantity"`
+	UnitPrice  float64 `gorm:"type:numeric(12,2);not null;default:0" json:"unit_price,omitempty"`
+	TotalPrice float64 `gorm:"type:numeric(12,2);not null;default:0" json:"total_price,omitempty"`
+
+	InitialUnitPrice       float64    `gorm:"type:numeric(12,2);not null;default:0" json:"initial_unit_price,omitempty"`
+	PriceAdjustmentComment string     `gorm:"type:text;not null;default:''" json:"price_adjustment_comment,omitempty"`
+	PriceAdjustedAt        *time.Time `json:"price_adjusted_at,omitempty"`
+}
+
+// TableName фиксирует имя таблицы.
+func (TaskServiceItem) TableName() string {
+	return "task_services"
+}
+
+// RecalculateTotal пересчитывает стоимость строки услуги.
+func (i *TaskServiceItem) RecalculateTotal() {
+	i.TotalPrice = i.UnitPrice * float64(i.Quantity)
+}
+
+// TaskProductItem — товар, входящий в задачу.
+type TaskProductItem struct {
+	ID                uint64     `gorm:"primaryKey" json:"id"`
+	TaskID            uuid.UUID  `gorm:"type:uuid;not null;index" json:"task_id"`
+	ProductID         *uuid.UUID `gorm:"type:uuid;index" json:"product_id,omitempty"`
+	TaskTypeProductID *uuid.UUID `gorm:"type:uuid" json:"task_type_product_id,omitempty"`
+	ProductTypeID     *uint64    `gorm:"index" json:"product_type_id,omitempty"`
+	ProductName       string     `gorm:"size:200;not null" json:"product_name"`
+
+	Quantity   int     `gorm:"not null;default:1" json:"quantity"`
+	UnitPrice  float64 `gorm:"type:numeric(12,2);not null;default:0" json:"unit_price,omitempty"`
+	TotalPrice float64 `gorm:"type:numeric(12,2);not null;default:0" json:"total_price,omitempty"`
+}
+
+// TableName фиксирует имя таблицы.
+func (TaskProductItem) TableName() string {
+	return "task_products"
+}
+
+// RecalculateTotal пересчитывает стоимость строки товара.
+func (i *TaskProductItem) RecalculateTotal() {
+	i.TotalPrice = i.UnitPrice * float64(i.Quantity)
+}
