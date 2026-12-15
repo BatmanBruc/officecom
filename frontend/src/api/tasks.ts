@@ -32,6 +32,12 @@ export const tasksApi = {
     payload: {
       engineer_id?: string | null
       clear_engineer?: boolean
+      status?: TaskStatus
+      work_done?: string
+      postpone_reason?: string
+      return_reason?: string
+      refund_amount?: number
+      refund_final?: boolean
       comment?: string
       due_date?: string | null
     },

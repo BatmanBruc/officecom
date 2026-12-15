@@ -14,15 +14,15 @@ import (
 // менеджером; клиенты регистрируются самостоятельно. Пароль хранится только в
 // виде bcrypt-хеша.
 type User struct {
-	ID         uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
-	Role       Role      `gorm:"type:varchar(20);not null;index;check:role IN ('client','engineer','manager','admin')" json:"role"`
-	LastName   string    `gorm:"size:100;not null;default:''" json:"last_name"`
-	FirstName  string    `gorm:"size:100;not null;default:''" json:"first_name"`
-	MiddleName string    `gorm:"size:100;not null;default:''" json:"middle_name"`
-	Email      string    `gorm:"size:255;not null;uniqueIndex" json:"email"`
-	Phone      string    `gorm:"size:32" json:"phone"`
-	PasswordHash string  `gorm:"size:255;not null" json:"-"`
-	IsActive     bool    `gorm:"not null;default:true" json:"is_active"`
+	ID           uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
+	Role         Role      `gorm:"type:varchar(20);not null;index;check:role IN ('client','engineer','manager','admin')" json:"role"`
+	LastName     string    `gorm:"size:100;not null;default:''" json:"last_name"`
+	FirstName    string    `gorm:"size:100;not null;default:''" json:"first_name"`
+	MiddleName   string    `gorm:"size:100;not null;default:''" json:"middle_name"`
+	Email        string    `gorm:"size:255;not null;uniqueIndex" json:"email"`
+	Phone        string    `gorm:"size:32" json:"phone"`
+	PasswordHash string    `gorm:"size:255;not null" json:"-"`
+	IsActive     bool      `gorm:"not null;default:true" json:"is_active"`
 
 	// Competencies — услуги, которые инженер имеет право выполнять.
 	Competencies []Service `gorm:"many2many:engineer_competencies;" json:"competencies,omitempty"`

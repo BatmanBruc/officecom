@@ -41,7 +41,7 @@ func tokenFor(t *testing.T, role domain.Role) string {
 		ID:       uuid.New(),
 		Role:     role,
 		LastName: "Тестовый пользователь", FirstName: "Тестовый пользователь",
-		Email:    "test@example.com",
+		Email: "test@example.com",
 	})
 	if err != nil {
 		t.Fatalf("issue token: %v", err)
@@ -192,7 +192,7 @@ func TestAdminInheritsManagerScope(t *testing.T) {
 	}
 }
 
-func TestEngineerCanTakeOrder(t *testing.T) {
+func TestOrderTakeEndpointRemoved(t *testing.T) {
 	rec := performRequest(
 		t,
 		http.MethodPost,
@@ -200,21 +200,8 @@ func TestEngineerCanTakeOrder(t *testing.T) {
 		tokenFor(t, domain.RoleEngineer),
 	)
 
-	if rec.Code != http.StatusNotImplemented {
-		t.Fatalf("status = %d, want %d", rec.Code, http.StatusNotImplemented)
-	}
-}
-
-func TestClientCannotTakeOrder(t *testing.T) {
-	rec := performRequest(
-		t,
-		http.MethodPost,
-		"/api/v1/orders/123/take",
-		tokenFor(t, domain.RoleClient),
-	)
-
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("status = %d, want %d", rec.Code, http.StatusForbidden)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusNotFound)
 	}
 }
 
@@ -244,42 +231,28 @@ func TestClientCannotAssignOrder(t *testing.T) {
 	}
 }
 
-func TestEngineerCanCompleteOrder(t *testing.T) {
-	rec := performRequest(
-		t,
-		http.MethodPost,
+func TestRemovedOrderActionsReturnNotFound(t *testing.T) {
+	for _, path := range []string{
 		"/api/v1/orders/123/complete",
-		tokenFor(t, domain.RoleEngineer),
-	)
-
-	if rec.Code != http.StatusNotImplemented {
-		t.Fatalf("status = %d, want %d", rec.Code, http.StatusNotImplemented)
-	}
-}
-
-func TestClientCanCancelOrder(t *testing.T) {
-	rec := performRequest(
-		t,
-		http.MethodPost,
 		"/api/v1/orders/123/cancel",
-		tokenFor(t, domain.RoleClient),
-	)
-
-	if rec.Code != http.StatusNotImplemented {
-		t.Fatalf("status = %d, want %d", rec.Code, http.StatusNotImplemented)
+	} {
+		rec := performRequest(t, http.MethodPost, path, tokenFor(t, domain.RoleManager))
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("%s status = %d, want %d", path, rec.Code, http.StatusNotFound)
+		}
 	}
 }
 
-func TestGenericStatusEndpointRemoved(t *testing.T) {
+func TestManagerCanSetOrderStatus(t *testing.T) {
 	rec := performRequest(
 		t,
 		http.MethodPost,
 		"/api/v1/orders/123/status",
-		tokenFor(t, domain.RoleAdmin),
+		tokenFor(t, domain.RoleManager),
 	)
 
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("status = %d, want %d", rec.Code, http.StatusNotFound)
+	if rec.Code != http.StatusNotImplemented {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusNotImplemented)
 	}
 }
 

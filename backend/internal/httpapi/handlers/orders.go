@@ -32,19 +32,11 @@ type OrderManagementService interface {
 		status domain.OrderStatus,
 		comment string,
 	) (*domain.Order, error)
-	Take(ctx context.Context, actorID uuid.UUID, role domain.Role, orderID uuid.UUID) (*domain.Order, error)
 	Assign(
 		ctx context.Context,
 		actorID uuid.UUID,
 		role domain.Role,
 		orderID, engineerID uuid.UUID,
-	) (*domain.Order, error)
-	Complete(
-		ctx context.Context,
-		actorID uuid.UUID,
-		role domain.Role,
-		orderID uuid.UUID,
-		comment string,
 	) (*domain.Order, error)
 	CompleteItem(
 		ctx context.Context,
@@ -75,14 +67,21 @@ type OrderManagementService interface {
 		role domain.Role,
 		orderID, orderProductID uuid.UUID,
 	) (*domain.Order, error)
-	Cancel(
+	ConfirmPayment(ctx context.Context, actorID uuid.UUID, role domain.Role, orderID uuid.UUID) (*domain.Order, error)
+	CreateProductReturn(
 		ctx context.Context,
 		actorID uuid.UUID,
 		role domain.Role,
 		orderID uuid.UUID,
-		comment string,
+		input service.CreateProductReturnInput,
 	) (*domain.Order, error)
-	ConfirmPayment(ctx context.Context, actorID uuid.UUID, role domain.Role, orderID uuid.UUID) (*domain.Order, error)
+	UpdateReturn(
+		ctx context.Context,
+		actorID uuid.UUID,
+		role domain.Role,
+		orderID, returnID uuid.UUID,
+		input service.UpdateReturnInput,
+	) (*domain.Order, error)
 	GetPublic(ctx context.Context, token string) (*service.PublicOrder, error)
 }
 
@@ -136,6 +135,7 @@ type createOrderProductInput struct {
 
 type updateOrderRequest struct {
 	Status          *domain.OrderStatus     `json:"status"`
+	ClientID        *uuid.UUID              `json:"client_id"`
 	Items           *[]createOrderItemInput `json:"items"`
 	Equipment       *[]orderEquipmentInput  `json:"equipment"`
 	ContactName     *string                 `json:"contact_name"`
@@ -145,6 +145,7 @@ type updateOrderRequest struct {
 	Comment         *string                 `json:"comment"`
 	IsAsap          *bool                   `json:"is_asap"`
 	DueDate         *time.Time              `json:"due_date"`
+	ClearDueDate    bool                    `json:"clear_due_date"`
 }
 
 type assignOrderRequest struct {
@@ -156,8 +157,18 @@ type setOrderStatusRequest struct {
 	Comment string             `json:"comment"`
 }
 
-type completeOrderRequest struct {
-	Comment string `json:"comment"`
+type createReturnRequest struct {
+	TargetType     domain.ReturnTargetType `json:"target_type"`
+	OrderProductID *uuid.UUID              `json:"order_product_id"`
+	Reason         string                  `json:"reason"`
+	Final          bool                    `json:"final"`
+	Amount         float64                 `json:"amount"`
+}
+
+type updateReturnRequest struct {
+	Reason *string  `json:"reason"`
+	Final  *bool    `json:"final"`
+	Amount *float64 `json:"amount"`
 }
 
 type completeOrderItemRequest struct {
@@ -173,10 +184,6 @@ type addOrderProductRequest struct {
 	ProductID   *uuid.UUID `json:"product_id"`
 	EquipmentID *uint64    `json:"equipment_id"`
 	Quantity    int        `json:"quantity"`
-}
-
-type cancelOrderRequest struct {
-	Comment string `json:"comment"`
 }
 
 // List — GET /orders.
@@ -472,6 +479,7 @@ func (h *OrderManagementHandler) Update(c *gin.Context) {
 		ActorID:         claims.UserID,
 		ActorRole:       claims.Role,
 		OrderID:         orderID,
+		ClientID:        request.ClientID,
 		Items:           items,
 		Equipment:       equipment,
 		ContactName:     request.ContactName,
@@ -481,6 +489,7 @@ func (h *OrderManagementHandler) Update(c *gin.Context) {
 		Comment:         request.Comment,
 		IsAsap:          request.IsAsap,
 		DueDate:         request.DueDate,
+		ClearDueDate:    request.ClearDueDate,
 	})
 	if err != nil {
 		writeServiceError(c, err)
@@ -520,24 +529,6 @@ func (h *OrderManagementHandler) SetStatus(c *gin.Context) {
 	response.JSON(c, http.StatusOK, order)
 }
 
-// Take — POST /orders/:orderID/take.
-func (h *OrderManagementHandler) Take(c *gin.Context) {
-	if h.unavailable(c) {
-		return
-	}
-	claims, orderID, ok := h.actorAndOrder(c)
-	if !ok {
-		return
-	}
-
-	order, err := h.orders.Take(c.Request.Context(), claims.UserID, claims.Role, orderID)
-	if err != nil {
-		writeServiceError(c, err)
-		return
-	}
-	response.JSON(c, http.StatusOK, order)
-}
-
 // Assign — POST /orders/:orderID/assign.
 func (h *OrderManagementHandler) Assign(c *gin.Context) {
 	if h.unavailable(c) {
@@ -565,35 +556,6 @@ func (h *OrderManagementHandler) Assign(c *gin.Context) {
 		claims.Role,
 		orderID,
 		engineerID,
-	)
-	if err != nil {
-		writeServiceError(c, err)
-		return
-	}
-	response.JSON(c, http.StatusOK, order)
-}
-
-// Complete — POST /orders/:orderID/complete.
-func (h *OrderManagementHandler) Complete(c *gin.Context) {
-	if h.unavailable(c) {
-		return
-	}
-	claims, orderID, ok := h.actorAndOrder(c)
-	if !ok {
-		return
-	}
-
-	var request completeOrderRequest
-	if !bindOptionalJSON(c, &request) {
-		return
-	}
-
-	order, err := h.orders.Complete(
-		c.Request.Context(),
-		claims.UserID,
-		claims.Role,
-		orderID,
-		request.Comment,
 	)
 	if err != nil {
 		writeServiceError(c, err)
@@ -731,8 +693,8 @@ func (h *OrderManagementHandler) RemoveProduct(c *gin.Context) {
 	response.JSON(c, http.StatusOK, order)
 }
 
-// Cancel — POST /orders/:orderID/cancel.
-func (h *OrderManagementHandler) Cancel(c *gin.Context) {
+// CreateReturn — POST /orders/:orderID/returns.
+func (h *OrderManagementHandler) CreateReturn(c *gin.Context) {
 	if h.unavailable(c) {
 		return
 	}
@@ -741,17 +703,71 @@ func (h *OrderManagementHandler) Cancel(c *gin.Context) {
 		return
 	}
 
-	var request cancelOrderRequest
-	if !bindOptionalJSON(c, &request) {
+	var request createReturnRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "Некорректный JSON")
+		return
+	}
+	if request.TargetType != "" && request.TargetType != domain.ReturnTargetProduct {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "Возврат задачи оформляется через смену статуса задачи")
+		return
+	}
+	if request.OrderProductID == nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "order_product_id обязателен")
 		return
 	}
 
-	order, err := h.orders.Cancel(
+	order, err := h.orders.CreateProductReturn(
 		c.Request.Context(),
 		claims.UserID,
 		claims.Role,
 		orderID,
-		request.Comment,
+		service.CreateProductReturnInput{
+			OrderProductID: *request.OrderProductID,
+			Reason:         request.Reason,
+			Final:          request.Final,
+			Amount:         request.Amount,
+		},
+	)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	response.JSON(c, http.StatusCreated, order)
+}
+
+// UpdateReturn — PATCH /orders/:orderID/returns/:returnID.
+func (h *OrderManagementHandler) UpdateReturn(c *gin.Context) {
+	if h.unavailable(c) {
+		return
+	}
+	claims, orderID, ok := h.actorAndOrder(c)
+	if !ok {
+		return
+	}
+	returnID, err := uuid.Parse(c.Param("returnID"))
+	if err != nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "Идентификатор возврата должен быть UUID")
+		return
+	}
+
+	var request updateReturnRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "Некорректный JSON")
+		return
+	}
+
+	order, err := h.orders.UpdateReturn(
+		c.Request.Context(),
+		claims.UserID,
+		claims.Role,
+		orderID,
+		returnID,
+		service.UpdateReturnInput{
+			Reason: request.Reason,
+			Final:  request.Final,
+			Amount: request.Amount,
+		},
 	)
 	if err != nil {
 		writeServiceError(c, err)

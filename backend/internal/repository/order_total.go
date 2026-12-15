@@ -10,7 +10,7 @@ import (
 // recalculateOrderTotal — единственное место, где считается итог заказа.
 // Все изменения состава заказа должны вызывать эту функцию внутри своей транзакции.
 func recalculateOrderTotal(tx *gorm.DB, orderID uuid.UUID) error {
-	var total float64
+	var base float64
 	if err := tx.Raw(`
 		SELECT COALESCE(SUM(amount), 0)
 		FROM (
@@ -38,8 +38,22 @@ func recalculateOrderTotal(tx *gorm.DB, orderID uuid.UUID) error {
 			FROM order_products op
 			WHERE op.order_id = ?
 		) parts
-	`, orderID, orderID, orderID, orderID).Scan(&total).Error; err != nil {
+	`, orderID, orderID, orderID, orderID).Scan(&base).Error; err != nil {
 		return err
+	}
+
+	var refunded float64
+	if err := tx.Raw(`
+		SELECT COALESCE(SUM(amount), 0)
+		FROM order_returns
+		WHERE order_id = ? AND final = true
+	`, orderID).Scan(&refunded).Error; err != nil {
+		return err
+	}
+
+	total := base - refunded
+	if total < 0 {
+		total = 0
 	}
 
 	return tx.Model(&domain.Order{}).

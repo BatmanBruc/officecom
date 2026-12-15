@@ -81,15 +81,14 @@ func New(
 	getOrderHandler := gin.HandlerFunc(handlers.NotImplemented)
 	updateOrderHandler := gin.HandlerFunc(handlers.NotImplemented)
 	setOrderStatusHandler := gin.HandlerFunc(handlers.NotImplemented)
-	takeOrderHandler := gin.HandlerFunc(handlers.NotImplemented)
 	assignOrderHandler := gin.HandlerFunc(handlers.NotImplemented)
-	completeOrderHandler := gin.HandlerFunc(handlers.NotImplemented)
 	completeItemHandler := gin.HandlerFunc(handlers.NotImplemented)
 	updateItemPriceHandler := gin.HandlerFunc(handlers.NotImplemented)
 	addOrderProductHandler := gin.HandlerFunc(handlers.NotImplemented)
 	removeOrderProductHandler := gin.HandlerFunc(handlers.NotImplemented)
-	cancelOrderHandler := gin.HandlerFunc(handlers.NotImplemented)
 	confirmPaymentHandler := gin.HandlerFunc(handlers.NotImplemented)
+	createReturnHandler := gin.HandlerFunc(handlers.NotImplemented)
+	updateReturnHandler := gin.HandlerFunc(handlers.NotImplemented)
 	publicOrderHandler := gin.HandlerFunc(handlers.NotImplemented)
 	if deps.Orders != nil {
 		orderHandler := handlers.NewOrderManagementHandler(deps.Orders)
@@ -98,15 +97,14 @@ func New(
 		getOrderHandler = orderHandler.Get
 		updateOrderHandler = orderHandler.Update
 		setOrderStatusHandler = orderHandler.SetStatus
-		takeOrderHandler = orderHandler.Take
 		assignOrderHandler = orderHandler.Assign
-		completeOrderHandler = orderHandler.Complete
 		completeItemHandler = orderHandler.CompleteItem
 		updateItemPriceHandler = orderHandler.UpdateItemPrice
 		addOrderProductHandler = orderHandler.AddProduct
 		removeOrderProductHandler = orderHandler.RemoveProduct
-		cancelOrderHandler = orderHandler.Cancel
 		confirmPaymentHandler = orderHandler.ConfirmPayment
+		createReturnHandler = orderHandler.CreateReturn
+		updateReturnHandler = orderHandler.UpdateReturn
 		publicOrderHandler = orderHandler.Public
 	}
 
@@ -468,19 +466,9 @@ func New(
 				setOrderStatusHandler,
 			)
 			protected.POST(
-				"/orders/:orderID/take",
-				middleware.RequireRole(domain.RoleEngineer, domain.RoleAdmin),
-				takeOrderHandler,
-			)
-			protected.POST(
 				"/orders/:orderID/assign",
 				middleware.RequireManager(),
 				assignOrderHandler,
-			)
-			protected.POST(
-				"/orders/:orderID/complete",
-				middleware.RequireRole(domain.RoleEngineer, domain.RoleManager, domain.RoleAdmin),
-				completeOrderHandler,
 			)
 			protected.POST(
 				"/orders/:orderID/items/:itemID/complete",
@@ -503,14 +491,19 @@ func New(
 				removeOrderProductHandler,
 			)
 			protected.POST(
-				"/orders/:orderID/cancel",
-				middleware.RequireRole(domain.RoleClient, domain.RoleManager, domain.RoleAdmin),
-				cancelOrderHandler,
-			)
-			protected.POST(
 				"/orders/:orderID/confirm-payment",
 				middleware.RequireManager(),
 				confirmPaymentHandler,
+			)
+			protected.POST(
+				"/orders/:orderID/returns",
+				middleware.RequireManager(),
+				createReturnHandler,
+			)
+			protected.PATCH(
+				"/orders/:orderID/returns/:returnID",
+				middleware.RequireManager(),
+				updateReturnHandler,
 			)
 			protected.POST(
 				"/orders/:orderID/payment",

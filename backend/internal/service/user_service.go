@@ -719,7 +719,8 @@ func normalizePersonName(lastName, firstName, middleName string) (string, string
 	return lastName, firstName, middleName, nil
 }
 
-func normalizeEmail(raw string) (string, error) {	email := strings.ToLower(strings.TrimSpace(raw))
+func normalizeEmail(raw string) (string, error) {
+	email := strings.ToLower(strings.TrimSpace(raw))
 	if email == "" {
 		return "", invalid("email обязателен")
 	}

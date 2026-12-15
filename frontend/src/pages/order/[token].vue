@@ -18,6 +18,7 @@ import AppIcon from '@/components/ui/AppIcon.vue'
 import {
   FULFILLMENT_LABELS,
   PAYMENT_STATUS_META,
+  TASK_STATUS_META,
 } from '@/constants/orders'
 import type { PublicOrder } from '@/types'
 import { errorText } from '@/utils/errors'
@@ -105,6 +106,36 @@ onMounted(load)
               <span class="text-sm font-semibold tabular-nums text-slate-900">
                 {{ formatPrice(item.total_price, order.currency) }}
               </span>
+            </div>
+          </div>
+
+          <div v-if="order.tasks?.length" class="border-t border-slate-100 px-5 py-3">
+            <h2 class="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400">Задачи</h2>
+            <div class="divide-y divide-slate-100">
+              <div
+                v-for="task in order.tasks"
+                :key="task.id"
+                class="flex items-start justify-between gap-4 py-3"
+              >
+                <div class="min-w-0">
+                  <p class="text-sm font-medium text-slate-900">{{ task.task_type_name }}</p>
+                  <p v-if="task.service_names.length" class="mt-0.5 text-xs text-slate-500">
+                    {{ task.service_names.join(', ') }}
+                  </p>
+                  <p v-if="task.equipment_names.length" class="mt-0.5 text-xs text-slate-500">
+                    Оборудование: {{ task.equipment_names.join(', ') }}
+                  </p>
+                  <AppBadge
+                    class="mt-1.5"
+                    :tone="TASK_STATUS_META[task.status].tone"
+                  >
+                    {{ TASK_STATUS_META[task.status].label }}
+                  </AppBadge>
+                </div>
+                <span class="text-sm font-semibold tabular-nums text-slate-900">
+                  {{ formatPrice(task.total_price, order.currency) }}
+                </span>
+              </div>
             </div>
           </div>
 

@@ -8,20 +8,21 @@ defineProps<{
   order: Order
 }>()
 
+const emit = defineEmits<{
+  open: []
+}>()
+
 type AntBadgeStatus = 'success' | 'processing' | 'default' | 'error' | 'warning'
 
 function antStatus(status: OrderStatus): AntBadgeStatus {
   switch (status) {
     case 'new':
-    case 'ready_for_work':
       return 'processing'
-    case 'waiting':
-    case 'in_work':
-      return 'warning'
-    case 'return_from_client':
-      return 'error'
+    case 'formed':
+      return 'processing'
     case 'ready':
-    case 'issued':
+      return 'warning'
+    case 'completed':
       return 'success'
     default:
       return 'default'
@@ -34,6 +35,9 @@ function antStatus(status: OrderStatus): AntBadgeStatus {
     class="min-w-0 cursor-pointer overflow-hidden transition hover:border-brand-300 hover:shadow-card"
     role="button"
     tabindex="0"
+    @click="emit('open')"
+    @keydown.enter.prevent="emit('open')"
+    @keydown.space.prevent="emit('open')"
   >
     <div class="min-w-0 p-5">
       <div class="flex items-start justify-between gap-3 mb-4 border-b border-gray-100 pb-3">

@@ -63,7 +63,7 @@ func run() error {
 		repos.Users,
 		repos.ClientEquipment,
 		repos.TaskTypes,
-	)
+	).WithReturns(repos.Returns)
 	taskTypeService := service.NewTaskTypeService(
 		repos.TaskTypes,
 		repos.Services,
@@ -78,7 +78,9 @@ func run() error {
 		repos.Services,
 		repos.Competencies,
 		taskService,
-	).WithProducts(repos.Products).WithEquipment(repos.Equipment, repos.ClientEquipment)
+	).WithProducts(repos.Products).
+		WithEquipment(repos.Equipment, repos.ClientEquipment).
+		WithReturns(repos.Returns)
 	tokens := auth.NewManager(cfg.JWTSecret, cfg.AccessTokenTTL)
 	userService := service.NewUserService(
 		tokens,

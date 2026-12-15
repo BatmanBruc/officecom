@@ -22,6 +22,9 @@ type Order struct {
 	Number string `gorm:"size:32;index" json:"number,omitempty"`
 	// Master — мастер, назначенный во внешней системе.
 	Master string `gorm:"size:200" json:"master"`
+	// ExternalStatusCode — исходный числовой статус из внешней системы.
+	// Рабочий статус заказа хранится в Status.
+	ExternalStatusCode int `gorm:"not null;default:0" json:"external_status_code,omitempty"`
 
 	// PublicToken — секрет публичной ссылки для гостевого просмотра.
 	PublicToken string `gorm:"size:64;not null;uniqueIndex" json:"public_token"`
@@ -46,6 +49,8 @@ type Order struct {
 
 	// Products — товары, добавленные в заказ отдельно от задач.
 	Products []OrderProduct `gorm:"foreignKey:OrderID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;" json:"products"`
+	// Returns — отдельные возвраты по заказу (задач и товаров).
+	Returns []OrderReturn `gorm:"foreignKey:OrderID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;" json:"returns,omitempty"`
 
 	FulfillmentType FulfillmentType `gorm:"type:varchar(20);not null;check:fulfillment_type IN ('pickup','remote','delivery')" json:"fulfillment_type"`
 	Address         string          `gorm:"size:500" json:"address"`
@@ -56,7 +61,7 @@ type Order struct {
 	IsAsap       bool       `gorm:"not null;default:false" json:"is_asap"`
 	DueDate      *time.Time `json:"due_date,omitempty"`
 
-	Status OrderStatus `gorm:"type:varchar(20);not null;default:'new';index;check:status IN ('new','ready_for_work','waiting','return_to_client','issued','ready','return_from_client','in_work')" json:"status"`
+	Status OrderStatus `gorm:"type:varchar(20);not null;default:'new';index;check:status IN ('new','formed','ready','completed')" json:"status"`
 	// StatusCode — числовой код статуса для API и фронтенда.
 	StatusCode int `gorm:"-" json:"status_code"`
 

@@ -21,7 +21,7 @@ func newTaskRepository(db *gorm.DB) *taskRepository {
 func (r *taskRepository) Create(ctx context.Context, task *domain.Task) error {
 	return wrapError("create task", r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.
-			Omit("Order", "Engineer", "Equipment", "Services", "Products").
+			Omit("Order", "Engineer", "Equipment", "Services", "Products", "Returns").
 			Create(task).
 			Error; err != nil {
 			return err
@@ -36,7 +36,7 @@ func (r *taskRepository) Create(ctx context.Context, task *domain.Task) error {
 func (r *taskRepository) Update(ctx context.Context, task *domain.Task) error {
 	return wrapError("update task", r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.
-			Omit("Order", "Engineer", "Equipment", "Services", "Products").
+			Omit("Order", "Engineer", "Equipment", "Services", "Products", "Returns").
 			Save(task).
 			Error; err != nil {
 			return err
@@ -60,7 +60,7 @@ func (r *taskRepository) Update(ctx context.Context, task *domain.Task) error {
 func (r *taskRepository) FindByID(ctx context.Context, id uuid.UUID) (*domain.Task, error) {
 	var task domain.Task
 	err := r.taskWithDetails(r.db.WithContext(ctx)).
-		First(&task, "id = ?", id).
+		First(&task, "tasks.id = ?", id).
 		Error
 	if err != nil {
 		return nil, wrapError("find task", err)
@@ -172,7 +172,7 @@ func (r *taskRepository) CountActiveOrdersForEquipment(
 		Joins("JOIN orders ON orders.id = tasks.order_id").
 		Where("task_equipment.client_equipment_id = ?", equipmentID).
 		Where("orders.id <> ?", excludeOrderID).
-		Where("orders.status NOT IN (?, ?)", domain.OrderStatusIssued, domain.OrderStatusReturnToClient).
+		Where("orders.status <> ?", domain.OrderStatusCompleted).
 		Count(&count).
 		Error
 	if err != nil {
@@ -246,10 +246,15 @@ func (r *taskRepository) Delete(ctx context.Context, id uuid.UUID) error {
 
 func (r *taskRepository) taskWithDetails(db *gorm.DB) *gorm.DB {
 	return db.
+		Joins("JOIN orders ON orders.id = tasks.order_id").
+		Select("tasks.*, orders.status AS order_status, orders.payment_status AS order_payment_status").
 		Preload("Engineer").
 		Preload("Equipment").
 		Preload("Services").
-		Preload("Products")
+		Preload("Products").
+		Preload("Returns", func(query *gorm.DB) *gorm.DB {
+			return query.Order("created_at DESC")
+		})
 }
 
 func createTaskLinks(tx *gorm.DB, task *domain.Task) error {

@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -45,13 +46,16 @@ type UpdateTaskInput struct {
 	ActorRole domain.Role
 	TaskID    uuid.UUID
 
-	EngineerID    *uuid.UUID
-	ClearEngineer bool
-	Status        *domain.TaskStatus
-	WorkDone      *string
-	WaitingReason *string
-	Comment       *string
-	DueDate       *time.Time
+	EngineerID     *uuid.UUID
+	ClearEngineer  bool
+	Status         *domain.TaskStatus
+	WorkDone       *string
+	PostponeReason *string
+	ReturnReason   *string
+	RefundAmount   *float64
+	RefundFinal    *bool
+	Comment        *string
+	DueDate        *time.Time
 }
 
 // ChangeTaskServiceInput — замена выбранной услуги из группы.
@@ -84,6 +88,7 @@ type TaskManagement struct {
 	users           repository.UserRepository
 	clientEquipment repository.ClientEquipmentRepository
 	taskTypes       repository.TaskTypeRepository
+	returns         repository.ReturnRepository
 }
 
 // NewTaskService создаёт сервис задач.
@@ -100,6 +105,12 @@ func NewTaskService(
 		tasks: tasks, orders: orders, services: services, products: products,
 		users: users, clientEquipment: clientEquipment, taskTypes: taskTypes,
 	}
+}
+
+// WithReturns подключает репозиторий отдельных возвратов.
+func (s *TaskManagement) WithReturns(returns repository.ReturnRepository) *TaskManagement {
+	s.returns = returns
+	return s
 }
 
 // Create создаёт задачу строго по шаблону типа задачи.
@@ -134,6 +145,9 @@ func (s *TaskManagement) Create(ctx context.Context, input CreateTaskInput) (*do
 	); err != nil {
 		return nil, err
 	}
+	if err := syncOrderWorkStatus(ctx, s.orders, task.OrderID, input.ActorID); err != nil {
+		return nil, err
+	}
 	return s.tasks.FindByID(ctx, task.ID)
 }
 
@@ -146,8 +160,8 @@ func (s *TaskManagement) Build(
 	if input.ActorRole != domain.RoleManager && input.ActorRole != domain.RoleAdmin {
 		return nil, fmt.Errorf("%w: создавать задачи может менеджер или администратор", ErrForbidden)
 	}
-	if order.Status == domain.OrderStatusCompleted || order.Status == domain.OrderStatusCanceled {
-		return nil, conflict("нельзя добавлять задачи в завершённый или отменённый заказ")
+	if order.Status == domain.OrderStatusCompleted {
+		return nil, conflict("нельзя добавлять задачи в завершённый заказ")
 	}
 	taskType, err := s.taskTypes.FindByID(ctx, input.TaskTypeID)
 	if err != nil {
@@ -181,15 +195,12 @@ func (s *TaskManagement) Build(
 		TaskTypeID:    &taskType.ID,
 		TaskTypeName:  taskType.Name,
 		EngineerID:    input.EngineerID,
-		Status:        domain.TaskStatusNew,
+		Status:        domain.TaskStatusCreated,
 		ClientComment: strings.TrimSpace(input.Comment),
 		DueDate:       input.DueDate,
 		Equipment:     equipment,
 		Services:      services,
 		Products:      products,
-	}
-	if input.EngineerID != nil {
-		task.Status = domain.TaskStatusAssigned
 	}
 	return task, nil
 }
@@ -241,19 +252,50 @@ func (s *TaskManagement) Update(ctx context.Context, input UpdateTaskInput) (*do
 	if err := ensureTaskAccess(task, input.ActorID, input.ActorRole); err != nil {
 		return nil, err
 	}
-	if task.Status == domain.TaskStatusDone || task.Status == domain.TaskStatusCanceled {
-		return nil, conflict("нельзя изменять завершённую или отменённую задачу")
+	order, err := s.orders.FindByID(ctx, task.OrderID)
+	if err != nil {
+		return nil, mapRepositoryError(err)
 	}
+	if order.Status == domain.OrderStatusCompleted {
+		hasOpenReturn := len(task.Returns) > 0 && !task.Returns[0].Final
+		statusChangeAllowed := input.Status != nil &&
+			(*input.Status == domain.TaskStatusReturned || hasOpenReturn)
+		assigningReturned := task.Status == domain.TaskStatusReturned &&
+			input.Status == nil &&
+			(input.EngineerID != nil || input.ClearEngineer)
+		returnedToWork := task.Status == domain.TaskStatusReturned &&
+			input.Status != nil &&
+			*input.Status == domain.TaskStatusInProgress
+		if !statusChangeAllowed && !assigningReturned && !returnedToWork {
+			return nil, conflict("нельзя изменять задачу завершённого заказа")
+		}
+	}
+	if task.Status == domain.TaskStatusReturned {
+		assigningEngineer := input.EngineerID != nil || input.ClearEngineer
+		if input.Status == nil && !assigningEngineer {
+			return nil, conflict("задача уже возвращена")
+		}
+		if input.Status != nil && *input.Status != domain.TaskStatusInProgress {
+			return nil, conflict("задача уже возвращена")
+		}
+		if input.Status != nil &&
+			*input.Status == domain.TaskStatusInProgress &&
+			len(task.Returns) > 0 && task.Returns[0].Final {
+			return nil, conflict("нельзя вернуть в работу задачу с окончательным возвратом")
+		}
+	}
+	if input.ActorRole == domain.RoleEngineer &&
+		(input.ReturnReason != nil || input.RefundAmount != nil || input.RefundFinal != nil) {
+		return nil, fmt.Errorf("%w: инженер не может менять данные возврата", ErrForbidden)
+	}
+
 	oldStatus := task.Status
-	oldWaitingReason := task.WaitingReason
+	oldPostponeReason := task.PostponeReason
 	if input.ClearEngineer {
 		if input.ActorRole != domain.RoleManager && input.ActorRole != domain.RoleAdmin {
 			return nil, fmt.Errorf("%w: снимать исполнителя может менеджер", ErrForbidden)
 		}
 		task.EngineerID = nil
-		if task.Status == domain.TaskStatusAssigned {
-			task.Status = domain.TaskStatusNew
-		}
 	} else if input.EngineerID != nil {
 		if input.ActorRole != domain.RoleManager && input.ActorRole != domain.RoleAdmin {
 			return nil, fmt.Errorf("%w: назначать исполнителя может менеджер", ErrForbidden)
@@ -262,9 +304,6 @@ func (s *TaskManagement) Update(ctx context.Context, input UpdateTaskInput) (*do
 			return nil, err
 		}
 		task.EngineerID = input.EngineerID
-		if task.Status == domain.TaskStatusNew {
-			task.Status = domain.TaskStatusAssigned
-		}
 	}
 	if input.Status != nil {
 		if !input.Status.Valid() {
@@ -272,24 +311,81 @@ func (s *TaskManagement) Update(ctx context.Context, input UpdateTaskInput) (*do
 		}
 		if input.ActorRole == domain.RoleEngineer &&
 			*input.Status != domain.TaskStatusInProgress &&
-			*input.Status != domain.TaskStatusWaiting &&
+			*input.Status != domain.TaskStatusPostponed &&
 			*input.Status != domain.TaskStatusDone {
-			return nil, fmt.Errorf("%w: инженер может перевести задачу в работу, ожидание или выполнить", ErrForbidden)
+			return nil, fmt.Errorf(
+				"%w: инженер может перевести задачу в работу, отложить или выполнить",
+				ErrForbidden,
+			)
+		}
+		if *input.Status != task.Status && !task.Status.CanTransitionTo(*input.Status) {
+			return nil, conflict(
+				"нельзя перевести задачу из статуса %q в %q",
+				task.Status, *input.Status,
+			)
 		}
 		task.Status = *input.Status
 	}
-	if input.WaitingReason != nil {
-		reason := strings.TrimSpace(*input.WaitingReason)
-		if len(reason) > maxCommentLength {
-			return nil, invalid("причина ожидания слишком длинная")
+	if task.Status == domain.TaskStatusInProgress && task.EngineerID == nil {
+		if input.Status != nil && *input.Status == domain.TaskStatusInProgress {
+			return nil, invalid("для перевода в работу назначьте инженера")
 		}
-		task.WaitingReason = reason
+		task.Status = domain.TaskStatusCreated
 	}
-	if task.Status == domain.TaskStatusWaiting && strings.TrimSpace(task.WaitingReason) == "" {
-		return nil, invalid("для статуса ожидания укажите причину")
+	if task.Status == domain.TaskStatusInProgress &&
+		order.Status != domain.OrderStatusFormed &&
+		!(oldStatus == domain.TaskStatusReturned &&
+			(order.Status == domain.OrderStatusReady || order.Status == domain.OrderStatusCompleted)) {
+		return nil, conflict("взять задачу в работу можно только после оформления заказа")
 	}
-	if task.Status != domain.TaskStatusWaiting {
-		task.WaitingReason = ""
+	if input.PostponeReason != nil {
+		reason := strings.TrimSpace(*input.PostponeReason)
+		if len(reason) > maxCommentLength {
+			return nil, invalid("причина откладывания слишком длинная")
+		}
+		task.PostponeReason = reason
+	}
+	returnReason := ""
+	if input.ReturnReason != nil {
+		returnReason = strings.TrimSpace(*input.ReturnReason)
+		if len(returnReason) > maxCommentLength {
+			return nil, invalid("причина возврата слишком длинная")
+		}
+	}
+	refundAmount := 0.0
+	if input.RefundAmount != nil {
+		if *input.RefundAmount < 0 {
+			return nil, invalid("сумма возврата не может быть отрицательной")
+		}
+		refundAmount = *input.RefundAmount
+	}
+	refundFinal := false
+	if input.RefundFinal != nil {
+		refundFinal = *input.RefundFinal
+	}
+	returning := input.Status != nil && *input.Status == domain.TaskStatusReturned
+	if returning {
+		if order.Status != domain.OrderStatusCompleted ||
+			order.PaymentStatus != domain.PaymentStatusPaid {
+			return nil, conflict(
+				"возврат задачи доступен только после оплаты и завершения заказа",
+			)
+		}
+	}
+	if returning && refundFinal {
+		// Окончательный возврат — это финальный отказ задачи.
+		task.Status = domain.TaskStatusRefused
+	}
+	if task.Status == domain.TaskStatusPostponed && strings.TrimSpace(task.PostponeReason) == "" {
+		return nil, invalid("для статуса «Отложен» укажите причину")
+	}
+	if input.Status != nil &&
+		(*input.Status == domain.TaskStatusRefused || *input.Status == domain.TaskStatusReturned) &&
+		returnReason == "" {
+		return nil, invalid("для отказа или возврата укажите причину")
+	}
+	if task.Status != domain.TaskStatusPostponed {
+		task.PostponeReason = ""
 	}
 	if input.WorkDone != nil {
 		workDone := strings.TrimSpace(*input.WorkDone)
@@ -321,25 +417,116 @@ func (s *TaskManagement) Update(ctx context.Context, input UpdateTaskInput) (*do
 	if err := s.tasks.Update(ctx, task); err != nil {
 		return nil, mapRepositoryError(err)
 	}
-	if oldStatus != task.Status || oldWaitingReason != task.WaitingReason {
+	if oldStatus != task.Status || oldPostponeReason != task.PostponeReason {
 		actorName := ""
 		if actor, err := s.users.FindByID(ctx, input.ActorID); err == nil {
 			actorName = actor.DisplayName()
 		}
+		reason := returnReason
+		if reason == "" && input.PostponeReason != nil {
+			reason = strings.TrimSpace(*input.PostponeReason)
+		}
 		history := &domain.TaskStatusHistory{
-			TaskID:           task.ID,
-			OldStatus:        oldStatus,
-			NewStatus:        task.Status,
-			OldWaitingReason: oldWaitingReason,
-			NewWaitingReason: task.WaitingReason,
-			ChangedBy:        &input.ActorID,
-			ChangedByName:    actorName,
+			TaskID:            task.ID,
+			OldStatus:         oldStatus,
+			NewStatus:         task.Status,
+			OldPostponeReason: oldPostponeReason,
+			NewPostponeReason: task.PostponeReason,
+			Reason:            reason,
+			ChangedBy:         &input.ActorID,
+			ChangedByName:     actorName,
 		}
 		if err := s.tasks.AddStatusHistory(ctx, history); err != nil {
 			return nil, mapRepositoryError(err)
 		}
 	}
+	if returning {
+		if s.returns == nil {
+			return nil, fmt.Errorf("returns repository is not configured")
+		}
+		taskTotal := taskValue(task)
+		if refundAmount == 0 {
+			refundAmount = taskTotal
+		}
+		if refundAmount > taskTotal {
+			return nil, invalid("сумма возврата не может превышать стоимость задачи")
+		}
+		latest, err := s.returns.FindLatestByTask(ctx, task.ID)
+		switch {
+		case err == nil && !latest.Final:
+			latest.Reason = returnReason
+			latest.Amount = refundAmount
+			latest.Final = refundFinal
+			if err := s.returns.Update(ctx, latest); err != nil {
+				return nil, mapRepositoryError(err)
+			}
+		case err != nil && !errors.Is(err, repository.ErrNotFound):
+			return nil, mapRepositoryError(err)
+		default:
+			item := &domain.OrderReturn{
+				OrderID:     task.OrderID,
+				TargetType:  domain.ReturnTargetTask,
+				TaskID:      &task.ID,
+				Reason:      returnReason,
+				Final:       refundFinal,
+				Amount:      refundAmount,
+				CreatedByID: &input.ActorID,
+			}
+			if err := s.returns.Create(ctx, item); err != nil {
+				return nil, mapRepositoryError(err)
+			}
+		}
+		if err := s.orders.RecalculateTotal(ctx, task.OrderID); err != nil {
+			return nil, mapRepositoryError(err)
+		}
+	}
+	if err := syncOrderWorkStatus(ctx, s.orders, task.OrderID, input.ActorID); err != nil {
+		return nil, err
+	}
 	return s.tasks.FindByID(ctx, task.ID)
+}
+
+// FinalizeTaskReturn переводит возвращённую задачу в финальный отказ, когда
+// возврат становится окончательным.
+func (s *TaskManagement) FinalizeTaskReturn(
+	ctx context.Context,
+	taskID, actorID uuid.UUID,
+	reason string,
+) error {
+	task, err := s.tasks.FindByID(ctx, taskID)
+	if err != nil {
+		return mapRepositoryError(err)
+	}
+	if task.Status == domain.TaskStatusRefused {
+		return nil
+	}
+	if task.Status != domain.TaskStatusReturned {
+		return conflict("задача не находится в статусе «Возвращен»")
+	}
+
+	oldStatus := task.Status
+	task.Status = domain.TaskStatusRefused
+	task.CompletedAt = nil
+	if err := s.tasks.Update(ctx, task); err != nil {
+		return mapRepositoryError(err)
+	}
+
+	actorName := ""
+	if actor, err := s.users.FindByID(ctx, actorID); err == nil {
+		actorName = actor.DisplayName()
+	}
+	history := &domain.TaskStatusHistory{
+		TaskID:        task.ID,
+		OldStatus:     oldStatus,
+		NewStatus:     task.Status,
+		Reason:        strings.TrimSpace(reason),
+		ChangedBy:     &actorID,
+		ChangedByName: actorName,
+	}
+	if err := s.tasks.AddStatusHistory(ctx, history); err != nil {
+		return mapRepositoryError(err)
+	}
+	return syncOrderWorkStatus(ctx, s.orders, task.OrderID, actorID)
 }
 
 // UpdateComposition меняет услуги и/или товары задачи в рамках шаблона.
@@ -357,8 +544,15 @@ func (s *TaskManagement) UpdateComposition(
 	if err := ensureTaskAccess(task, input.ActorID, input.ActorRole); err != nil {
 		return nil, err
 	}
-	if task.Status == domain.TaskStatusDone || task.Status == domain.TaskStatusCanceled {
-		return nil, conflict("нельзя изменять завершённую или отменённую задачу")
+	order, err := s.orders.FindByID(ctx, task.OrderID)
+	if err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	if order.Status == domain.OrderStatusCompleted {
+		return nil, conflict("нельзя изменять задачу завершённого заказа")
+	}
+	if task.Status == domain.TaskStatusDone || task.Status == domain.TaskStatusReturned {
+		return nil, conflict("нельзя изменять выполненную или возвращённую задачу")
 	}
 	if task.TaskTypeID == nil {
 		return nil, invalid("у задачи не задан тип")
@@ -477,8 +671,15 @@ func (s *TaskManagement) ChangeService(
 	if err := ensureTaskAccess(task, input.ActorID, input.ActorRole); err != nil {
 		return nil, err
 	}
-	if task.Status == domain.TaskStatusDone || task.Status == domain.TaskStatusCanceled {
-		return nil, conflict("нельзя менять услугу завершённой или отменённой задачи")
+	order, err := s.orders.FindByID(ctx, task.OrderID)
+	if err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	if order.Status == domain.OrderStatusCompleted {
+		return nil, conflict("нельзя менять услугу в задаче завершённого заказа")
+	}
+	if task.Status == domain.TaskStatusDone || task.Status == domain.TaskStatusReturned {
+		return nil, conflict("нельзя менять услугу выполненной или возвращённой задачи")
 	}
 	if task.TaskTypeID == nil {
 		return nil, invalid("у задачи не задан тип")
@@ -610,13 +811,23 @@ func (s *TaskManagement) Delete(
 	if err != nil {
 		return mapRepositoryError(err)
 	}
+	order, err := s.orders.FindByID(ctx, task.OrderID)
+	if err != nil {
+		return mapRepositoryError(err)
+	}
+	if order.Status == domain.OrderStatusCompleted {
+		return conflict("нельзя удалять задачи завершённого заказа")
+	}
 	if err := s.tasks.Delete(ctx, taskID); err != nil {
 		return mapRepositoryError(err)
 	}
-	return s.recordTaskEvent(
+	if err := s.recordTaskEvent(
 		ctx, task.OrderID, actorID, "task_removed",
 		fmt.Sprintf("Удалена задача «%s»", task.TaskTypeName),
-	)
+	); err != nil {
+		return err
+	}
+	return syncOrderWorkStatus(ctx, s.orders, task.OrderID, actorID)
 }
 
 func (s *TaskManagement) recordTaskEvent(
@@ -689,7 +900,7 @@ func (s *TaskManagement) buildEquipment(
 		count := counts[typeID]
 		if count < requirement.MinQuantity || count > requirement.MaxQuantity {
 			return nil, invalid(
-				"оборудование типа %q: требуется от %d до %d, выбрано %d",
+				"оборудование типа %d: требуется от %d до %d, выбрано %d",
 				typeID, requirement.MinQuantity, requirement.MaxQuantity, count,
 			)
 		}
@@ -867,6 +1078,17 @@ func groupCode(taskType *domain.TaskType, groupID uuid.UUID) string {
 		}
 	}
 	return ""
+}
+
+func taskValue(task *domain.Task) float64 {
+	var total float64
+	for _, service := range task.Services {
+		total += service.TotalPrice
+	}
+	for _, product := range task.Products {
+		total += product.TotalPrice
+	}
+	return total
 }
 
 func productTypeName(template domain.TaskTypeProduct) string {

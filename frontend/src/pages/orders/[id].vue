@@ -7,7 +7,6 @@ definePage({
 
 import { computed, onMounted, ref, watch } from 'vue'
 import { message } from 'antdv-next'
-import { useRouter } from 'vue-router'
 
 import { ordersApi } from '@/api/orders'
 import { clientEquipmentApi } from '@/api/clientEquipment'
@@ -20,12 +19,10 @@ import { usersApi } from '@/api/users'
 import { useBarcodeContext } from '@/composables/barcodeContext'
 import CartridgeTaskForm from '@/components/domain/CartridgeTaskForm.vue'
 import DetailRow from '@/components/domain/DetailRow.vue'
-import OrderComposition, { type OrderCompositionTask } from '@/components/domain/OrderComposition.vue'
+import OrderSketchCard from '@/components/domain/OrderSketchCard.vue'
 import ServiceOptionsFields from '@/components/domain/ServiceOptionsFields.vue'
-import StatusBadge from '@/components/domain/StatusBadge.vue'
 import AppBadge from '@/components/ui/AppBadge.vue'
 import AppButton from '@/components/ui/AppButton.vue'
-import AppCard from '@/components/ui/AppCard.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import AppInput from '@/components/ui/AppInput.vue'
 import AppModal from '@/components/ui/AppModal.vue'
@@ -33,22 +30,24 @@ import AppSelect from '@/components/ui/AppSelect.vue'
 import AppTextarea from '@/components/ui/AppTextarea.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import {
+  FULFILLMENT_HINTS,
   FULFILLMENT_LABELS,
   ORDER_STATUS_META,
   ORDER_STATUS_OPTIONS,
   PAYMENT_METHOD_LABELS,
-  PAYMENT_STATUS_META,
+  TASK_STATUS_META,
 } from '@/constants/orders'
 import { useAuthStore } from '@/stores/auth'
 import type {
   Order,
   OrderItem,
-  OrderProduct,
+  OrderReturn,
   OrderStatus,
   OrderTask,
   OrderTaskPayload,
   Product,
   Service,
+  FulfillmentType,
   TaskStatus,
   TaskType,
   User,
@@ -58,9 +57,9 @@ import { formatDate, formatDateTime, formatPersonName, formatPrice, shortId } fr
 
 const props = defineProps<{ id: string }>()
 const auth = useAuthStore()
-const router = useRouter()
 
 const order = ref<Order | null>(null)
+const clients = ref<User[]>([])
 const services = ref<Service[]>([])
 const products = ref<Product[]>([])
 const engineers = ref<User[]>([])
@@ -68,11 +67,52 @@ const loading = ref(true)
 const actionLoading = ref(false)
 const error = ref('')
 
+const showEditOrderModal = ref(false)
+const editOrderSaving = ref(false)
+const editOrderError = ref('')
+const editOrderForm = ref<EditOrderForm>({
+  clientId: '',
+  contactName: '',
+  contactPhone: '',
+  fulfillment: 'pickup',
+  address: '',
+  comment: '',
+  isAsap: false,
+  dueDate: '',
+})
+
 const showProductModal = ref(false)
 const selectedProductId = ref('')
 const productQuantity = ref(1)
 const productSaving = ref(false)
 const productError = ref('')
+
+const showReturnModal = ref(false)
+const returnProductId = ref('')
+const returnProductName = ref('')
+const returnAmount = ref<number | null>(null)
+const returnReason = ref('')
+const returnFinal = ref(false)
+const returnSaving = ref(false)
+const returnError = ref('')
+const finalizingReturnId = ref('')
+
+const showTaskReturnModal = ref(false)
+const returnTask = ref<OrderTask | null>(null)
+const taskReturnReason = ref('')
+const taskReturnAmount = ref<number | null>(null)
+const taskReturnFinal = ref(false)
+const taskReturnSaving = ref(false)
+const taskReturnError = ref('')
+const returningTaskId = ref('')
+
+const showTaskStatusModal = ref(false)
+const taskStatusTask = ref<OrderTask | null>(null)
+const taskStatusTarget = ref<TaskStatus | null>(null)
+const taskStatusReason = ref('')
+const taskStatusWorkDone = ref('')
+const taskStatusSaving = ref(false)
+const taskStatusError = ref('')
 
 const showTaskModal = ref(false)
 const taskTypes = ref<TaskType[]>([])
@@ -128,15 +168,6 @@ interface DisplayEquipment {
   comment: string
 }
 
-const TASK_STATUS_LABELS: Record<TaskStatus, string> = {
-  new: 'Новая',
-  assigned: 'Назначена',
-  in_progress: 'В работе',
-  waiting: 'В ожидании',
-  done: 'Выполнена',
-  canceled: 'Отменена',
-}
-
 const EVENT_LABELS: Record<string, string> = {
   product_added: 'Добавлена позиция',
   product_removed: 'Удалена позиция',
@@ -146,112 +177,79 @@ const EVENT_LABELS: Record<string, string> = {
   task_removed: 'Удалена задача',
   task_updated: 'Изменена задача',
   payment_confirmed: 'Оплата подтверждена',
+  external_status: 'Статус из внешней системы',
 }
 
 function eventLabel(type?: string): string {
   return (type && EVENT_LABELS[type]) || 'Событие'
 }
 
-const TASK_STATUS_TONES: Record<TaskStatus, 'neutral' | 'success' | 'warning' | 'danger' | 'info'> = {
-  new: 'info',
-  assigned: 'info',
-  in_progress: 'warning',
-  waiting: 'warning',
-  done: 'success',
-  canceled: 'danger',
-}
-
 const STATUS_TIMELINE_COLORS: Record<OrderStatus, string> = {
   new: '#3b82f6',
-  ready_for_work: '#0ea5e9',
-  waiting: '#f59e0b',
-  return_to_client: '#94a3b8',
-  issued: '#10b981',
+  formed: '#0ea5e9',
   ready: '#22c55e',
-  return_from_client: '#ef4444',
-  in_work: '#f97316',
+  completed: '#10b981',
 }
 
 const canManage = computed(() => auth.role === 'manager' || auth.role === 'admin')
 const isEngineer = computed(() => auth.role === 'engineer')
 const isClient = computed(() => auth.role === 'client')
-const isOwner = computed(() => order.value?.client?.id === auth.user?.id)
+const orderPaidAndCompleted = computed(
+  () => order.value?.status === 'completed' && order.value?.payment_status === 'paid',
+)
+const editFulfillmentOptions = (Object.keys(FULFILLMENT_LABELS) as FulfillmentType[]).map(
+  (value) => ({ value, label: FULFILLMENT_LABELS[value] }),
+)
+const editFulfillmentHint = computed(
+  () => FULFILLMENT_HINTS[editOrderForm.value.fulfillment] ?? '',
+)
+const editClientOptions = computed(() => {
+  const options = clients.value.map((client) => ({
+    value: client.id,
+    label: formatPersonName(client),
+  }))
+  const current = order.value?.client
+  if (current && !options.some((option) => option.value === current.id)) {
+    options.unshift({ value: current.id, label: formatPersonName(current) })
+  }
+  return options
+})
+const hasNonFinalTaskReturn = computed(() =>
+  (order.value?.returns ?? []).some(
+    (item) => item.target_type === 'task' && !item.final,
+  ),
+)
 const isAssignedEngineer = computed(
   () => order.value?.engineer?.id === auth.user?.id,
 )
 const canMarkItems = computed(
   () =>
-    order.value?.status === 'in_work' &&
+    order.value?.status === 'formed' &&
     (canManage.value || (isEngineer.value && isAssignedEngineer.value)),
 )
-const completedItemsCount = computed(
-  () => order.value?.items.filter((item) => item.completed_at).length ?? 0,
-)
-const progressTasks = computed(
-  () => (order.value?.tasks ?? []).filter((task) => task.status !== 'canceled'),
-)
-const progressTotal = computed(() => {
-  if (!order.value) return 0
-  if (progressTasks.value.length > 0) return progressTasks.value.length
-  return order.value.items.length
-})
-const completedProgress = computed(() => {
-  if (!order.value) return 0
+const progressTasks = computed(() => order.value?.tasks ?? [])
+const allTasksDone = computed(() => {
+  if (!order.value) return false
   if (progressTasks.value.length > 0) {
-    return progressTasks.value.filter((task) => task.status === 'done').length
+    return progressTasks.value.every(
+      (task) =>
+        task.status === 'done' ||
+        task.status === 'returned' ||
+        task.status === 'refused',
+    )
   }
-  return completedItemsCount.value
+  return order.value.items.every((item) => Boolean(item.completed_at))
 })
-const allTasksDone = computed(() =>
-  (order.value?.tasks ?? [])
-    .filter((task) => task.status !== 'canceled')
-    .every((task) => task.status === 'done'),
-)
-const compositionItems = computed<OrderCompositionTask[]>(() =>
-  (order.value?.tasks ?? []).map((task) => {
-    const equipmentNames = task.equipment
-      .map((item) => item.equipment_name || item.equipment_barcode)
-      .filter(Boolean)
-    const serviceNames = task.services.map((item) => item.service_name).filter(Boolean)
-    const details = [...equipmentNames, ...serviceNames]
-    const serviceTotal = task.services.reduce(
-      (sum, item) => sum + (item.unit_price ?? 0) * item.quantity,
-      0,
-    )
-    const productTotal = task.products.reduce(
-      (sum, item) => sum + (item.unit_price ?? 0) * item.quantity,
-      0,
-    )
-    return {
-      key: task.id,
-      title: `${task.task_type_name || 'Задача'}: ${details.join(' · ') || 'без оборудования'}`,
-      subtitle: 'Задача по оборудованию клиента',
-      price: serviceTotal + productTotal,
-      products: task.products.map((item) => item.product_name),
-      equipment: task.equipment.map((item) => ({
-        id: item.client_equipment_id ?? undefined,
-        name: item.equipment_name || item.equipment_barcode,
-      })),
-      statusLabel: TASK_STATUS_LABELS[task.status],
-      statusTone: TASK_STATUS_TONES[task.status],
-    }
-  }),
-)
-
-async function openTaskEquipment(clientEquipmentId: number): Promise<void> {
-  try {
-    const link = await clientEquipmentApi.get(clientEquipmentId)
-    const equipmentId = link.equipment_id ?? link.equipment?.id
-    if (!equipmentId) {
-      message.error('У оборудования не указан тип в каталоге')
-      return
-    }
-    void router.push({ name: 'equipment-detail', params: { id: String(equipmentId) } })
-  } catch (caught) {
-    message.error(errorText(caught, 'Не удалось открыть оборудование'))
+const visibleStatusOptions = computed(() => {
+  if (!order.value) return []
+  if (order.value.status === 'new') {
+    return ORDER_STATUS_OPTIONS.filter((option) => option.value === 'formed')
   }
-}
-
+  if (order.value.status === 'formed' && allTasksDone.value) {
+    return ORDER_STATUS_OPTIONS.filter((option) => option.value === 'ready')
+  }
+  return []
+})
 const displayEquipment = computed<DisplayEquipment[]>(() => {
   if (!order.value) return []
   if (order.value.equipment?.length) {
@@ -315,35 +313,21 @@ interface DisplayProduct {
   source: 'order' | 'task'
 }
 
-const displayProducts = computed<DisplayProduct[]>(() => {
-  if (!order.value) return []
-  const items: DisplayProduct[] = (order.value.products ?? []).map((item: OrderProduct) => ({
-    id: item.id,
-    key: `order-${item.id}`,
-    name: item.product_name,
-    quantity: item.quantity,
-    unitPrice: item.unit_price,
-    totalPrice: item.total_price,
-    source: 'order',
-  }))
-  for (const task of order.value.tasks ?? []) {
-    for (const item of task.products) {
-      items.push({
-        id: item.id,
-        key: `task-${item.id}`,
-        name: item.product_name,
-        quantity: item.quantity,
-        unitPrice: item.unit_price,
-        totalPrice: item.total_price,
-        source: 'task',
-      })
-    }
-  }
-  return items
-})
+interface EditOrderForm {
+  clientId: string
+  contactName: string
+  contactPhone: string
+  fulfillment: FulfillmentType
+  address: string
+  comment: string
+  isAsap: boolean
+  dueDate: string
+}
 
 const canAddProducts = computed(
-  () => canManage.value || (isEngineer.value && isAssignedEngineer.value),
+  () =>
+    order.value?.status !== 'completed' &&
+    (canManage.value || (isEngineer.value && isAssignedEngineer.value)),
 )
 async function load(): Promise<void> {
   loading.value = true
@@ -399,6 +383,87 @@ async function loadTaskTypes(): Promise<void> {
     taskTypes.value = await taskTypesApi.list()
   } catch {
     taskTypes.value = []
+  }
+}
+
+async function loadClients(): Promise<void> {
+  try {
+    const data = await usersApi.list({ role: 'client', limit: 100 })
+    clients.value = data.items
+  } catch {
+    clients.value = []
+  }
+}
+
+function toDateTimeLocal(value?: string | null): string {
+  if (!value) return ''
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return ''
+  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000)
+  return local.toISOString().slice(0, 16)
+}
+
+function openEditOrder(): void {
+  if (!order.value) return
+  if (!canManage.value) {
+    message.error('Редактировать заказ может менеджер или администратор')
+    return
+  }
+  if (order.value.status === 'completed') {
+    message.error('Нельзя редактировать завершённый заказ')
+    return
+  }
+  editOrderForm.value = {
+    clientId: order.value.client?.id ?? '',
+    contactName: order.value.contact_name ?? '',
+    contactPhone: order.value.contact_phone ?? '',
+    fulfillment: order.value.fulfillment_type,
+    address: order.value.address ?? '',
+    comment: order.value.comment ?? '',
+    isAsap: order.value.is_asap,
+    dueDate: toDateTimeLocal(order.value.due_date),
+  }
+  editOrderError.value = ''
+  showEditOrderModal.value = true
+  void loadClients()
+}
+
+async function saveOrderEdit(): Promise<void> {
+  if (!order.value) return
+  const form = editOrderForm.value
+  if (!form.contactName.trim()) {
+    editOrderError.value = 'Укажите контактное лицо'
+    return
+  }
+  if (!form.contactPhone.trim()) {
+    editOrderError.value = 'Укажите телефон'
+    return
+  }
+  if (form.fulfillment === 'delivery' && !form.address.trim()) {
+    editOrderError.value = 'Для выезда нужен адрес'
+    return
+  }
+
+  editOrderSaving.value = true
+  editOrderError.value = ''
+  try {
+    order.value = await ordersApi.update(order.value.id, {
+      ...(form.clientId ? { client_id: form.clientId } : {}),
+      contact_name: form.contactName.trim(),
+      contact_phone: form.contactPhone.trim(),
+      fulfillment_type: form.fulfillment,
+      address: form.fulfillment === 'delivery' ? form.address.trim() : '',
+      comment: form.comment.trim(),
+      is_asap: form.isAsap,
+      due_date: !form.isAsap && form.dueDate ? new Date(form.dueDate).toISOString() : null,
+      clear_due_date: !form.isAsap && !form.dueDate,
+    })
+    showEditOrderModal.value = false
+    message.success('Заказ сохранён')
+  } catch (caught) {
+    editOrderError.value = errorText(caught, 'Не удалось сохранить заказ')
+  } finally {
+    editOrderSaving.value = false
   }
 }
 
@@ -615,9 +680,271 @@ useBarcodeContext({
   },
 })
 
+useBarcodeContext({
+  id: 'order-detail.task-equipment-return',
+  routes: ['order-detail'],
+  priority: 80,
+  isActive: () => Boolean(order.value) && !showTaskReturnModal.value && !showReturnModal.value,
+  handle: (code) => {
+    const task = findTaskByEquipmentBarcode(code)
+    if (!task) return false
+    if (task.status !== 'done') {
+      message.info('В заказе уже есть задача по этому оборудованию')
+      return true
+    }
+    if (!orderPaidAndCompleted.value) {
+      message.info('Возврат доступен только после оплаты и завершения заказа')
+      return true
+    }
+    openTaskReturn(task)
+    return true
+  },
+})
+
 function removeProduct(item: DisplayProduct): void {
   if (!order.value || item.source !== 'order') return
   void runAction(() => ordersApi.removeProduct(order.value!.id, item.id))
+}
+
+function hasProductReturn(productId: string): boolean {
+  return (order.value?.returns ?? []).some(
+    (item) => item.target_type === 'product' && item.order_product_id === productId,
+  )
+}
+
+function openProductReturn(product: DisplayProduct): void {
+  if (!order.value || product.source !== 'order') return
+  returnProductId.value = product.id
+  returnProductName.value = product.name
+  returnAmount.value = product.totalPrice ?? 0
+  returnReason.value = ''
+  returnFinal.value = false
+  returnError.value = ''
+  showReturnModal.value = true
+}
+
+async function saveProductReturn(): Promise<void> {
+  if (!order.value) return
+  const reason = returnReason.value.trim()
+  if (!reason) {
+    returnError.value = 'Укажите причину возврата'
+    return
+  }
+  const amount = returnAmount.value ?? 0
+  if (amount <= 0) {
+    returnError.value = 'Укажите сумму возврата'
+    return
+  }
+  returnSaving.value = true
+  returnError.value = ''
+  try {
+    order.value = await ordersApi.createReturn(order.value.id, {
+      target_type: 'product',
+      order_product_id: returnProductId.value,
+      reason,
+      final: returnFinal.value,
+      amount,
+    })
+    showReturnModal.value = false
+    message.success('Возврат оформлен')
+  } catch (caught) {
+    returnError.value = errorText(caught, 'Не удалось оформить возврат')
+  } finally {
+    returnSaving.value = false
+  }
+}
+
+function returnTargetName(item: OrderReturn): string {
+  if (item.target_type === 'task') {
+    const task = order.value?.tasks?.find((entry) => entry.id === item.task_id)
+    return task?.task_type_name || 'Задача'
+  }
+  const product = order.value?.products?.find((entry) => entry.id === item.order_product_id)
+  return product?.product_name || 'Товар'
+}
+
+async function finalizeReturn(item: OrderReturn): Promise<void> {
+  if (!order.value) return
+  finalizingReturnId.value = item.id
+  try {
+    order.value = await ordersApi.updateReturn(order.value.id, item.id, { final: true })
+    message.success('Возврат стал окончательным')
+  } catch (caught) {
+    message.error(errorText(caught, 'Не удалось изменить возврат'))
+  } finally {
+    finalizingReturnId.value = ''
+  }
+}
+
+function canFinalizeReturn(item: OrderReturn): boolean {
+  return orderPaidAndCompleted.value
+}
+
+function taskValue(task: OrderTask): number {
+  return (
+    task.services.reduce((sum, service) => sum + (service.total_price ?? 0), 0) +
+    task.products.reduce((sum, product) => sum + (product.total_price ?? 0), 0)
+  )
+}
+
+function openTaskReturn(task: OrderTask): void {
+  if (!canManage.value) {
+    message.error('Оформлять возврат может менеджер или администратор')
+    return
+  }
+  returnTask.value = task
+  taskReturnReason.value = ''
+  taskReturnAmount.value = taskValue(task)
+  taskReturnFinal.value = false
+  taskReturnError.value = ''
+  showTaskReturnModal.value = true
+}
+
+async function saveTaskReturn(): Promise<void> {
+  if (!order.value || !returnTask.value) return
+  const reason = taskReturnReason.value.trim()
+  if (!reason) {
+    taskReturnError.value = 'Укажите причину возврата'
+    return
+  }
+  const amount = taskReturnAmount.value ?? 0
+  if (amount <= 0) {
+    taskReturnError.value = 'Укажите сумму возврата'
+    return
+  }
+  if (taskReturnFinal.value && !orderPaidAndCompleted.value) {
+    taskReturnError.value =
+      'Окончательный отказ доступен только после оплаты и завершения заказа'
+    return
+  }
+
+  taskReturnSaving.value = true
+  taskReturnError.value = ''
+  try {
+    await tasksApi.update(returnTask.value.id, {
+      status: 'returned',
+      return_reason: reason,
+      refund_amount: amount,
+      refund_final: taskReturnFinal.value,
+    })
+    showTaskReturnModal.value = false
+    await load()
+    message.success('Возврат оформлен')
+  } catch (caught) {
+    taskReturnError.value = errorText(caught, 'Не удалось оформить возврат')
+  } finally {
+    taskReturnSaving.value = false
+  }
+}
+
+const TASK_STATUS_ACTIONS: Record<TaskStatus, TaskStatus[]> = {
+  created: ['in_progress', 'postponed'],
+  postponed: ['in_progress'],
+  in_progress: ['postponed', 'done'],
+  done: [],
+  refused: [],
+  returned: ['in_progress'],
+}
+
+function canChangeTaskStatus(task: OrderTask): boolean {
+  if (canManage.value) return true
+  return isEngineer.value && task.engineer_id === auth.user?.id
+}
+
+function taskStatusActions(task: OrderTask): TaskStatus[] {
+  if (!canChangeTaskStatus(task)) return []
+  return (TASK_STATUS_ACTIONS[task.status] ?? []).filter((target) => {
+    if (target === 'in_progress' && !task.engineer_id) return false
+    if (!canManage.value && (target === 'refused' || target === 'returned')) return false
+    if (task.status === 'returned' && target === 'in_progress' && task.returns?.[0]?.final) {
+      return false
+    }
+    return true
+  })
+}
+
+function taskStatusActionLabel(current: TaskStatus, target: TaskStatus): string {
+  if (target === 'in_progress') return current === 'returned' ? 'Вернуть в работу' : 'В работу'
+  if (target === 'postponed') return 'Отложить'
+  if (target === 'done') return 'Выполнено'
+  if (target === 'refused') return 'Отказ'
+  return TASK_STATUS_META[target].label
+}
+
+function openTaskStatusModal(task: OrderTask, target: TaskStatus): void {
+  taskStatusTask.value = task
+  taskStatusTarget.value = target
+  taskStatusReason.value = ''
+  taskStatusWorkDone.value = ''
+  taskStatusError.value = ''
+  showTaskStatusModal.value = true
+}
+
+function handleTaskStatusAction(task: OrderTask, target: TaskStatus): void {
+  if (target === 'in_progress') {
+    void takeTaskInWork(task)
+    return
+  }
+  openTaskStatusModal(task, target)
+}
+
+async function takeTaskInWork(task: OrderTask): Promise<void> {
+  returningTaskId.value = task.id
+  try {
+    await tasksApi.update(task.id, { status: 'in_progress' })
+    await load()
+    message.success(
+      task.status === 'returned' ? 'Задача возвращена в работу' : 'Задача взята в работу',
+    )
+  } catch (caught) {
+    message.error(errorText(caught, 'Не удалось изменить статус задачи'))
+  } finally {
+    returningTaskId.value = ''
+  }
+}
+
+async function saveTaskStatus(): Promise<void> {
+  if (!taskStatusTask.value || !taskStatusTarget.value) return
+  const target = taskStatusTarget.value
+  const task = taskStatusTask.value
+  const reason = taskStatusReason.value.trim()
+  const workDone = taskStatusWorkDone.value.trim()
+  if (target === 'postponed' && !reason) {
+    taskStatusError.value = 'Укажите причину откладывания'
+    return
+  }
+  if (target === 'done' && !workDone) {
+    taskStatusError.value = 'Опишите, что сделано'
+    return
+  }
+  if (target === 'refused' && !reason) {
+    taskStatusError.value = 'Укажите причину отказа'
+    return
+  }
+
+  taskStatusSaving.value = true
+  taskStatusError.value = ''
+  try {
+    await tasksApi.update(task.id, {
+      status: target,
+      ...(target === 'postponed' ? { postpone_reason: reason } : {}),
+      ...(target === 'done' ? { work_done: workDone } : {}),
+      ...(target === 'refused' ? { return_reason: reason } : {}),
+    })
+    showTaskStatusModal.value = false
+    await load()
+    message.success(`Статус задачи: ${TASK_STATUS_META[target].label}`)
+  } catch (caught) {
+    taskStatusError.value = errorText(caught, 'Не удалось изменить статус задачи')
+  } finally {
+    taskStatusSaving.value = false
+  }
+}
+
+function findTaskByEquipmentBarcode(code: string): OrderTask | undefined {
+  return order.value?.tasks?.find((task) =>
+    task.equipment.some((item) => item.equipment_barcode === code),
+  )
 }
 
 onMounted(() => {
@@ -641,22 +968,22 @@ async function runAction(action: () => Promise<Order>): Promise<void> {
   }
 }
 
-function claim(): void {
-  if (!order.value) return
-  void runAction(() => ordersApi.claim(order.value!.id))
-}
-
-function complete(): void {
-  if (!order.value) return
-  void runAction(() => ordersApi.complete(order.value!.id))
-}
-
 function openStatusModal(): void {
   if (!order.value) return
-  statusValue.value = order.value.status
+  const options = visibleStatusOptions.value
+  if (!options.length) {
+    message.info('Для текущего статуса ручной переход недоступен')
+    return
+  }
+  statusValue.value = options[0].value
   statusComment.value = ''
   statusError.value = ''
   showStatusModal.value = true
+}
+
+function formOrder(): void {
+  if (!order.value) return
+  void runAction(() => ordersApi.setStatus(order.value!.id, 'formed'))
 }
 
 async function saveStatus(): Promise<void> {
@@ -675,11 +1002,6 @@ async function saveStatus(): Promise<void> {
   } finally {
     statusSaving.value = false
   }
-}
-
-function take(): void {
-  if (!order.value) return
-  void runAction(() => ordersApi.take(order.value!.id))
 }
 
 function openPriceItem(item: OrderItem): void {
@@ -742,11 +1064,6 @@ async function saveItemCompletion(): Promise<void> {
   } finally {
     itemSaving.value = false
   }
-}
-
-function cancel(): void {
-  if (!order.value) return
-  void runAction(() => ordersApi.cancel(order.value!.id))
 }
 
 function confirmPayment(): void {
@@ -888,23 +1205,6 @@ async function saveItems(): Promise<void> {
   }
 }
 
-const canCancel = computed(() => {
-  if (!order.value) return false
-  if (order.value.payment_status === 'paid') return false
-  if (order.value.status !== 'new' && order.value.status !== 'in_work') return false
-  if (canManage.value) return true
-  return isClient.value && isOwner.value && order.value.status === 'new'
-})
-
-const canComplete = computed(() => {
-  if (!order.value || order.value.status !== 'in_work') return false
-  return canManage.value || (isEngineer.value && isAssignedEngineer.value)
-})
-
-const canTake = computed(() => {
-  if (!order.value || order.value.status !== 'new') return false
-  return isEngineer.value && isAssignedEngineer.value
-})
 </script>
 
 <template>
@@ -915,6 +1215,22 @@ const canTake = computed(() => {
       eyebrow="Заказ"
     >
       <template #actions>
+        <AppBadge v-if="order?.is_asap" tone="danger">Срочно</AppBadge>
+        <AppButton
+          v-if="canManage && order?.status === 'new'"
+          size="sm"
+          @click="formOrder"
+        >
+          Оформить заказ
+        </AppButton>
+        <AppButton
+          v-if="canManage && order && order.status !== 'completed'"
+          size="sm"
+          variant="secondary"
+          @click="openEditOrder"
+        >
+          Редактировать
+        </AppButton>
         <AppButton
           v-if="order?.public_token && (isClient || canManage)"
           size="sm"
@@ -945,181 +1261,143 @@ const canTake = computed(() => {
         {{ error }}
       </p>
 
-      <a-row :gutter="[24, 24]" class="items-start">
-        <a-col :xs="24" :lg="15" :xl="16">
-          <a-form layout="vertical" class="space-y-5">
-            <section class="space-y-4 border-b border-slate-100 pb-5">
-              <div class="flex flex-wrap items-center justify-between gap-3">
-                <h2 class="text-base font-semibold text-slate-900">Параметры заказа</h2>
-                <div class="flex flex-wrap items-center gap-2">
-                  <button
-                    v-if="canManage"
-                    type="button"
-                    class="rounded-full transition hover:ring-2 hover:ring-brand-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-400"
-                    title="Изменить статус"
-                    @click="openStatusModal"
-                  >
-                    <StatusBadge :status="order.status" />
-                  </button>
-                  <StatusBadge v-else :status="order.status" />
-                  <AppBadge v-if="order.is_asap" tone="danger">Срочно</AppBadge>
-                </div>
-              </div>
+      <OrderSketchCard
+        :order="order"
+        :show-header="false"
+        :status-interactive="canManage && visibleStatusOptions.length > 0"
+        @status-click="openStatusModal"
+      >
+        <template #tasks-actions>
+          <AppButton
+            v-if="canManage && order.status !== 'completed'"
+            size="sm"
+            variant="secondary"
+            @click="openTaskModal"
+          >
+            <template #icon><AppIcon name="plus" class="size-4" /></template>
+            Задача
+          </AppButton>
+        </template>
 
-              <a-row :gutter="[16, 12]">
-                <a-col :xs="24" :sm="12">
-                  <p class="text-xs text-slate-500">Клиент</p>
-                  <p class="mt-1 text-sm font-medium text-slate-900">
-                    {{ order.client ? formatPersonName(order.client) : order.contact_name || 'Не указан' }}
-                  </p>
-                </a-col>
-                <a-col :xs="24" :sm="12">
-                  <p class="text-xs text-slate-500">Создан</p>
-                  <p class="mt-1 text-sm font-medium text-slate-900">{{ formatDateTime(order.created_at) }}</p>
-                </a-col>
-                <a-col :xs="24" :sm="12">
-                  <p class="text-xs text-slate-500">Выполнение</p>
-                  <p class="mt-1 text-sm font-medium text-slate-900">
-                    {{ order.is_asap ? 'Как можно скорее' : formatDateTime(order.due_date) }}
-                  </p>
-                </a-col>
-              </a-row>
+        <template #task-actions="{ task }">
+          <AppButton
+            v-for="target in taskStatusActions(task)"
+            :key="target"
+            size="sm"
+            :variant="target === 'done' ? 'success' : 'secondary'"
+            :loading="target === 'in_progress' && returningTaskId === task.id"
+            @click="handleTaskStatusAction(task, target)"
+          >
+            {{ taskStatusActionLabel(task.status, target) }}
+          </AppButton>
+          <AppButton
+            v-if="canManage && orderPaidAndCompleted && task.status === 'done'"
+            size="sm"
+            variant="secondary"
+            @click="openTaskReturn(task)"
+          >
+            Возврат
+          </AppButton>
+          <AppButton
+            v-if="canManage && order.status !== 'completed'"
+            size="sm"
+            variant="ghost"
+            @click="openEditTask(task.id)"
+          >
+            Изменить
+          </AppButton>
+        </template>
+
+        <template #items-actions="{ item }">
+          <template v-if="canMarkItems">
+            <AppButton
+              v-if="!item.completed_at"
+              size="sm"
+              variant="secondary"
+              @click="openCompleteItem(item)"
+            >
+              Отметить выполненной
+            </AppButton>
+            <AppButton size="sm" variant="ghost" @click="openPriceItem(item)">
+              Изменить цену
+            </AppButton>
+          </template>
+        </template>
+
+        <template #products-actions>
+          <AppButton v-if="canAddProducts" size="sm" variant="secondary" @click="openProductModal">
+            <template #icon><AppIcon name="plus" class="size-4" /></template>
+            Товар
+          </AppButton>
+        </template>
+
+        <template #product-actions="{ product }">
+          <AppButton
+            v-if="
+              canManage &&
+              orderPaidAndCompleted &&
+              product.source === 'task' &&
+              product.task &&
+              product.task.status === 'done'
+            "
+            size="sm"
+            variant="ghost"
+            @click="openTaskReturn(product.task)"
+          >
+            Возврат
+          </AppButton>
+          <AppButton
+            v-if="
+              canManage &&
+              orderPaidAndCompleted &&
+              product.source === 'order' &&
+              !hasProductReturn(product.id)
+            "
+            size="sm"
+            variant="ghost"
+            @click="openProductReturn(product)"
+          >
+            Возврат
+          </AppButton>
+          <a-button
+            v-if="canAddProducts && product.source === 'order' && !hasProductReturn(product.id)"
+            type="text"
+            danger
+            size="small"
+            @click="removeProduct(product)"
+          >
+            Удалить
+          </a-button>
+        </template>
+
+        <template #left-additional>
+          <div class="mt-4 space-y-4 border-t border-slate-100 pt-4">
+            <section class="space-y-3">
+              <h2 class="text-sm font-semibold text-slate-900">Дополнительно</h2>
+              <div>
+                <p class="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400">
+                  Комментарий к заказу
+                </p>
+                <p class="mt-1 whitespace-pre-line rounded-xl border border-slate-200 bg-slate-50/60 px-3 py-2.5 text-sm text-slate-700">
+                  {{ order.comment || 'Комментарий не указан' }}
+                </p>
+              </div>
+              <div class="grid gap-y-1">
+                <DetailRow label="Менеджер">{{ order.manager ? formatPersonName(order.manager) : '—' }}</DetailRow>
+                <DetailRow v-if="order.master" label="Мастер">{{ order.master }}</DetailRow>
+                <DetailRow label="Создан">{{ formatDateTime(order.created_at) }}</DetailRow>
+                <DetailRow label="Выполнение">
+                  {{ order.is_asap ? 'Как можно скорее' : formatDateTime(order.due_date) }}
+                </DetailRow>
+              </div>
             </section>
-
-            <OrderComposition
-              :items="compositionItems"
-              :count="order.tasks?.length ?? 0"
-              :currency="order.currency"
-              :can-add="canManage"
-              :editable="canManage"
-              add-label="Добавить задачу"
-              empty-text="В заказе пока нет задач"
-              @add="openTaskModal"
-              @edit="openEditTask"
-              @open-equipment="openTaskEquipment"
-            />
-
-            <section v-if="order.items.length" class="space-y-3 border-b border-slate-100 pb-5">
-              <div class="flex items-center justify-between gap-3">
-                <div>
-                  <h2 class="text-base font-semibold text-slate-900">Услуги</h2>
-                  <p class="mt-0.5 text-xs text-slate-500">Отдельные услуги из старых заказов</p>
-                </div>
-                <a-tag>{{ order.items.length }}</a-tag>
-              </div>
-
-              <div class="space-y-3">
-                <div
-                  v-for="item in order.items"
-                  :key="item.id"
-                  class="rounded-xl border border-slate-200 p-3.5"
-                >
-                  <div class="flex items-start justify-between gap-4">
-                    <div class="min-w-0">
-                      <div class="flex flex-wrap items-center gap-2">
-                        <p class="text-sm font-medium text-slate-900">{{ item.service_name }}</p>
-                        <AppBadge v-if="item.completed_at" tone="success">Выполнено</AppBadge>
-                      </div>
-                      <p v-if="item.options.length" class="mt-0.5 text-xs text-slate-500">
-                        {{ item.options.map((option) => `${option.label}: ${option.value_label ?? option.value}`).join(' · ') }}
-                      </p>
-                      <p v-if="item.comment" class="mt-1 whitespace-pre-line text-xs text-slate-600">
-                        Комментарий: {{ item.comment }}
-                      </p>
-                      <p class="mt-1 text-xs text-slate-500">
-                        {{ item.quantity }} × {{ formatPrice(item.unit_price, order.currency) }}
-                      </p>
-                      <p
-                        v-if="item.initial_unit_price && item.initial_unit_price !== item.unit_price"
-                        class="mt-0.5 text-xs text-slate-400"
-                      >
-                        Начальная цена: {{ formatPrice(item.initial_unit_price, order.currency) }}
-                      </p>
-                      <p v-if="item.price_adjustment_comment" class="mt-1 text-xs text-amber-700">
-                        Изменение цены: {{ item.price_adjustment_comment }}
-                      </p>
-                    </div>
-                    <span class="shrink-0 text-sm font-semibold tabular-nums text-slate-900">
-                      {{ formatPrice(item.total_price, order.currency) }}
-                    </span>
-                  </div>
-
-                  <div v-if="item.completed_at" class="mt-2 rounded-lg border border-emerald-100 bg-emerald-50/60 px-3 py-2">
-                    <p class="text-xs font-medium text-emerald-800">Что сделано</p>
-                    <p class="mt-0.5 whitespace-pre-line text-xs text-emerald-900">{{ item.work_done }}</p>
-                    <p class="mt-1 text-xs text-emerald-700">{{ formatDate(item.completed_at) }}</p>
-                  </div>
-
-                  <div v-if="canMarkItems" class="mt-2 flex flex-wrap gap-2">
-                    <AppButton v-if="!item.completed_at" size="sm" variant="secondary" @click="openCompleteItem(item)">
-                      Отметить выполненной
-                    </AppButton>
-                    <AppButton size="sm" variant="ghost" @click="openPriceItem(item)">
-                      Изменить цену
-                    </AppButton>
-                  </div>
-                </div>
-              </div>
-            </section>
-
-            <section class="space-y-3 border-b border-slate-100 pb-5">
-              <div class="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h2 class="text-base font-semibold text-slate-900">Товары</h2>
-                  <p class="mt-0.5 text-xs text-slate-500">Добавлены отдельно и использованы в задачах</p>
-                </div>
-                <div class="flex items-center gap-2">
-                  <a-button v-if="canAddProducts" @click="openProductModal">
-                    <template #icon><AppIcon name="plus" class="size-4" /></template>
-                    Добавить товар
-                  </a-button>
-                  <a-tag>{{ displayProducts.length }}</a-tag>
-                </div>
-              </div>
-
-              <div v-if="displayProducts.length" class="space-y-2">
-                <div
-                  v-for="item in displayProducts"
-                  :key="item.key"
-                  class="flex items-start justify-between gap-3 rounded-xl border border-slate-200 p-3.5"
-                >
-                  <div class="min-w-0">
-                    <p class="text-sm font-medium text-slate-900">{{ item.name }}</p>
-                    <p class="mt-0.5 text-xs text-slate-500">
-                      {{ item.quantity }} шт.
-                      <span v-if="item.source === 'task'"> · из задачи</span>
-                      <span v-else> · добавлен отдельно</span>
-                    </p>
-                  </div>
-                  <div class="flex shrink-0 items-center gap-2">
-                    <span v-if="item.totalPrice !== undefined" class="text-sm font-semibold tabular-nums text-slate-900">
-                      {{ formatPrice(item.totalPrice, order.currency) }}
-                    </span>
-                    <a-button
-                      v-if="canAddProducts && item.source === 'order'"
-                      type="text"
-                      danger
-                      size="small"
-                      @click="removeProduct(item)"
-                    >
-                      Удалить
-                    </a-button>
-                  </div>
-                </div>
-              </div>
-              <p v-else class="text-sm text-slate-500">Товары пока не добавлены.</p>
-            </section>
-
-            <section v-if="manualEquipment.length" class="space-y-3 border-b border-slate-100 pb-5">
-              <div class="flex items-center justify-between gap-3">
-                <h2 class="text-base font-semibold text-slate-900">Оборудование клиента</h2>
-                <a-tag>{{ manualEquipment.length }}</a-tag>
-              </div>
-              <div class="grid gap-3 sm:grid-cols-2">
+            <section v-if="manualEquipment.length" class="space-y-2 border-t border-slate-100 pt-3">
+              <h3 class="text-sm font-semibold text-slate-900">Оборудование вне задач</h3>
+              <div class="grid gap-2">
                 <div
                   v-for="item in manualEquipment"
                   :key="item.key"
-                  class="rounded-xl border border-slate-200 p-3.5"
+                  class="rounded-xl border border-slate-200 p-3"
                 >
                   <p class="text-sm font-medium text-slate-900">{{ item.name }}</p>
                   <p v-if="item.model" class="mt-0.5 text-xs text-slate-500">Модель: {{ item.model }}</p>
@@ -1129,95 +1407,182 @@ const canTake = computed(() => {
                 </div>
               </div>
             </section>
-
-            <section class="space-y-4 border-b border-slate-100 pb-5">
-              <h2 class="text-base font-semibold text-slate-900">Дополнительно</h2>
-              <div>
-                <p class="mb-1.5 text-sm font-medium text-slate-700">Комментарий к заказу</p>
-                <p class="whitespace-pre-line rounded-xl border border-slate-200 bg-slate-50/60 px-3.5 py-3 text-sm text-slate-700">
-                  {{ order.comment || 'Комментарий не указан' }}
-                </p>
-              </div>
-              <div class="grid gap-x-6 gap-y-2 sm:grid-cols-2">
-                <DetailRow label="Способ получения">{{ FULFILLMENT_LABELS[order.fulfillment_type] }}</DetailRow>
-                <DetailRow label="Адрес">{{ order.address || '—' }}</DetailRow>
-                <DetailRow label="Контактное лицо">{{ order.contact_name || '—' }}</DetailRow>
-                <DetailRow label="Телефон">{{ order.contact_phone || '—' }}</DetailRow>
-                <DetailRow label="Менеджер">{{ order.manager ? formatPersonName(order.manager) : '—' }}</DetailRow>
-                <DetailRow v-if="order.master" label="Мастер">{{ order.master }}</DetailRow>
-              </div>
-            </section>
-
-            <section class="space-y-4">
-              <h2 class="text-base font-semibold text-slate-900">История</h2>
-              <a-timeline>
-                <a-timeline-item
-                  v-for="entry in order.status_history"
-                  :key="entry.id"
-                  :color="entry.event_type ? 'gray' : STATUS_TIMELINE_COLORS[entry.status]"
+            <section v-if="order.returns?.length" class="space-y-2 border-t border-slate-100 pt-3">
+              <h3 class="text-sm font-semibold text-slate-900">Возвраты</h3>
+              <div class="space-y-2">
+                <div
+                  v-for="item in order.returns"
+                  :key="item.id"
+                  class="rounded-xl border border-slate-200 p-3"
                 >
-                  <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
-                    <span class="text-sm font-semibold text-slate-900">
-                      <template v-if="entry.event_type">{{ eventLabel(entry.event_type) }}</template>
-                      <template v-else>
-                        {{ ORDER_STATUS_META[entry.status].code }} · {{ ORDER_STATUS_META[entry.status].label }}
-                      </template>
-                    </span>
-                    <span class="text-xs text-slate-500">{{ formatDate(entry.created_at) }}</span>
+                  <div class="flex items-start justify-between gap-2">
+                    <p class="min-w-0 text-sm font-medium text-slate-900">{{ returnTargetName(item) }}</p>
+                    <AppBadge :tone="item.final ? 'success' : 'warning'">
+                      {{ item.final ? 'Окончательный' : 'Не окончательный' }}
+                    </AppBadge>
                   </div>
-                  <p v-if="entry.comment" class="mt-1 whitespace-pre-line text-sm leading-6 text-slate-700">
-                    {{ entry.comment }}
+                  <p class="mt-0.5 whitespace-pre-line text-xs text-slate-600">
+                    {{ item.reason || 'Причина не указана' }}
                   </p>
-                  <p v-if="entry.changed_by" class="mt-1 text-xs text-slate-500">
-                    {{ formatPersonName(entry.changed_by) }}
+                  <p class="mt-1 text-xs text-slate-500">
+                    Сумма: {{ formatPrice(item.amount, order.currency) }}
                   </p>
-                </a-timeline-item>
-              </a-timeline>
-            </section>
-          </a-form>
-        </a-col>
-
-        <a-col :xs="24" :lg="9" :xl="8">
-          <div class="space-y-5 lg:sticky lg:top-6">
-            <section class="space-y-4 rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
-              <div class="flex items-center justify-between gap-3">
-                <h2 class="text-base font-semibold text-slate-900">Цена и оплата</h2>
-                <AppBadge :tone="PAYMENT_STATUS_META[order.payment_status].tone">
-                  {{ PAYMENT_STATUS_META[order.payment_status].label }}
-                </AppBadge>
+                  <AppButton
+                    v-if="canManage && !item.final"
+                    class="mt-2"
+                    size="sm"
+                    variant="secondary"
+                    :disabled="!canFinalizeReturn(item)"
+                    :loading="finalizingReturnId === item.id"
+                    @click="finalizeReturn(item)"
+                  >
+                    Окончательный
+                  </AppButton>
+                </div>
               </div>
-
-              <div>
-                <p class="text-xs text-slate-500">Начальная стоимость</p>
-                <p class="mt-1 text-3xl font-semibold tracking-tight tabular-nums text-slate-900">
-                  {{ formatPrice(order.total_price, order.currency) }}
-                </p>
-              </div>
-
-              <dl class="divide-y divide-slate-200/70">
-                <DetailRow label="Способ">{{ PAYMENT_METHOD_LABELS[order.payment_method] }}</DetailRow>
-                <DetailRow label="Сумма">{{ formatPrice(order.total_price, order.currency) }}</DetailRow>
-                <DetailRow label="Оплачено">{{ formatDate(order.paid_at) }}</DetailRow>
-              </dl>
-
-              <AppButton
-                v-if="canManage && order.payment_status === 'unpaid' && order.status !== 'return_to_client'"
-                block
-                variant="success"
-                :loading="actionLoading"
-                :disabled="!allTasksDone"
-                @click="confirmPayment"
+              <p
+                v-if="hasNonFinalTaskReturn && !orderPaidAndCompleted"
+                class="text-xs text-slate-500"
               >
-                Подтвердить оплату
-              </AppButton>
-              <p v-if="canManage && order.payment_status === 'unpaid' && !allTasksDone" class="text-xs text-slate-500">
-                Подтверждение оплаты станет доступно после выполнения всех задач.
+                Окончательный отказ по задаче доступен только после оплаты и завершения заказа.
               </p>
             </section>
           </div>
-        </a-col>
-      </a-row>
+        </template>
+
+        <template #left-footer>
+          <div class="mt-4 space-y-2 border-t border-slate-100 pt-3">
+            <p class="text-xs text-slate-500">
+              Способ оплаты: {{ PAYMENT_METHOD_LABELS[order.payment_method] }}
+            </p>
+            <p v-if="order.paid_at" class="text-xs text-slate-500">
+              Оплачено: {{ formatDate(order.paid_at) }}
+            </p>
+            <AppButton
+              v-if="canManage && order.payment_status === 'unpaid' && order.status === 'ready'"
+              block
+              variant="success"
+              :loading="actionLoading"
+              :disabled="!allTasksDone"
+              @click="confirmPayment"
+            >
+              Подтвердить оплату
+            </AppButton>
+            <p
+              v-if="canManage && order.payment_status === 'unpaid' && order.status !== 'ready'"
+              class="text-xs text-slate-500"
+            >
+              Подтверждение оплаты доступно после перехода заказа в «Готов».
+            </p>
+          </div>
+        </template>
+      </OrderSketchCard>
+
+      <div class="grid gap-6">
+        <section class="space-y-4 rounded-2xl border border-slate-200 bg-white p-5">
+          <h2 class="text-base font-semibold text-slate-900">История</h2>
+          <a-timeline>
+            <a-timeline-item
+              v-for="entry in order.status_history"
+              :key="entry.id"
+              :color="entry.event_type ? 'gray' : STATUS_TIMELINE_COLORS[entry.status]"
+            >
+              <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <span class="text-sm font-semibold text-slate-900">
+                  <template v-if="entry.event_type">{{ eventLabel(entry.event_type) }}</template>
+                  <template v-else>
+                    {{ ORDER_STATUS_META[entry.status].code }} · {{ ORDER_STATUS_META[entry.status].label }}
+                  </template>
+                </span>
+                <span class="text-xs text-slate-500">{{ formatDate(entry.created_at) }}</span>
+              </div>
+              <p v-if="entry.comment" class="mt-1 whitespace-pre-line text-sm leading-6 text-slate-700">
+                {{ entry.comment }}
+              </p>
+              <p v-if="entry.changed_by" class="mt-1 text-xs text-slate-500">
+                {{ formatPersonName(entry.changed_by) }}
+              </p>
+            </a-timeline-item>
+          </a-timeline>
+        </section>
+      </div>
     </div>
+    <AppModal
+      v-if="showEditOrderModal && order"
+      title="Редактировать заказ"
+      description="Измените клиента, контакты, способ получения и дополнительные условия."
+      @close="showEditOrderModal = false"
+    >
+      <div class="space-y-4">
+        <div>
+          <label class="mb-1.5 block text-sm font-medium text-slate-700">Клиент</label>
+          <a-select
+            v-model:value="editOrderForm.clientId"
+            :options="editClientOptions"
+            show-search
+            option-filter-prop="label"
+            placeholder="Выберите клиента"
+            class="w-full"
+          />
+        </div>
+        <AppInput
+          v-model="editOrderForm.contactName"
+          label="Контактное лицо"
+          size="middle"
+          required
+        />
+        <AppInput
+          v-model="editOrderForm.contactPhone"
+          label="Телефон"
+          type="tel"
+          size="middle"
+          required
+        />
+        <div>
+          <label class="mb-1.5 block text-sm font-medium text-slate-700">Способ получения</label>
+          <a-select
+            v-model:value="editOrderForm.fulfillment"
+            :options="editFulfillmentOptions"
+            class="w-full"
+          />
+          <AppInput
+            v-if="editOrderForm.fulfillment === 'delivery'"
+            v-model="editOrderForm.address"
+            label="Адрес выезда"
+            class="mt-3"
+            size="middle"
+          />
+          <p v-if="editFulfillmentHint" class="mt-2 text-xs text-slate-400">
+            {{ editFulfillmentHint }}
+          </p>
+        </div>
+        <AppTextarea
+          v-model="editOrderForm.comment"
+          label="Комментарий к заказу"
+          :rows="3"
+          :maxlength="2000"
+        />
+        <div>
+          <a-checkbox v-model:checked="editOrderForm.isAsap">Как можно скорее</a-checkbox>
+        </div>
+        <div v-if="!editOrderForm.isAsap">
+          <label class="mb-1.5 block text-sm font-medium text-slate-700">
+            Дата и время выполнения
+          </label>
+          <a-input
+            v-model:value="editOrderForm.dueDate"
+            type="datetime-local"
+            class="w-full"
+          />
+        </div>
+        <p v-if="editOrderError" class="text-sm text-red-600">{{ editOrderError }}</p>
+      </div>
+      <template #footer>
+        <AppButton variant="secondary" @click="showEditOrderModal = false">Отмена</AppButton>
+        <AppButton :loading="editOrderSaving" @click="saveOrderEdit">Сохранить</AppButton>
+      </template>
+    </AppModal>
+
     <AppModal
       v-if="showStatusModal && order"
       title="Статус заказа"
@@ -1228,7 +1593,7 @@ const canTake = computed(() => {
         <AppSelect
           v-model="statusValue"
           label="Статус"
-          :options="ORDER_STATUS_OPTIONS"
+          :options="visibleStatusOptions"
         />
         <AppTextarea
           v-model="statusComment"
@@ -1521,6 +1886,144 @@ const canTake = computed(() => {
         </a-space>
       </a-form>
     </a-modal>
+
+    <a-modal
+      :open="showReturnModal"
+      title="Возврат товара"
+      :footer="null"
+      @cancel="showReturnModal = false"
+    >
+      <div class="space-y-3">
+        <p class="text-sm font-medium text-slate-900">{{ returnProductName }}</p>
+        <AppTextarea
+          v-model="returnReason"
+          label="Причина"
+          :rows="3"
+          :maxlength="2000"
+          placeholder="Укажите причину возврата"
+        />
+        <div>
+          <label class="mb-1.5 block text-sm font-medium text-slate-700">Сумма, ₽</label>
+          <a-input-number
+            v-model:value="returnAmount"
+            :min="0"
+            :precision="2"
+            class="w-full"
+          />
+        </div>
+        <a-checkbox v-model:checked="returnFinal">
+          Окончательно
+        </a-checkbox>
+        <p class="text-xs text-slate-500">
+          Если возврат не окончательный, товар можно заменить — сумма из заказа не вычитается.
+        </p>
+        <p v-if="returnError" class="text-sm text-red-600">{{ returnError }}</p>
+        <a-space class="flex justify-end">
+          <a-button @click="showReturnModal = false">Отмена</a-button>
+          <a-button type="primary" :loading="returnSaving" @click="saveProductReturn">
+            Оформить возврат
+          </a-button>
+        </a-space>
+      </div>
+    </a-modal>
+
+    <a-modal
+      :open="showTaskReturnModal"
+      title="Возврат задачи"
+      :footer="null"
+      @cancel="showTaskReturnModal = false"
+    >
+      <div class="space-y-3">
+        <div v-if="returnTask">
+          <p class="text-sm font-medium text-slate-900">{{ returnTask.task_type_name }}</p>
+          <p v-if="returnTask.equipment.length" class="mt-1 text-xs text-slate-500">
+            {{ returnTask.equipment.map((item) => item.equipment_name || item.equipment_barcode).join(', ') }}
+          </p>
+        </div>
+        <AppTextarea
+          v-model="taskReturnReason"
+          label="Причина"
+          :rows="3"
+          :maxlength="2000"
+          placeholder="Укажите причину возврата"
+        />
+        <div>
+          <label class="mb-1.5 block text-sm font-medium text-slate-700">Сумма, ₽</label>
+          <a-input-number
+            v-model:value="taskReturnAmount"
+            :min="0"
+            :precision="2"
+            class="w-full"
+          />
+        </div>
+        <a-checkbox v-model:checked="taskReturnFinal" :disabled="!orderPaidAndCompleted">
+          Окончательно
+        </a-checkbox>
+        <p class="text-xs text-slate-500">
+          <template v-if="orderPaidAndCompleted">
+            Если возврат не окончательный, задача вернётся в «Возвращен» и сумму
+            можно не вычитать. Окончательный возврат переводит задачу в «Отказ».
+          </template>
+          <template v-else>
+            Окончательный отказ доступен только после оплаты и завершения заказа.
+          </template>
+        </p>
+        <p v-if="taskReturnError" class="text-sm text-red-600">{{ taskReturnError }}</p>
+        <a-space class="flex justify-end">
+          <a-button @click="showTaskReturnModal = false">Отмена</a-button>
+          <a-button type="primary" :loading="taskReturnSaving" @click="saveTaskReturn">
+            Оформить возврат
+          </a-button>
+        </a-space>
+      </div>
+    </a-modal>
+
+    <a-modal
+      :open="showTaskStatusModal"
+      title="Смена статуса задачи"
+      :footer="null"
+      @cancel="showTaskStatusModal = false"
+    >
+      <div v-if="taskStatusTask && taskStatusTarget" class="space-y-3">
+        <div class="rounded-xl border border-slate-200 bg-slate-50/60 p-3">
+          <p class="text-sm font-medium text-slate-900">{{ taskStatusTask.task_type_name }}</p>
+          <p class="mt-1 text-xs text-slate-500">
+            {{ TASK_STATUS_META[taskStatusTask.status].label }} →
+            {{ TASK_STATUS_META[taskStatusTarget].label }}
+          </p>
+        </div>
+        <AppTextarea
+          v-if="taskStatusTarget === 'postponed'"
+          v-model="taskStatusReason"
+          label="Причина откладывания"
+          :rows="3"
+          :maxlength="2000"
+          placeholder="Например: ожидаем запчасти"
+        />
+        <AppTextarea
+          v-if="taskStatusTarget === 'done'"
+          v-model="taskStatusWorkDone"
+          label="Что сделано"
+          :rows="4"
+          :maxlength="2000"
+          placeholder="Опишите результат работы"
+        />
+        <AppTextarea
+          v-if="taskStatusTarget === 'refused'"
+          v-model="taskStatusReason"
+          label="Причина отказа"
+          :rows="3"
+          :maxlength="2000"
+          placeholder="Укажите причину отказа"
+        />
+        <p v-if="taskStatusError" class="text-sm text-red-600">{{ taskStatusError }}</p>
+        <a-space class="flex justify-end">
+          <a-button @click="showTaskStatusModal = false">Отмена</a-button>
+          <a-button type="primary" :loading="taskStatusSaving" @click="saveTaskStatus">
+            Сохранить
+          </a-button>
+        </a-space>
+      </div>
+    </a-modal>
   </div>
 </template>
-

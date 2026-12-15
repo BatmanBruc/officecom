@@ -5,7 +5,7 @@ definePage({
     layout: 'app',
     requiresAuth: true,
     roles: ['manager', 'admin', 'engineer'],
-    title: 'Задачи с картриджами',
+    title: 'Задачи',
   },
 })
 
@@ -21,9 +21,11 @@ import AppEmptyState from '@/components/ui/AppEmptyState.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import AppInput from '@/components/ui/AppInput.vue'
 import AppSelect from '@/components/ui/AppSelect.vue'
+import AppTextarea from '@/components/ui/AppTextarea.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
+import { TASK_STATUS_META } from '@/constants/orders'
 import { useAuthStore } from '@/stores/auth'
-import type { OrderTask, TaskStatus, User } from '@/types'
+import type { OrderReturn, OrderTask, TaskStatus, User } from '@/types'
 import { errorText } from '@/utils/errors'
 import { formatDate, formatPersonName, shortId } from '@/utils/format'
 
@@ -50,15 +52,80 @@ const error = ref('')
 
 const statusOptions: { value: TaskStatus | 'all'; label: string }[] = [
   { value: 'all', label: 'Все статусы' },
-  { value: 'new', label: 'Новая' },
-  { value: 'assigned', label: 'Назначена' },
-  { value: 'in_progress', label: 'В работе' },
-  { value: 'waiting', label: 'Ожидание' },
-  { value: 'done', label: 'Выполнена' },
-  { value: 'canceled', label: 'Отменена' },
+  { value: 'created', label: TASK_STATUS_META.created.label },
+  { value: 'in_progress', label: TASK_STATUS_META.in_progress.label },
+  { value: 'postponed', label: TASK_STATUS_META.postponed.label },
+  { value: 'done', label: TASK_STATUS_META.done.label },
+  { value: 'refused', label: TASK_STATUS_META.refused.label },
+  { value: 'returned', label: TASK_STATUS_META.returned.label },
 ]
 
-const visibleTasks = computed(() => tasks.value)
+const TASK_TRANSITIONS: Record<TaskStatus, TaskStatus[]> = {
+  created: ['in_progress', 'postponed'],
+  postponed: ['in_progress'],
+  in_progress: ['postponed', 'done'],
+  done: ['returned'],
+  refused: [],
+  returned: ['in_progress'],
+}
+
+interface TaskAction {
+  status: TaskStatus
+  label: string
+}
+
+const actionTask = ref<OrderTask | null>(null)
+const actionStatus = ref<TaskStatus | null>(null)
+const actionModalOpen = ref(false)
+const actionSaving = ref(false)
+const actionError = ref('')
+const actionReason = ref('')
+const actionWorkDone = ref('')
+const actionRefundAmount = ref<number | null>(null)
+const actionRefundFinal = ref(false)
+const directSavingId = ref('')
+
+const modalTitle = computed(() => {
+  if (!actionStatus.value) return 'Статус задачи'
+  return `Задача: ${TASK_STATUS_META[actionStatus.value].label}`
+})
+
+function actionLabel(current: TaskStatus, target: TaskStatus): string {
+  if (target === 'in_progress') return current === 'returned' ? 'Вернуть в работу' : 'В работу'
+  if (target === 'postponed') return 'Отложить'
+  if (target === 'done') return 'Выполнено'
+  if (target === 'refused') return 'Отказ'
+  if (target === 'returned') return 'Оформить возврат'
+  return TASK_STATUS_META[target].label
+}
+
+function actionsFor(task: OrderTask): TaskAction[] {
+  return (TASK_TRANSITIONS[task.status] ?? [])
+    .filter((target) => {
+      if (target === 'in_progress' && !task.engineer_id) return false
+      if (
+        target === 'returned' &&
+        (task.order_status !== 'completed' || task.order_payment_status !== 'paid')
+      ) {
+        return false
+      }
+      if (task.status === 'returned' && target === 'in_progress' && latestReturn(task)?.final) {
+        return false
+      }
+      if (
+        auth.role === 'engineer' &&
+        (target === 'refused' || target === 'returned')
+      ) {
+        return false
+      }
+      return true
+    })
+    .map((target) => ({ status: target, label: actionLabel(task.status, target) }))
+}
+
+function latestReturn(task: OrderTask): OrderReturn | undefined {
+  return task.returns?.[0]
+}
 
 async function load(): Promise<void> {
   loading.value = true
@@ -67,7 +134,6 @@ async function load(): Promise<void> {
     const data = await tasksApi.list({
       page: page.value,
       limit,
-      has_equipment: true,
       ...(search.value.trim() ? { search: search.value.trim() } : {}),
       ...(status.value !== 'all' ? { status: status.value } : {}),
     })
@@ -87,23 +153,6 @@ function onPageChange(next: number): void {
 
 function openOrder(task: OrderTask): void {
   void router.push({ name: 'order-detail', params: { id: task.order_id } })
-}
-
-function statusTone(taskStatus: TaskStatus): 'info' | 'warning' | 'success' | 'danger' | 'neutral' {
-  switch (taskStatus) {
-    case 'done':
-      return 'success'
-    case 'canceled':
-      return 'danger'
-    case 'waiting':
-    case 'in_progress':
-      return 'warning'
-    case 'assigned':
-    case 'new':
-      return 'info'
-    default:
-      return 'neutral'
-  }
 }
 
 let searchTimer: ReturnType<typeof setTimeout> | undefined
@@ -147,6 +196,91 @@ async function assignEngineer(task: OrderTask, engineerId: string): Promise<void
   }
 }
 
+async function handleTaskAction(task: OrderTask, target: TaskStatus): Promise<void> {
+  if (target === 'in_progress') {
+    directSavingId.value = task.id
+    try {
+      await tasksApi.update(task.id, { status: target })
+      message.success(
+        task.status === 'returned' ? 'Задача возвращена в работу' : 'Задача взята в работу',
+      )
+      await load()
+    } catch (caught) {
+      message.error(errorText(caught, 'Не удалось взять задачу в работу'))
+    } finally {
+      directSavingId.value = ''
+    }
+    return
+  }
+
+  actionTask.value = task
+  actionStatus.value = target
+  actionReason.value = ''
+  actionWorkDone.value = ''
+  actionRefundAmount.value =
+    target === 'returned'
+      ? task.services.reduce(
+          (sum, service) => sum + (service.total_price ?? 0),
+          0,
+        ) +
+        task.products.reduce(
+          (sum, product) => sum + (product.total_price ?? 0),
+          0,
+        )
+      : null
+  actionRefundFinal.value = false
+  actionError.value = ''
+  actionModalOpen.value = true
+}
+
+async function submitTaskAction(): Promise<void> {
+  const task = actionTask.value
+  const target = actionStatus.value
+  if (!task || !target) return
+
+  const reason = actionReason.value.trim()
+  const workDone = actionWorkDone.value.trim()
+
+  if (target === 'postponed' && !reason) {
+    actionError.value = 'Укажите причину, по которой задача отложена'
+    return
+  }
+  if (target === 'done' && !workDone) {
+    actionError.value = 'Опишите, что сделано по задаче'
+    return
+  }
+  if ((target === 'refused' || target === 'returned') && !reason) {
+    actionError.value = 'Укажите причину отказа или возврата'
+    return
+  }
+
+  actionSaving.value = true
+  actionError.value = ''
+  try {
+    await tasksApi.update(task.id, {
+      status: target,
+      ...(target === 'postponed' ? { postpone_reason: reason } : {}),
+      ...(target === 'done' ? { work_done: workDone } : {}),
+      ...(target === 'refused' || target === 'returned'
+        ? { return_reason: reason }
+        : {}),
+      ...(target === 'returned'
+        ? {
+            refund_amount: actionRefundAmount.value ?? 0,
+            refund_final: actionRefundFinal.value,
+          }
+        : {}),
+    })
+    actionModalOpen.value = false
+    message.success(`Статус задачи: ${TASK_STATUS_META[target].label}`)
+    await load()
+  } catch (caught) {
+    actionError.value = errorText(caught, 'Не удалось изменить статус задачи')
+  } finally {
+    actionSaving.value = false
+  }
+}
+
 onMounted(() => {
   void load()
   void loadEngineers()
@@ -156,8 +290,8 @@ onMounted(() => {
 <template>
   <div>
     <PageHeader
-      title="Задачи с картриджами"
-      description="Задачи по оборудованию клиентов и связанные с ними заказы."
+      title="Задачи"
+      description="Задачи по заказам клиентов: исполнитель, срок и статус."
     >
       <template #actions>
         <AppButton variant="secondary" :loading="loading" @click="load">
@@ -188,7 +322,7 @@ onMounted(() => {
         Загрузка…
       </div>
 
-      <div v-else-if="visibleTasks.length === 0" class="rounded-2xl border border-slate-200 bg-white px-5 py-8">
+      <div v-else-if="tasks.length === 0" class="rounded-2xl border border-slate-200 bg-white px-5 py-8">
         <AppEmptyState
           title="Задачи не найдены"
           description="Измените фильтры или создайте задачу в заказе."
@@ -197,7 +331,7 @@ onMounted(() => {
 
       <div v-else class="grid gap-4">
         <article
-          v-for="task in visibleTasks"
+          v-for="task in tasks"
           :key="task.id"
           class="rounded-2xl border border-slate-200 bg-white p-5 transition hover:border-brand-300"
         >
@@ -205,8 +339,8 @@ onMounted(() => {
             <div class="min-w-0">
               <div class="flex flex-wrap items-center gap-2">
                 <h2 class="text-base font-semibold text-slate-900">{{ task.task_type_name }}</h2>
-                <AppBadge :tone="statusTone(task.status)">
-                  {{ statusOptions.find((option) => option.value === task.status)?.label || task.status }}
+                <AppBadge :tone="TASK_STATUS_META[task.status].tone">
+                  {{ TASK_STATUS_META[task.status].label }}
                 </AppBadge>
               </div>
               <p class="mt-1 text-xs text-slate-500">
@@ -225,6 +359,35 @@ onMounted(() => {
               <p v-if="task.services.length" class="mt-2 text-xs text-slate-500">
                 Услуги: {{ task.services.map((item) => item.service_name).join(', ') }}
               </p>
+              <p v-if="task.postpone_reason" class="mt-2 text-xs text-amber-700">
+                Причина откладывания: {{ task.postpone_reason }}
+              </p>
+              <p v-if="task.work_done" class="mt-2 text-xs text-emerald-700">
+                Что сделано: {{ task.work_done }}
+              </p>
+              <template v-if="latestReturn(task)">
+                <p v-if="latestReturn(task)?.reason" class="mt-2 text-xs text-rose-700">
+                  Причина возврата: {{ latestReturn(task)?.reason }}
+                </p>
+                <p v-if="latestReturn(task)?.amount" class="mt-1 text-xs text-slate-500">
+                  Сумма возврата: {{ latestReturn(task)?.amount }} ₽
+                  <span v-if="latestReturn(task)?.final"> · окончательно</span>
+                  <span v-else> · не окончательно</span>
+                </p>
+              </template>
+
+              <div class="mt-3 flex flex-wrap gap-2">
+                <AppButton
+                  v-for="action in actionsFor(task)"
+                  :key="action.status"
+                  size="sm"
+                  :variant="action.status === 'done' ? 'success' : 'secondary'"
+                  :loading="directSavingId === task.id"
+                  @click="handleTaskAction(task, action.status)"
+                >
+                  {{ action.label }}
+                </AppButton>
+              </div>
             </div>
 
             <div class="flex shrink-0 flex-col items-start gap-2 sm:items-end">
@@ -232,7 +395,7 @@ onMounted(() => {
                 До {{ formatDate(task.due_date) }}
               </span>
               <div
-                v-if="canManage && task.status !== 'done' && task.status !== 'canceled'"
+                v-if="canManage"
                 class="flex items-center gap-2"
               >
                 <span class="text-xs text-slate-500">Инженер</span>
@@ -267,5 +430,76 @@ onMounted(() => {
         />
       </div>
     </div>
+
+    <a-modal
+      :open="actionModalOpen"
+      :title="modalTitle"
+      :footer="null"
+      :mask-closable="false"
+      @cancel="actionModalOpen = false"
+    >
+      <div class="space-y-4">
+        <div v-if="actionTask" class="rounded-xl border border-slate-200 bg-slate-50/60 p-3">
+          <p class="text-sm font-medium text-slate-900">{{ actionTask.task_type_name }}</p>
+          <p class="mt-1 text-xs text-slate-500">
+            Текущий статус: {{ TASK_STATUS_META[actionTask.status].label }}
+          </p>
+        </div>
+
+        <AppTextarea
+          v-if="actionStatus === 'postponed'"
+          v-model="actionReason"
+          label="Причина откладывания"
+          placeholder="Например: ждём запчасти или ответа клиента"
+          :rows="3"
+          :maxlength="2000"
+        />
+
+        <AppTextarea
+          v-if="actionStatus === 'done'"
+          v-model="actionWorkDone"
+          label="Что сделано"
+          placeholder="Опишите результат работы"
+          :rows="4"
+          :maxlength="2000"
+        />
+
+        <AppTextarea
+          v-if="actionStatus === 'refused' || actionStatus === 'returned'"
+          v-model="actionReason"
+          :label="actionStatus === 'refused' ? 'Причина отказа' : 'Причина возврата'"
+          placeholder="Например: клиент отказался платить / запросил возврат"
+          :rows="3"
+          :maxlength="2000"
+        />
+
+        <template v-if="actionStatus === 'returned'">
+          <div>
+            <label class="mb-1.5 block text-sm font-medium text-slate-700">Сумма возврата, ₽</label>
+            <a-input-number
+              v-model:value="actionRefundAmount"
+              :min="0"
+              :precision="2"
+              class="w-full"
+            />
+          </div>
+          <a-checkbox v-model:checked="actionRefundFinal">
+            Окончательный возврат
+          </a-checkbox>
+          <p class="text-xs text-slate-500">
+            Окончательный отказ доступен только после оплаты и завершения заказа.
+          </p>
+        </template>
+
+        <p v-if="actionError" class="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+          {{ actionError }}
+        </p>
+      </div>
+
+      <template #footer>
+        <AppButton variant="secondary" @click="actionModalOpen = false">Отмена</AppButton>
+        <AppButton :loading="actionSaving" @click="submitTaskAction">Сохранить</AppButton>
+      </template>
+    </a-modal>
   </div>
 </template>

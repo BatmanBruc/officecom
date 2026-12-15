@@ -11,19 +11,58 @@ import (
 type TaskStatus string
 
 const (
-	TaskStatusNew        TaskStatus = "new"
-	TaskStatusAssigned   TaskStatus = "assigned"
-	TaskStatusInProgress TaskStatus = "in_progress"
-	TaskStatusWaiting    TaskStatus = "waiting"
-	TaskStatusDone       TaskStatus = "done"
-	TaskStatusCanceled   TaskStatus = "canceled"
+	TaskStatusCreated    TaskStatus = "created"     // Создан
+	TaskStatusPostponed  TaskStatus = "postponed"   // Отложен
+	TaskStatusReturned   TaskStatus = "returned"    // Возвращен
+	TaskStatusInProgress TaskStatus = "in_progress" // В работе
+	TaskStatusDone       TaskStatus = "done"        // Выполнено
+	TaskStatusRefused    TaskStatus = "refused"     // Отказ
 )
 
 // Valid проверяет допустимость статуса задачи.
 func (s TaskStatus) Valid() bool {
 	switch s {
-	case TaskStatusNew, TaskStatusAssigned, TaskStatusInProgress, TaskStatusWaiting, TaskStatusDone, TaskStatusCanceled:
+	case TaskStatusCreated, TaskStatusPostponed, TaskStatusReturned,
+		TaskStatusInProgress, TaskStatusDone, TaskStatusRefused:
 		return true
+	default:
+		return false
+	}
+}
+
+// Label возвращает человекочитаемое название статуса задачи.
+func (s TaskStatus) Label() string {
+	switch s {
+	case TaskStatusCreated:
+		return "Создан"
+	case TaskStatusPostponed:
+		return "Отложен"
+	case TaskStatusReturned:
+		return "Возвращен"
+	case TaskStatusInProgress:
+		return "В работе"
+	case TaskStatusDone:
+		return "Выполнено"
+	case TaskStatusRefused:
+		return "Отказ"
+	default:
+		return ""
+	}
+}
+
+// CanTransitionTo проверяет допустимость перехода между статусами задачи.
+func (s TaskStatus) CanTransitionTo(next TaskStatus) bool {
+	switch s {
+	case TaskStatusCreated:
+		return next == TaskStatusPostponed || next == TaskStatusInProgress
+	case TaskStatusPostponed:
+		return next == TaskStatusInProgress
+	case TaskStatusInProgress:
+		return next == TaskStatusPostponed || next == TaskStatusDone
+	case TaskStatusDone:
+		return next == TaskStatusReturned
+	case TaskStatusReturned:
+		return next == TaskStatusInProgress
 	default:
 		return false
 	}
@@ -42,17 +81,22 @@ type Task struct {
 	EngineerID *uuid.UUID `gorm:"type:uuid;index" json:"engineer_id,omitempty"`
 	Engineer   *User      `gorm:"foreignKey:EngineerID;constraint:OnUpdate:CASCADE,OnDelete:SET NULL;" json:"engineer,omitempty"`
 
-	Status TaskStatus `gorm:"type:text;not null;default:'new'" json:"status"`
+	Status TaskStatus `gorm:"type:text;not null;default:'created'" json:"status"`
 
-	ClientComment string     `gorm:"type:text;not null;default:''" json:"client_comment"`
-	WorkDone      string     `gorm:"type:text;not null;default:''" json:"work_done"`
-	WaitingReason string     `gorm:"type:text;not null;default:''" json:"waiting_reason"`
-	DueDate       *time.Time `json:"due_date,omitempty"`
-	CompletedAt   *time.Time `json:"completed_at,omitempty"`
+	ClientComment  string     `gorm:"type:text;not null;default:''" json:"client_comment"`
+	WorkDone       string     `gorm:"type:text;not null;default:''" json:"work_done"`
+	PostponeReason string     `gorm:"column:postpone_reason;type:text;not null;default:''" json:"postpone_reason"`
+	DueDate        *time.Time `json:"due_date,omitempty"`
+	CompletedAt    *time.Time `json:"completed_at,omitempty"`
 
 	Equipment []TaskEquipment   `gorm:"foreignKey:TaskID" json:"equipment"`
 	Services  []TaskServiceItem `gorm:"foreignKey:TaskID" json:"services"`
 	Products  []TaskProductItem `gorm:"foreignKey:TaskID" json:"products"`
+	Returns   []OrderReturn     `gorm:"foreignKey:TaskID" json:"returns,omitempty"`
+
+	// Read-only поля заказа для проверок на фронтенде (список задач).
+	OrderStatus        OrderStatus   `gorm:"->;column:order_status" json:"order_status,omitempty"`
+	OrderPaymentStatus PaymentStatus `gorm:"->;column:order_payment_status" json:"order_payment_status,omitempty"`
 
 	Position int `gorm:"not null;default:0" json:"position"`
 

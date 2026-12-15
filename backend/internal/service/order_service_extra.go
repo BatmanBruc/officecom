@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"officecom/backend/internal/domain"
+	"officecom/backend/internal/repository"
 )
 
 // UpdateOrderInput — частичное редактирование заказа.
@@ -20,6 +22,7 @@ type UpdateOrderInput struct {
 	ActorRole domain.Role
 	OrderID   uuid.UUID
 
+	ClientID        *uuid.UUID
 	Items           *[]CreateOrderItemInput
 	Equipment       *[]OrderEquipmentInput
 	ContactName     *string
@@ -29,6 +32,7 @@ type UpdateOrderInput struct {
 	Comment         *string
 	IsAsap          *bool
 	DueDate         *time.Time
+	ClearDueDate    bool
 }
 
 // Update изменяет служебные поля заказа.
@@ -39,19 +43,21 @@ func (s *OrderService) Update(ctx context.Context, input UpdateOrderInput) (*dom
 	switch input.ActorRole {
 	case domain.RoleManager, domain.RoleAdmin:
 	case domain.RoleEngineer:
-		if input.Items != nil || input.Equipment != nil || input.ContactName != nil || input.ContactPhone != nil ||
+		if input.ClientID != nil || input.Items != nil || input.Equipment != nil ||
+			input.ContactName != nil || input.ContactPhone != nil ||
 			input.FulfillmentType != nil || input.Address != nil ||
-			input.IsAsap != nil || input.DueDate != nil {
+			input.IsAsap != nil || input.DueDate != nil || input.ClearDueDate {
 			return nil, fmt.Errorf("%w: инженер может изменить только комментарий", ErrForbidden)
 		}
 	default:
 		return nil, fmt.Errorf("%w: редактировать заказ может менеджер или инженер", ErrForbidden)
 	}
 
-	if input.Items == nil && input.Equipment == nil &&
+	if input.ClientID == nil && input.Items == nil && input.Equipment == nil &&
 		input.ContactName == nil && input.ContactPhone == nil &&
 		input.FulfillmentType == nil && input.Address == nil &&
-		input.Comment == nil && input.IsAsap == nil && input.DueDate == nil {
+		input.Comment == nil && input.IsAsap == nil && input.DueDate == nil &&
+		!input.ClearDueDate {
 		return nil, invalid("нет полей для изменения")
 	}
 
@@ -59,12 +65,25 @@ func (s *OrderService) Update(ctx context.Context, input UpdateOrderInput) (*dom
 	if err != nil {
 		return nil, err
 	}
-	if order.Status == domain.OrderStatusCompleted || order.Status == domain.OrderStatusCanceled {
-		return nil, conflict("нельзя редактировать завершённый или отменённый заказ")
+	if order.Status == domain.OrderStatusCompleted {
+		return nil, conflict("нельзя редактировать завершённый заказ")
 	}
 	if input.ActorRole == domain.RoleEngineer &&
-		(order.EngineerID == nil || *order.EngineerID != input.ActorID) {
+		!engineerAssignedToOrder(order, input.ActorID) {
 		return nil, fmt.Errorf("%w: заказ назначен другому инженеру", ErrForbidden)
+	}
+	if input.ClientID != nil {
+		client, err := s.users.FindByID(ctx, *input.ClientID)
+		if errors.Is(err, repository.ErrNotFound) {
+			return nil, invalid("клиент не найден")
+		}
+		if err != nil {
+			return nil, mapRepositoryError(err)
+		}
+		if client.Role != domain.RoleClient || !client.IsActive {
+			return nil, invalid("client_id должен указывать на активного клиента")
+		}
+		order.ClientID = input.ClientID
 	}
 
 	if input.ContactName != nil {
@@ -113,8 +132,14 @@ func (s *OrderService) Update(ctx context.Context, input UpdateOrderInput) (*dom
 
 	if input.IsAsap != nil {
 		order.IsAsap = *input.IsAsap
+		if order.IsAsap {
+			order.DueDate = nil
+		}
 	}
 
+	if input.ClearDueDate {
+		order.DueDate = nil
+	}
 	if input.DueDate != nil {
 		due := input.DueDate.UTC()
 		if due.Before(time.Now().UTC().Add(-time.Minute)) {
@@ -158,6 +183,9 @@ func (s *OrderService) Update(ctx context.Context, input UpdateOrderInput) (*dom
 		); err != nil {
 			return nil, err
 		}
+		if err := syncOrderWorkStatus(ctx, s.orders, order.ID, input.ActorID); err != nil {
+			return nil, err
+		}
 	}
 	if equipmentChanged {
 		if err := s.orders.UpdateEquipment(ctx, order); err != nil {
@@ -183,6 +211,7 @@ type PublicOrder struct {
 	Status          domain.OrderStatus         `json:"status"`
 	StatusCode      int                        `json:"status_code"`
 	Items           []PublicOrderItem          `json:"items"`
+	Tasks           []PublicOrderTask          `json:"tasks"`
 	ManagerPhone    *string                    `json:"manager_phone"`
 	FulfillmentType domain.FulfillmentType     `json:"fulfillment_type"`
 	Address         string                     `json:"address"`
@@ -203,6 +232,16 @@ type PublicOrderItem struct {
 	Quantity        int                    `json:"quantity"`
 	UnitPrice       float64                `json:"unit_price"`
 	TotalPrice      float64                `json:"total_price"`
+}
+
+// PublicOrderTask — задача в публичной карточке без служебных данных.
+type PublicOrderTask struct {
+	ID             uuid.UUID         `json:"id"`
+	TaskTypeName   string            `json:"task_type_name"`
+	Status         domain.TaskStatus `json:"status"`
+	ServiceNames   []string          `json:"service_names"`
+	EquipmentNames []string          `json:"equipment_names"`
+	TotalPrice     float64           `json:"total_price"`
 }
 
 // PublicOrderStatusHistory — событие статуса без автора.
@@ -239,6 +278,37 @@ func (s *OrderService) GetPublic(ctx context.Context, token string) (*PublicOrde
 		})
 	}
 
+	tasks := make([]PublicOrderTask, 0, len(order.Tasks))
+	for _, task := range order.Tasks {
+		serviceNames := make([]string, 0, len(task.Services))
+		var taskTotal float64
+		for _, service := range task.Services {
+			serviceNames = append(serviceNames, service.ServiceName)
+			taskTotal += service.TotalPrice
+		}
+		equipmentNames := make([]string, 0, len(task.Equipment))
+		for _, equipment := range task.Equipment {
+			name := strings.TrimSpace(equipment.EquipmentName)
+			if name == "" {
+				name = equipment.EquipmentBarcode
+			}
+			if name != "" {
+				equipmentNames = append(equipmentNames, name)
+			}
+		}
+		for _, product := range task.Products {
+			taskTotal += product.TotalPrice
+		}
+		tasks = append(tasks, PublicOrderTask{
+			ID:             task.ID,
+			TaskTypeName:   task.TaskTypeName,
+			Status:         task.Status,
+			ServiceNames:   serviceNames,
+			EquipmentNames: equipmentNames,
+			TotalPrice:     taskTotal,
+		})
+	}
+
 	history := make([]PublicOrderStatusHistory, 0, len(order.StatusHistory))
 	for _, entry := range order.StatusHistory {
 		comment := entry.Comment
@@ -265,6 +335,7 @@ func (s *OrderService) GetPublic(ctx context.Context, token string) (*PublicOrde
 		Status:          order.Status,
 		StatusCode:      order.Status.Code(),
 		Items:           items,
+		Tasks:           tasks,
 		ManagerPhone:    managerPhone,
 		FulfillmentType: order.FulfillmentType,
 		Address:         order.Address,

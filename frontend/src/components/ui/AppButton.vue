@@ -57,6 +57,11 @@ function onClick(): void {
     :disabled="props.disabled"
     :danger="isDanger"
     :block="props.block"
+    :class="
+      props.variant === 'success'
+        ? '!border-emerald-600 !bg-emerald-600 !text-white hover:!bg-emerald-700'
+        : undefined
+    "
     :aria-busy="props.loading || undefined"
     @click="onClick"
   >

@@ -191,7 +191,7 @@ func (i *Importer) upsert(ctx context.Context, item orderPayload) error {
 	if item.CreatedAt.IsZero() {
 		return fmt.Errorf("не указана дата создания")
 	}
-	status, ok := domain.OrderStatusByCode(item.StatusCode)
+	status, ok := domain.OrderStatusFromExternalCode(item.StatusCode)
 	if !ok {
 		return fmt.Errorf("неизвестный код статуса %d", item.StatusCode)
 	}
@@ -234,20 +234,21 @@ func (i *Importer) upsert(ctx context.Context, item orderPayload) error {
 				return tokenErr
 			}
 			order = domain.Order{
-				ID:              uuid.New(),
-				ExternalID:      externalID,
-				Number:          number,
-				PublicToken:     token,
-				ContactName:     strings.TrimSpace(item.Client),
-				ContactPhone:    strings.TrimSpace(item.ClientPhone),
-				Master:          strings.TrimSpace(item.Master),
-				FulfillmentType: domain.FulfillmentPickup,
-				Status:          status,
-				PaymentMethod:   domain.PaymentMethodCash,
-				PaymentStatus:   domain.PaymentStatusUnpaid,
-				Currency:        "RUB",
-				CreatedAt:       item.CreatedAt,
-				UpdatedAt:       item.CreatedAt,
+				ID:                 uuid.New(),
+				ExternalID:         externalID,
+				Number:             number,
+				ExternalStatusCode: item.StatusCode,
+				PublicToken:        token,
+				ContactName:        strings.TrimSpace(item.Client),
+				ContactPhone:       strings.TrimSpace(item.ClientPhone),
+				Master:             strings.TrimSpace(item.Master),
+				FulfillmentType:    domain.FulfillmentPickup,
+				Status:             status,
+				PaymentMethod:      domain.PaymentMethodCash,
+				PaymentStatus:      domain.PaymentStatusUnpaid,
+				Currency:           "RUB",
+				CreatedAt:          item.CreatedAt,
+				UpdatedAt:          item.CreatedAt,
 			}
 			if err := tx.
 				Omit("Client", "Manager", "Engineer", "Items", "Equipment", "StatusHistory").
@@ -256,16 +257,37 @@ func (i *Importer) upsert(ctx context.Context, item orderPayload) error {
 				return err
 			}
 		} else {
-			if err := tx.Model(&order).Updates(map[string]any{
-				"external_id":   externalID,
-				"number":        number,
-				"status":        status,
-				"contact_name":  strings.TrimSpace(item.Client),
-				"contact_phone": strings.TrimSpace(item.ClientPhone),
-				"master":        strings.TrimSpace(item.Master),
-				"created_at":    item.CreatedAt,
-			}).Error; err != nil {
+			updates := map[string]any{
+				"external_id":          externalID,
+				"number":               number,
+				"external_status_code": item.StatusCode,
+				"contact_name":         strings.TrimSpace(item.Client),
+				"contact_phone":        strings.TrimSpace(item.ClientPhone),
+				"master":               strings.TrimSpace(item.Master),
+				"created_at":           item.CreatedAt,
+			}
+			statusChanged := false
+			if order.ExternalStatusCode != item.StatusCode {
+				oldStatus, hadOld := domain.OrderStatusFromExternalCode(order.ExternalStatusCode)
+				if order.ExternalStatusCode == 0 || (hadOld && order.Status == oldStatus) {
+					if order.Status != status {
+						statusChanged = true
+					}
+					updates["status"] = status
+				}
+			}
+			if err := tx.Model(&order).Updates(updates).Error; err != nil {
 				return err
+			}
+			if statusChanged {
+				if err := tx.Create(&domain.OrderStatusHistory{
+					OrderID:   order.ID,
+					Status:    status,
+					EventType: "external_status",
+					Comment:   fmt.Sprintf("Статус импортирован из внешней системы: %d · %s", item.StatusCode, status.Label()),
+				}).Error; err != nil {
+					return err
+				}
 			}
 		}
 

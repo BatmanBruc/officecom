@@ -24,19 +24,10 @@ func (r Role) Valid() bool {
 type OrderStatus string
 
 const (
-	OrderStatusNew              OrderStatus = "new"                // 1
-	OrderStatusReadyForWork     OrderStatus = "ready_for_work"     // 3
-	OrderStatusWaiting          OrderStatus = "waiting"            // 4
-	OrderStatusReturnToClient   OrderStatus = "return_to_client"   // 5
-	OrderStatusIssued           OrderStatus = "issued"             // 6
-	OrderStatusReady            OrderStatus = "ready"              // 7
-	OrderStatusReturnFromClient OrderStatus = "return_from_client" // 8
-	OrderStatusInWork           OrderStatus = "in_work"            // 9
-
-	// Алиасы прежних статусов для совместимости существующих сценариев.
-	OrderStatusInProgress = OrderStatusInWork
-	OrderStatusCompleted  = OrderStatusReady
-	OrderStatusCanceled   = OrderStatusReturnToClient
+	OrderStatusNew       OrderStatus = "new"       // Новый
+	OrderStatusFormed    OrderStatus = "formed"    // Оформленный
+	OrderStatusReady     OrderStatus = "ready"     // Готов
+	OrderStatusCompleted OrderStatus = "completed" // Завершён
 )
 
 // Code возвращает числовой код статуса.
@@ -44,20 +35,12 @@ func (s OrderStatus) Code() int {
 	switch s {
 	case OrderStatusNew:
 		return 1
-	case OrderStatusReadyForWork:
-		return 3
-	case OrderStatusWaiting:
-		return 4
-	case OrderStatusReturnToClient:
-		return 5
-	case OrderStatusIssued:
-		return 6
+	case OrderStatusFormed:
+		return 2
 	case OrderStatusReady:
-		return 7
-	case OrderStatusReturnFromClient:
-		return 8
-	case OrderStatusInWork:
-		return 9
+		return 3
+	case OrderStatusCompleted:
+		return 4
 	default:
 		return 0
 	}
@@ -68,43 +51,32 @@ func (s OrderStatus) Label() string {
 	switch s {
 	case OrderStatusNew:
 		return "Новый"
-	case OrderStatusReadyForWork:
-		return "Готов к работе"
-	case OrderStatusWaiting:
-		return "Ожидает"
-	case OrderStatusReturnToClient:
-		return "Возврат клиенту"
-	case OrderStatusIssued:
-		return "Отдан"
+	case OrderStatusFormed:
+		return "Оформленный"
 	case OrderStatusReady:
 		return "Готов"
-	case OrderStatusReturnFromClient:
-		return "Возврат от клиента"
-	case OrderStatusInWork:
-		return "В работе"
+	case OrderStatusCompleted:
+		return "Завершён"
 	default:
 		return ""
 	}
 }
 
-// OrderStatusByCode возвращает статус по числовому коду.
-func OrderStatusByCode(code int) (OrderStatus, bool) {
-	statuses := []OrderStatus{
-		OrderStatusNew,
-		OrderStatusReadyForWork,
-		OrderStatusWaiting,
-		OrderStatusReturnToClient,
-		OrderStatusIssued,
-		OrderStatusReady,
-		OrderStatusReturnFromClient,
-		OrderStatusInWork,
+// OrderStatusFromExternalCode переводит числовой код внешней системы в
+// рабочий статус заказа. Исходный код сохраняется в orders.external_status_code.
+func OrderStatusFromExternalCode(code int) (OrderStatus, bool) {
+	switch code {
+	case 1:
+		return OrderStatusNew, true
+	case 3, 4, 8, 9:
+		return OrderStatusFormed, true
+	case 5, 6:
+		return OrderStatusCompleted, true
+	case 7:
+		return OrderStatusReady, true
+	default:
+		return "", false
 	}
-	for _, status := range statuses {
-		if status.Code() == code {
-			return status, true
-		}
-	}
-	return "", false
 }
 
 // Valid сообщает, поддерживается ли статус.
@@ -116,30 +88,11 @@ func (s OrderStatus) Valid() bool {
 func (s OrderStatus) CanTransitionTo(next OrderStatus) bool {
 	switch s {
 	case OrderStatusNew:
-		return next == OrderStatusReadyForWork ||
-			next == OrderStatusWaiting ||
-			next == OrderStatusInWork ||
-			next == OrderStatusReturnToClient
-	case OrderStatusReadyForWork:
-		return next == OrderStatusWaiting ||
-			next == OrderStatusInWork ||
-			next == OrderStatusReturnToClient
-	case OrderStatusWaiting:
-		return next == OrderStatusReadyForWork ||
-			next == OrderStatusInWork ||
-			next == OrderStatusReturnToClient
-	case OrderStatusInWork:
-		return next == OrderStatusReady ||
-			next == OrderStatusWaiting ||
-			next == OrderStatusReturnToClient
+		return next == OrderStatusFormed
+	case OrderStatusFormed:
+		return next == OrderStatusReady
 	case OrderStatusReady:
-		return next == OrderStatusIssued
-	case OrderStatusIssued:
-		return next == OrderStatusReturnFromClient
-	case OrderStatusReturnFromClient:
-		return next == OrderStatusReadyForWork ||
-			next == OrderStatusWaiting ||
-			next == OrderStatusInWork
+		return next == OrderStatusCompleted || next == OrderStatusFormed
 	default:
 		return false
 	}
