@@ -138,6 +138,7 @@ type OrderService struct {
 	equipment    repository.EquipmentRepository
 	clientItems  repository.ClientEquipmentRepository
 	competencies repository.CompetencyRepository
+	returns      repository.ReturnRepository
 	taskManager  *TaskManagement
 }
 
@@ -174,6 +175,12 @@ func (s *OrderService) WithEquipment(
 ) *OrderService {
 	s.equipment = equipment
 	s.clientItems = clientItems
+	return s
+}
+
+// WithReturns подключает отдельную сущность возвратов.
+func (s *OrderService) WithReturns(returns repository.ReturnRepository) *OrderService {
+	s.returns = returns
 	return s
 }
 
@@ -464,6 +471,13 @@ func (s *OrderService) RemoveProduct(
 	if err != nil {
 		return nil, mapRepositoryError(err)
 	}
+	if s.returns != nil {
+		if _, err := s.returns.FindByOrderProduct(ctx, orderProductID); err == nil {
+			return nil, conflict("нельзя удалить товар, по которому уже оформлен возврат")
+		} else if !errors.Is(err, repository.ErrNotFound) {
+			return nil, mapRepositoryError(err)
+		}
+	}
 	if err := s.orders.DeleteProduct(ctx, item); err != nil {
 		return nil, mapRepositoryError(err)
 	}
@@ -496,8 +510,8 @@ func (s *OrderService) ensureProductAccess(
 	actorID uuid.UUID,
 	role domain.Role,
 ) error {
-	if order.Status == domain.OrderStatusCompleted || order.Status == domain.OrderStatusCanceled {
-		return conflict("нельзя изменять завершённый или отменённый заказ")
+	if order.Status == domain.OrderStatusCompleted {
+		return conflict("нельзя изменять завершённый заказ")
 	}
 	if role == domain.RoleManager || role == domain.RoleAdmin {
 		return nil
@@ -577,38 +591,6 @@ func (s *OrderService) Get(ctx context.Context, actorID uuid.UUID, role domain.R
 	return nil, fmt.Errorf("%w: заказ недоступен", ErrForbidden)
 }
 
-// Take — инженер берёт заказ в работу.
-func (s *OrderService) Take(ctx context.Context, actorID uuid.UUID, role domain.Role, orderID uuid.UUID) (*domain.Order, error) {
-	if role != domain.RoleEngineer && role != domain.RoleAdmin {
-		return nil, fmt.Errorf("%w: взять заказ может инженер", ErrForbidden)
-	}
-
-	order, err := s.findOrder(ctx, orderID)
-	if err != nil {
-		return nil, err
-	}
-	if order.Status != domain.OrderStatusNew {
-		return nil, conflict("заказ уже не в статусе «Новый»")
-	}
-	if order.EngineerID != nil && *order.EngineerID != actorID {
-		return nil, conflict("заказ уже назначен другому инженеру")
-	}
-	if role == domain.RoleEngineer {
-		if err := s.ensureCompetent(ctx, actorID, order.Items); err != nil {
-			return nil, err
-		}
-	}
-
-	order.EngineerID = &actorID
-	order.Status = domain.OrderStatusInWork
-	history := s.history(order.ID, actorID, order.Status, "Заказ взят в работу")
-
-	if err := s.orders.UpdateWithHistory(ctx, order, history); err != nil {
-		return nil, mapRepositoryError(err)
-	}
-	return s.findOrder(ctx, order.ID)
-}
-
 // CompleteItem отмечает отдельную услугу в заказе выполненной.
 //
 // Перед отметкой обязательно заполняется WorkDone. Отметить услугу может
@@ -628,8 +610,8 @@ func (s *OrderService) CompleteItem(
 	if err != nil {
 		return nil, err
 	}
-	if order.Status != domain.OrderStatusInProgress {
-		return nil, conflict("отметить услугу можно только в заказе, который в работе")
+	if order.Status != domain.OrderStatusFormed {
+		return nil, conflict("отметить услугу можно только в оформленном заказе")
 	}
 	if role == domain.RoleEngineer && !engineerAssignedToOrder(order, actorID) {
 		return nil, fmt.Errorf("%w: заказ назначен другому инженеру", ErrForbidden)
@@ -663,6 +645,9 @@ func (s *OrderService) CompleteItem(
 	if err := s.orders.UpdateItem(ctx, item); err != nil {
 		return nil, mapRepositoryError(err)
 	}
+	if err := syncOrderWorkStatus(ctx, s.orders, order.ID, actorID); err != nil {
+		return nil, err
+	}
 	return s.findOrder(ctx, order.ID)
 }
 
@@ -683,8 +668,11 @@ func (s *OrderService) UpdateItemPrice(
 	if err != nil {
 		return nil, err
 	}
+	if order.Status == domain.OrderStatusCompleted {
+		return nil, conflict("нельзя менять цену в завершённом заказе")
+	}
 	if role == domain.RoleEngineer {
-		if order.Status != domain.OrderStatusInProgress {
+		if order.Status != domain.OrderStatusFormed {
 			return nil, conflict("менять цену можно только в заказе, который в работе")
 		}
 		if !engineerAssignedToOrder(order, actorID) {
@@ -752,6 +740,14 @@ func (s *OrderService) SetStatus(
 	if !order.Status.CanTransitionTo(status) {
 		return nil, conflict("нельзя перейти из статуса %q в %q", order.Status, status)
 	}
+	switch status {
+	case domain.OrderStatusReady:
+		if !allWorkResolved(order) {
+			return nil, conflict("нельзя перевести заказ в статус «Готов»: остались незавершённые задачи")
+		}
+	case domain.OrderStatusCompleted:
+		return nil, conflict("статус «Завершён» выставляется после подтверждения оплаты")
+	}
 
 	order.Status = status
 	comment = strings.TrimSpace(comment)
@@ -784,8 +780,8 @@ func (s *OrderService) Assign(
 	if err != nil {
 		return nil, err
 	}
-	if order.Status == domain.OrderStatusCompleted || order.Status == domain.OrderStatusCanceled {
-		return nil, conflict("нельзя назначить инженера на завершённый или отменённый заказ")
+	if order.Status == domain.OrderStatusCompleted {
+		return nil, conflict("нельзя назначить инженера на завершённый заказ")
 	}
 
 	engineer, err := s.users.FindByID(ctx, engineerID)
@@ -813,92 +809,6 @@ func (s *OrderService) Assign(
 	return s.findOrder(ctx, order.ID)
 }
 
-// Complete — завершение заказа.
-func (s *OrderService) Complete(
-	ctx context.Context,
-	actorID uuid.UUID,
-	role domain.Role,
-	orderID uuid.UUID,
-	comment string,
-) (*domain.Order, error) {
-	if role != domain.RoleEngineer && role != domain.RoleManager && role != domain.RoleAdmin {
-		return nil, fmt.Errorf("%w: завершить заказ может инженер или менеджер", ErrForbidden)
-	}
-
-	order, err := s.findOrder(ctx, orderID)
-	if err != nil {
-		return nil, err
-	}
-	if order.Status != domain.OrderStatusInProgress {
-		return nil, conflict("завершить можно только заказ в работе")
-	}
-	if role == domain.RoleEngineer && !engineerAssignedToOrder(order, actorID) {
-		return nil, fmt.Errorf("%w: заказ назначен другому инженеру", ErrForbidden)
-	}
-
-	order.Status = domain.OrderStatusReady
-	comment = strings.TrimSpace(comment)
-	if comment == "" {
-		comment = "Заказ завершён"
-	}
-	if len(comment) > maxCommentLength {
-		return nil, invalid("комментарий слишком длинный")
-	}
-
-	history := s.history(order.ID, actorID, order.Status, comment)
-	if err := s.orders.UpdateWithHistory(ctx, order, history); err != nil {
-		return nil, mapRepositoryError(err)
-	}
-	return s.findOrder(ctx, order.ID)
-}
-
-// Cancel — отмена заказа.
-func (s *OrderService) Cancel(
-	ctx context.Context,
-	actorID uuid.UUID,
-	role domain.Role,
-	orderID uuid.UUID,
-	comment string,
-) (*domain.Order, error) {
-	if role != domain.RoleClient && role != domain.RoleManager && role != domain.RoleAdmin {
-		return nil, fmt.Errorf("%w: отменить заказ может клиент или менеджер", ErrForbidden)
-	}
-
-	order, err := s.findOrder(ctx, orderID)
-	if err != nil {
-		return nil, err
-	}
-	if order.Status != domain.OrderStatusNew && order.Status != domain.OrderStatusInProgress {
-		return nil, conflict("заказ уже нельзя отменить")
-	}
-	if order.PaymentStatus == domain.PaymentStatusPaid {
-		return nil, conflict("оплаченный заказ нельзя отменить без возврата")
-	}
-	if role == domain.RoleClient {
-		if order.ClientID == nil || *order.ClientID != actorID {
-			return nil, fmt.Errorf("%w: заказ принадлежит другому клиенту", ErrForbidden)
-		}
-		if order.Status != domain.OrderStatusNew {
-			return nil, fmt.Errorf("%w: клиент может отменить только новый заказ", ErrForbidden)
-		}
-	}
-
-	order.Status = domain.OrderStatusReturnToClient
-	comment = strings.TrimSpace(comment)
-	if comment == "" {
-		comment = "Заказ отменён"
-	}
-	if len(comment) > maxCommentLength {
-		return nil, invalid("комментарий слишком длинный")
-	}
-
-	history := s.history(order.ID, actorID, order.Status, comment)
-	if err := s.orders.UpdateWithHistory(ctx, order, history); err != nil {
-		return nil, mapRepositoryError(err)
-	}
-	return s.findOrder(ctx, order.ID)
-}
-
 // ConfirmPayment — менеджер подтверждает оплату наличными.
 func (s *OrderService) ConfirmPayment(
 	ctx context.Context,
@@ -914,22 +824,17 @@ func (s *OrderService) ConfirmPayment(
 	if err != nil {
 		return nil, err
 	}
-	if order.Status == domain.OrderStatusCanceled {
-		return nil, conflict("нельзя подтвердить оплату отменённого заказа")
-	}
 	if order.PaymentStatus == domain.PaymentStatusRefunded {
 		return nil, conflict("нельзя подтвердить оплату возвращённого заказа")
 	}
 	if order.PaymentStatus == domain.PaymentStatusPaid {
 		return order, nil
 	}
-	for _, task := range order.Tasks {
-		if task.Status == domain.TaskStatusCanceled {
-			continue
-		}
-		if task.Status != domain.TaskStatusDone {
-			return nil, conflict("нельзя подтвердить оплату: не все задачи выполнены")
-		}
+	if order.Status != domain.OrderStatusReady {
+		return nil, conflict("подтвердить оплату можно только для готового заказа")
+	}
+	if !allWorkResolved(order) {
+		return nil, conflict("нельзя подтвердить оплату: не все задачи выполнены")
 	}
 	if err := s.assignSoldEquipment(ctx, order, order.Products); err != nil {
 		return nil, err
@@ -938,14 +843,17 @@ func (s *OrderService) ConfirmPayment(
 	now := time.Now().UTC()
 	order.PaymentStatus = domain.PaymentStatusPaid
 	order.PaidAt = &now
-	if err := s.orders.Update(ctx, order); err != nil {
+	order.Status = domain.OrderStatusCompleted
+	history := s.history(
+		order.ID, actorID, order.Status,
+		fmt.Sprintf(
+			"Оплата подтверждена: %.2f %s, способ — %s",
+			order.TotalPrice, order.Currency, order.PaymentMethod,
+		),
+	)
+	history.EventType = "payment_confirmed"
+	if err := s.orders.UpdateWithHistory(ctx, order, history); err != nil {
 		return nil, mapRepositoryError(err)
-	}
-	if err := s.recordEvent(
-		ctx, order, actorID, "payment_confirmed",
-		fmt.Sprintf("Оплата подтверждена: %.2f %s, способ — %s", order.TotalPrice, order.Currency, order.PaymentMethod),
-	); err != nil {
-		return nil, err
 	}
 	return s.findOrder(ctx, order.ID)
 }

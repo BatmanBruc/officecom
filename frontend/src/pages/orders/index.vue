@@ -60,7 +60,7 @@ const pageTitle = computed(() => {
 
 const pageDescription = computed(() => {
   if (isClient.value) return 'Заказы, которые вы создали. Статус обновляется по мере выполнения.'
-  if (isEngineer.value) return 'Задачи по вашим компетенциям.'
+  if (isEngineer.value) return 'Заказы, в которых вам назначены задачи.'
   return 'Все заказы компании: распределение инженеров, статусы и оплата.'
 })
 
@@ -195,21 +195,6 @@ function claim(): void {
   void runAction(() => ordersApi.claim(selected.value!.id))
 }
 
-function complete(): void {
-  if (!selected.value) return
-  void runAction(() => ordersApi.complete(selected.value!.id))
-}
-
-function take(): void {
-  if (!selected.value) return
-  void runAction(() => ordersApi.take(selected.value!.id))
-}
-
-function cancel(): void {
-  if (!selected.value) return
-  void runAction(() => ordersApi.cancel(selected.value!.id))
-}
-
 function confirmPayment(): void {
   if (!selected.value) return
   void runAction(() => ordersApi.confirmPayment(selected.value!.id))
@@ -303,6 +288,7 @@ function confirmPayment(): void {
             v-for="order in orders"
             :key="order.id"
             :order="order"
+            @open="openOrder(order)"
           />
         </div>
 

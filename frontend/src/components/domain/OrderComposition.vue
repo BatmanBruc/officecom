@@ -3,6 +3,7 @@ import { computed } from 'vue'
 
 import AppBadge from '@/components/ui/AppBadge.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
+import type { TaskStatus } from '@/types'
 import type { BadgeTone } from '@/types/ui'
 import { formatPrice } from '@/utils/format'
 
@@ -20,6 +21,7 @@ export interface OrderCompositionTask {
   equipment: OrderCompositionEquipment[]
   statusLabel?: string
   statusTone?: BadgeTone
+  status?: TaskStatus
 }
 
 const props = withDefaults(
@@ -85,7 +87,19 @@ function openEquipment(id?: number): void {
         class="flex items-start justify-between gap-4 rounded-xl border border-blue-100 bg-blue-50/30 p-3.5"
       >
         <div class="min-w-0">
-          <p class="text-sm font-medium text-slate-900">{{ item.title }}</p>
+          <div class="flex items-center gap-2">
+            <p class="text-sm font-medium text-slate-900">{{ item.title }}</p>
+            <AppIcon
+              v-if="item.status === 'done'"
+              name="check"
+              class="size-4 shrink-0 text-emerald-600"
+            />
+            <AppIcon
+              v-else-if="item.status === 'refused' || item.status === 'returned'"
+              name="close"
+              class="size-4 shrink-0 text-rose-500"
+            />
+          </div>
           <p v-if="item.products?.length" class="mt-1 text-xs text-slate-500">
             Товары: {{ item.products.join(', ') }}
           </p>

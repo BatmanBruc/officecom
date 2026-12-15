@@ -38,6 +38,7 @@ interface TaskDraftValue {
   total: number
   equipmentName: string
   equipmentId: number
+  serviceNames: string[]
   productNames: string[]
 }
 
@@ -502,6 +503,7 @@ function save(): void {
     total: totalPerTask.value,
     equipmentName: item.equipment?.name || item.name,
     equipmentId: item.equipment_id,
+    serviceNames,
     productNames,
   }))
   emit('saved', { tasks, total: total.value })

@@ -4,6 +4,7 @@ import type {
   OrderStatus,
   PaymentMethod,
   PaymentStatus,
+  TaskStatus,
 } from '@/types'
 
 export const ORDER_STATUS_META: Record<
@@ -14,49 +15,25 @@ export const ORDER_STATUS_META: Record<
     code: 1,
     label: 'Новый',
     tone: 'info',
-    description: 'Заказ создан и ожидает обработки',
+    description: 'Заказ создан клиентом или как черновик менеджера',
   },
-  ready_for_work: {
-    code: 3,
-    label: 'Готов к работе',
+  formed: {
+    code: 2,
+    label: 'Оформленный',
     tone: 'info',
-    description: 'Заказ можно брать в работу',
-  },
-  waiting: {
-    code: 4,
-    label: 'Ожидает',
-    tone: 'warning',
-    description: 'Ожидание запчастей или действий клиента',
-  },
-  return_to_client: {
-    code: 5,
-    label: 'Возврат клиенту',
-    tone: 'neutral',
-    description: 'Оборудование возвращено клиенту',
-  },
-  issued: {
-    code: 6,
-    label: 'Отдан',
-    tone: 'success',
-    description: 'Оборудование выдано клиенту',
+    description: 'Заказ оформлен, инженер может взять задачи в работу',
   },
   ready: {
-    code: 7,
+    code: 3,
     label: 'Готов',
     tone: 'success',
-    description: 'Работа выполнена, заказ готов',
+    description: 'Все задачи выполнены или закрыты возвратом',
   },
-  return_from_client: {
-    code: 8,
-    label: 'Возврат от клиента',
-    tone: 'danger',
-    description: 'Клиент вернул оборудование',
-  },
-  in_work: {
-    code: 9,
-    label: 'В работе',
-    tone: 'warning',
-    description: 'Инженер выполняет работу',
+  completed: {
+    code: 4,
+    label: 'Завершён',
+    tone: 'success',
+    description: 'Заказ оплачен и завершён',
   },
 }
 
@@ -80,7 +57,7 @@ export const ORDER_STATUS_FILTERS: { value: OrderStatus | 'all'; label: string }
 export const FULFILLMENT_LABELS: Record<FulfillmentType, string> = {
   pickup: 'Самовывоз',
   remote: 'Удалённо',
-  delivery: 'Доставка',
+  delivery: 'Выезд',
 }
 
 export const FULFILLMENT_HINTS: Record<FulfillmentType, string> = {
@@ -101,4 +78,40 @@ export const PAYMENT_STATUS_META: Record<
   unpaid: { label: 'Не оплачен', tone: 'warning' },
   paid: { label: 'Оплачен', tone: 'success' },
   refunded: { label: 'Возврат', tone: 'neutral' },
+}
+
+export const TASK_STATUS_META: Record<
+  TaskStatus,
+  { label: string; tone: BadgeTone; description: string }
+> = {
+  created: {
+    label: 'Создан',
+    tone: 'info',
+    description: 'Задача создана и ожидает назначения инженера',
+  },
+  postponed: {
+    label: 'Отложен',
+    tone: 'warning',
+    description: 'Задача временно отложена, причина обязательна',
+  },
+  returned: {
+    label: 'Возвращен',
+    tone: 'neutral',
+    description: 'Возврат оформлен, причина обязательна',
+  },
+  in_progress: {
+    label: 'В работе',
+    tone: 'warning',
+    description: 'Инженер выполняет задачу',
+  },
+  done: {
+    label: 'Выполнено',
+    tone: 'success',
+    description: 'Работа по задаче выполнена',
+  },
+  refused: {
+    label: 'Отказ',
+    tone: 'danger',
+    description: 'Клиент отказался от оплаты или запросил возврат',
+  },
 }

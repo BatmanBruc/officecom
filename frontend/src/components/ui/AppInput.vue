@@ -13,8 +13,9 @@ withDefaults(
     disabled?: boolean
     inputmode?: 'text' | 'numeric' | 'decimal' | 'tel' | 'email'
     min?: string | number
+    size?: 'small' | 'middle' | 'large'
   }>(),
-  { type: 'text' },
+  { type: 'text', size: 'large' },
 )
 
 const model = defineModel<string | number>()
@@ -43,7 +44,7 @@ const value = computed({
       :autocomplete="autocomplete"
       :disabled="disabled"
       :status="error ? 'error' : undefined"
-      size="large"
+      :size="size"
       class="w-full"
     />
     <a-input
@@ -58,7 +59,7 @@ const value = computed({
       :inputmode="inputmode"
       :min="min"
       :status="error ? 'error' : undefined"
-      size="large"
+      :size="size"
       class="w-full"
     />
 

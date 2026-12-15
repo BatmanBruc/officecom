@@ -199,6 +199,16 @@ type OrderRepository interface {
 	AddStatusHistory(ctx context.Context, history *domain.OrderStatusHistory) error
 }
 
+// ReturnRepository — доступ к отдельным возвратам по заказам.
+type ReturnRepository interface {
+	Create(ctx context.Context, item *domain.OrderReturn) error
+	Update(ctx context.Context, item *domain.OrderReturn) error
+	FindByID(ctx context.Context, id uuid.UUID) (*domain.OrderReturn, error)
+	FindLatestByTask(ctx context.Context, taskID uuid.UUID) (*domain.OrderReturn, error)
+	FindByOrderProduct(ctx context.Context, orderProductID uuid.UUID) (*domain.OrderReturn, error)
+	ListByOrder(ctx context.Context, orderID uuid.UUID) ([]domain.OrderReturn, error)
+}
+
 // OrderItemRepository — доступ к позициям заказов.
 type OrderItemRepository interface {
 	Create(ctx context.Context, item *domain.OrderItem) error

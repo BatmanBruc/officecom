@@ -1,7 +1,5 @@
 import type {
   AssignOrderPayload,
-  CancelOrderPayload,
-  CompleteOrderPayload,
   CreateOrderPayload,
   Order,
   OrderListParams,
@@ -48,18 +46,8 @@ export const ordersApi = {
     return data
   },
 
-  async take(id: string): Promise<Order> {
-    const { data } = await http.post<Order>(`/orders/${id}/take`)
-    return data
-  },
-
   async assign(id: string, payload: AssignOrderPayload): Promise<Order> {
     const { data } = await http.post<Order>(`/orders/${id}/assign`, payload)
-    return data
-  },
-
-  async complete(id: string, payload: CompleteOrderPayload = {}): Promise<Order> {
-    const { data } = await http.post<Order>(`/orders/${id}/complete`, payload)
     return data
   },
 
@@ -110,8 +98,26 @@ export const ordersApi = {
     return data
   },
 
-  async cancel(id: string, payload: CancelOrderPayload = {}): Promise<Order> {
-    const { data } = await http.post<Order>(`/orders/${id}/cancel`, payload)
+  async createReturn(
+    orderId: string,
+    payload: {
+      target_type?: 'product'
+      order_product_id: string
+      reason: string
+      final: boolean
+      amount: number
+    },
+  ): Promise<Order> {
+    const { data } = await http.post<Order>(`/orders/${orderId}/returns`, payload)
+    return data
+  },
+
+  async updateReturn(
+    orderId: string,
+    returnId: string,
+    payload: { reason?: string; final?: boolean; amount?: number },
+  ): Promise<Order> {
+    const { data } = await http.patch<Order>(`/orders/${orderId}/returns/${returnId}`, payload)
     return data
   },
 

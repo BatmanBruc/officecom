@@ -17,15 +17,17 @@ import { taskTypesApi } from '@/api/taskTypes'
 import { usersApi } from '@/api/users'
 import { useBarcodeContext } from '@/composables/barcodeContext'
 import CartridgeTaskForm from '@/components/domain/CartridgeTaskForm.vue'
-import OrderComposition, { type OrderCompositionTask } from '@/components/domain/OrderComposition.vue'
 import ServiceOptionsFields from '@/components/domain/ServiceOptionsFields.vue'
+import AppBadge from '@/components/ui/AppBadge.vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
+import AppInput from '@/components/ui/AppInput.vue'
 import AppModal from '@/components/ui/AppModal.vue'
 import EntitySelect, { type EntitySelectOption } from '@/components/ui/EntitySelect.vue'
 import AppSelect from '@/components/ui/AppSelect.vue'
 import AppTextarea from '@/components/ui/AppTextarea.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
+import { PAYMENT_STATUS_META } from '@/constants/orders'
 import { useAuthStore } from '@/stores/auth'
 import type {
   CreateOrderItemPayload,
@@ -55,6 +57,7 @@ interface TaskDraft {
   total: number
   equipmentName: string
   equipmentId: number
+  serviceNames: string[]
   productNames: string[]
 }
 
@@ -161,38 +164,29 @@ const cartTotal = computed(() =>
   draftProducts.value.reduce((total, item) => total + item.quantity * item.price, 0),
 )
 const cartCurrency = computed(() => cartItems.value[0]?.service.currency ?? 'RUB')
-const compositionItems = computed<OrderCompositionTask[]>(() =>
-  taskItems.value.map((item) => ({
-    key: item.key,
-    title: item.label,
-    subtitle: 'Задача по оборудованию клиента',
-    price: item.total,
-    products: item.productNames,
-    equipment: item.equipmentName
-      ? [{ id: item.equipmentId || undefined, name: item.equipmentName }]
-      : [],
-  })),
-)
-
-function editCompositionTask(key: string): void {
-  const item = taskItems.value.find((entry) => entry.key === key)
-  if (item) editTask(item)
-}
-
-function removeCompositionTask(key: string): void {
-  removeTask(key)
-}
-
 const fulfillmentOptions: { value: FulfillmentType; label: string; hint: string }[] = [
   { value: 'pickup', label: 'Самовывоз', hint: 'Клиент привезёт оборудование сам' },
   { value: 'remote', label: 'Удалённо', hint: 'Работа выполняется без выезда' },
-  { value: 'delivery', label: 'Доставка', hint: 'Нужен адрес и выезд инженера' },
+  { value: 'delivery', label: 'Выезд', hint: 'Нужен адрес и выезд инженера' },
 ]
 
-const paymentOptions: { value: PaymentMethod; label: string; hint: string }[] = [
-  { value: 'cash', label: 'Наличными', hint: 'Менеджер подтвердит оплату' },
-  { value: 'online', label: 'Онлайн', hint: 'Онлайн-оплата пока недоступна' },
-]
+const fulfillmentSelectOptions = computed(() =>
+  fulfillmentOptions.map(({ value, label }) => ({ value, label })),
+)
+const fulfillmentHint = computed(
+  () =>
+    fulfillmentOptions.find((option) => option.value === form.fulfillment)?.hint ?? '',
+)
+
+function taskTitle(task: TaskDraft): string {
+  return task.label.split(':')[0] || task.label
+}
+
+function taskEngineerName(task: TaskDraft): string {
+  if (!task.payload.engineer_id) return 'Не назначен'
+  const engineer = engineers.value.find((item) => item.id === task.payload.engineer_id)
+  return engineer ? formatPersonName(engineer) : 'Инженер'
+}
 
 async function load(): Promise<void> {
   loading.value = true
@@ -435,6 +429,7 @@ function addTask(value: {
     total: number
     equipmentName: string
     equipmentId: number
+    serviceNames: string[]
     productNames: string[]
   }[]
   total: number
@@ -644,6 +639,7 @@ async function addTaskByCartridgeBarcode(code: string): Promise<void> {
       total: defaultService.service?.base_price ?? 0,
       equipmentName: equipmentItem.equipment?.name || equipmentItem.name,
       equipmentId: equipmentItem.equipment_id,
+      serviceNames: [serviceName],
       productNames: [],
     })
     message.success(`Добавлена задача для картриджа ${equipmentItem.name}`)
@@ -678,7 +674,7 @@ async function submit(): Promise<void> {
     return
   }
   if (isDelivery.value && !form.address.trim()) {
-    showError('Для доставки нужен адрес')
+    showError('Для выезда нужен адрес')
     return
   }
 
@@ -727,7 +723,7 @@ async function submit(): Promise<void> {
   <div class="space-y-6">
     <PageHeader
       title="Новый заказ"
-      description="Выберите клиента, добавьте задачи и оформите заказ."
+      description="Выберите клиента, добавьте задачи или услуги и оформите заказ."
     >
       <template #actions>
         <a-button @click="router.push('/orders')">
@@ -737,19 +733,37 @@ async function submit(): Promise<void> {
       </template>
     </PageHeader>
 
-    <a-row :gutter="[24, 24]" class="items-start">
-      <a-col :xs="24" :lg="15" :xl="16">
-        <a-form layout="vertical" class="space-y-5" @submit.prevent="submit">
-          <section class="space-y-4 border-b border-slate-100 pb-5">
-            <div>
-              <h2 class="text-base font-semibold text-slate-900">Параметры заказа</h2>
-            </div>
+    <a-form layout="vertical" @submit.prevent="submit">
+      <div class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-card">
+        <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 p-5">
+          <div>
+            <h2 class="text-sm font-semibold text-slate-900">Заказ</h2>
+          </div>
+          <AppBadge tone="info">Черновик</AppBadge>
+        </div>
 
-            <a-row v-if="canManageOrders" :gutter="16">
-              <a-col :xs="24" :sm="24">
+        <div class="flex items-center gap-3 border-b border-slate-100 p-5">
+          <a-progress
+            :percent="itemsCount ? 100 : 0"
+            :show-info="false"
+            size="small"
+            stroke-color="#22c55e"
+            class="min-w-0 flex-1"
+          />
+          <span class="shrink-0 text-sm font-semibold tabular-nums text-slate-600">
+            {{ itemsCount }} поз.
+          </span>
+        </div>
+
+        <div class="grid lg:grid-cols-[minmax(230px,0.85fr)_1.55fr]">
+          <div class="flex h-full flex-col border-b border-slate-100 p-5 lg:border-b-0 lg:border-r">
+            <div class="space-y-5">
+              <section>
+                <h2 class="mb-2 text-sm font-semibold text-slate-900">Клиент</h2>
                 <EntitySelect
+                  v-if="canManageOrders"
                   v-model="form.clientId"
-                  label="Клиент"
+                  label=""
                   :options="clientOptions"
                   :loading="clientSearchLoading"
                   remote
@@ -760,165 +774,262 @@ async function submit(): Promise<void> {
                   @select="selectClient"
                   @create="openClientModal"
                 />
-              </a-col>
-            </a-row>
-            <p v-else class="text-sm text-slate-500">
-              Заказ оформляется на вас.
-            </p>
+                <p v-else class="text-sm font-medium text-slate-900">{{ auth.displayName }}</p>
+              </section>
 
-            <a-row :gutter="16">
-              <a-col :xs="24" :sm="12">
-                <a-form-item label="Контактное лицо">
-                  <a-input
-                    v-model:value="form.contactName"
-                    placeholder="ФИО контактного лица"
-                    :maxlength="200"
-                  />
-                </a-form-item>
-              </a-col>
-              <a-col :xs="24" :sm="12">
-                <a-form-item label="Телефон">
-                  <a-input
-                    v-model:value="form.contactPhone"
+              <section>
+                <h2 class="mb-2 text-sm font-semibold text-slate-900">Контактные данные</h2>
+                <div class="space-y-4">
+                  <AppInput v-model="form.contactName" placeholder="Контактное лицо" size="middle" />
+                  <AppInput
+                    v-model="form.contactPhone"
+                    type="tel"
                     placeholder="+7 900 000-00-00"
-                    :maxlength="32"
+                    size="middle"
                   />
-                </a-form-item>
-              </a-col>
-            </a-row>
-          </section>
+                </div>
+              </section>
 
-          <OrderComposition
-            :items="compositionItems"
-            :count="itemsCount"
-            :currency="cartCurrency"
-            :can-add="true"
-            :add-label="canManageOrders ? 'Добавить задачу' : 'Добавить услугу'"
-            :empty-text="canManageOrders ? 'В заказе пока нет задач' : 'В заказе пока нет услуг'"
-            :editable="canManageOrders"
-            removable
-            @add="canManageOrders ? openTaskForm() : openAddService()"
-            @edit="editCompositionTask"
-            @remove="removeCompositionTask"
-            @open-equipment="openEquipmentPage"
-          >
-            <div
-              v-for="item in cartItems"
-              :key="item.key"
-              class="flex items-start justify-between gap-4 rounded-xl border border-slate-200 p-3.5"
-            >
-              <div class="min-w-0">
-                <p class="text-sm font-medium text-slate-900">{{ item.service.name }}</p>
-                <p v-if="optionSummary(item.service, item.options)" class="mt-0.5 text-xs text-slate-500">
-                  {{ optionSummary(item.service, item.options) }}
-                </p>
-                <p class="mt-1 text-xs text-slate-500">
-                  {{ item.quantity }} × {{ formatPrice(item.unitPrice, item.service.currency) }}
-                </p>
+              <section>
+                <h2 class="mb-2 text-sm font-semibold text-slate-900">Выезд? — Адрес</h2>
+                <div>
+                  <a-select
+                    v-model:value="form.fulfillment"
+                    :options="fulfillmentSelectOptions"
+                    size="middle"
+                    class="w-full"
+                  />
+                  <div v-if="isDelivery" class="mt-4">
+                    <AppInput
+                      v-model="form.address"
+                      placeholder="Адрес выезда"
+                      size="middle"
+                    />
+                  </div>
+                  <p v-if="fulfillmentHint" class="mt-2 text-xs text-slate-400">{{ fulfillmentHint }}</p>
+                </div>
+              </section>
+
+              <section>
+                <h2 class="mb-2 text-sm font-semibold text-slate-900">Дополнительно</h2>
+                <div class="space-y-4">
+                  <AppTextarea
+                    v-model="form.comment"
+                    label="Комментарий к заказу"
+                    :rows="2"
+                    placeholder="Опишите проблему или пожелания"
+                  />
+                  <div>
+                    <a-checkbox v-model:checked="form.isAsap">Как можно скорее</a-checkbox>
+                    <p class="mt-1 pl-6 text-xs text-slate-500">
+                      Заказ будет помечен как срочный
+                    </p>
+                  </div>
+                  <div v-if="!form.isAsap">
+                    <label class="mb-1.5 block text-sm font-medium text-slate-700">
+                      Дата и время выполнения
+                    </label>
+                    <a-input
+                      v-model:value="form.dueDate"
+                      type="datetime-local"
+                      class="w-full"
+                    />
+                  </div>
+                </div>
+              </section>
+            </div>
+
+            <div class="mt-6 border-t border-slate-100 pt-4">
+              <h2 class="mb-2 text-sm font-semibold text-slate-900">Начальная цена</h2>
+              <p class="mt-1 text-2xl font-semibold tracking-tight tabular-nums text-slate-900">
+                {{ cartItems.length || taskItems.length || draftProducts.length ? formatPrice(cartTotal, cartCurrency) : '—' }}
+              </p>
+              <AppBadge class="mt-2" :tone="PAYMENT_STATUS_META.unpaid.tone">
+                {{ PAYMENT_STATUS_META.unpaid.label }}
+              </AppBadge>
+              <div class="mt-5">
+                <AppButton
+                  block
+                  :loading="saving"
+                  :disabled="cartItems.length === 0 && taskItems.length === 0"
+                  @click="submit"
+                >
+                  Оформить заказ
+                </AppButton>
               </div>
-              <div class="flex items-center gap-3">
-                <span class="text-sm font-semibold tabular-nums text-slate-900">
-                  {{ formatPrice(item.quantity * item.unitPrice, item.service.currency) }}
-                </span>
-                <a-button type="text" danger shape="circle" size="small" @click="removeItem(item.key)">
-                  <template #icon><AppIcon name="close" class="size-4" /></template>
-                </a-button>
-              </div>
-            </div>
-
-            <div
-              v-for="item in draftProducts"
-              :key="item.key"
-              class="flex items-start justify-between gap-4 rounded-xl border border-amber-100 bg-amber-50/30 p-3.5"
-            >
-              <div class="min-w-0">
-                <p class="text-sm font-medium text-slate-900">{{ item.name }}</p>
-                <p class="mt-1 text-xs text-slate-500">
-                  {{ item.quantity }} × {{ formatPrice(item.price) }}
-                </p>
-              </div>
-              <div class="flex items-center gap-3">
-                <span class="text-sm font-semibold tabular-nums text-slate-900">
-                  {{ formatPrice(item.quantity * item.price) }}
-                </span>
-                <a-button type="text" danger shape="circle" size="small" @click="removeDraftProduct(item.key)">
-                  <template #icon><AppIcon name="close" class="size-4" /></template>
-                </a-button>
-              </div>
-            </div>
-          </OrderComposition>
-
-          <section class="space-y-4 pb-2">
-            <div>
-              <h2 class="text-base font-semibold text-slate-900">Дополнительно</h2>
-            </div>
-
-            <a-form-item label="Комментарий к заказу">
-              <a-textarea
-                v-model:value="form.comment"
-                :rows="4"
-                placeholder="Опишите проблему или пожелания"
-              />
-            </a-form-item>
-
-            <div class="mb-4">
-              <a-checkbox v-model:checked="form.isAsap">
-                Как можно скорее
-                <span class="ml-2 text-xs text-slate-500">Заказ будет помечен как срочный</span>
-              </a-checkbox>
-            </div>
-
-            <a-form-item v-if="!form.isAsap" label="Дата и время выполнения">
-              <a-input v-model:value="form.dueDate" type="datetime-local" size="large" />
-            </a-form-item>
-          </section>
-        </a-form>
-      </a-col>
-
-      <a-col :xs="24" :lg="9" :xl="8">
-        <div class="space-y-4 lg:sticky lg:top-6">
-          <div class="space-y-3 border-b border-slate-100 pb-4">
-            <h2 class="text-base font-semibold text-slate-900">Итого</h2>
-            <div class="flex items-center justify-between text-sm">
-              <span class="text-slate-500">Позиции</span>
-              <span class="font-medium tabular-nums">{{ itemsCount }}</span>
-            </div>
-            <div class="flex items-center justify-between text-sm">
-              <span class="text-slate-500">Задачи</span>
-              <span class="font-medium tabular-nums">{{ taskItems.length }}</span>
-            </div>
-            <div class="flex items-center justify-between text-sm">
-              <span class="text-slate-500">Услуги</span>
-              <span class="font-medium tabular-nums">{{ cartItems.length }}</span>
+              <p
+                v-if="cartItems.length === 0 && taskItems.length === 0"
+                class="mt-2 text-center text-xs text-slate-400"
+              >
+                {{ canManageOrders ? 'Добавьте хотя бы одну задачу' : 'Добавьте хотя бы одну услугу' }}
+              </p>
             </div>
           </div>
 
-          <div>
-            <p class="text-xs text-slate-500">Начальная стоимость</p>
-            <p class="mt-1 text-3xl font-semibold tracking-tight text-slate-900">
-              {{ cartItems.length || taskItems.length || draftProducts.length ? formatPrice(cartTotal, cartCurrency) : '—' }}
-            </p>
-          </div>
+          <div class="space-y-5 p-5">
+            <section v-if="canManageOrders || taskItems.length">
+              <div class="flex items-center justify-between gap-3">
+                <h2 class="text-sm font-semibold text-slate-900">Задачи</h2>
+                <AppButton
+                  v-if="canManageOrders"
+                  size="sm"
+                  variant="secondary"
+                  @click="openTaskForm"
+                >
+                  <template #icon><AppIcon name="plus" class="size-4" /></template>
+                  Задача
+                </AppButton>
+              </div>
 
-          <a-button
-            type="primary"
-            size="large"
-            block
-            :loading="saving"
-            :disabled="cartItems.length === 0 && taskItems.length === 0"
-            @click="submit"
-          >
-            Оформить заказ
-          </a-button>
-          <p
-            v-if="cartItems.length === 0 && taskItems.length === 0"
-            class="text-center text-xs text-slate-400"
-          >
-            Добавьте хотя бы одну задачу
-          </p>
+              <div v-if="taskItems.length" class="mt-3 space-y-2">
+                <div
+                  v-for="item in taskItems"
+                  :key="item.key"
+                  class="rounded-xl border border-slate-200 bg-slate-50/40 p-3"
+                >
+                  <div class="flex items-start justify-between gap-3">
+                    <div class="min-w-0">
+                      <p class="truncate text-sm font-medium text-slate-900">{{ taskTitle(item) }}</p>
+                      <dl class="mt-1.5 grid gap-x-3 gap-y-0.5 text-xs text-slate-500 sm:grid-cols-2">
+                        <div class="min-w-0">
+                          <dt class="inline text-slate-400">Услуги: </dt>
+                          <dd class="inline">{{ item.serviceNames.join(', ') || '—' }}</dd>
+                        </div>
+                        <div class="min-w-0">
+                          <dt class="inline text-slate-400">Оборудование: </dt>
+                          <dd class="inline">{{ item.equipmentName || '—' }}</dd>
+                        </div>
+                        <div class="min-w-0">
+                          <dt class="inline text-slate-400">Инженер: </dt>
+                          <dd class="inline">{{ taskEngineerName(item) }}</dd>
+                        </div>
+                        <div v-if="item.productNames.length" class="min-w-0">
+                          <dt class="inline text-slate-400">Товары: </dt>
+                          <dd class="inline">{{ item.productNames.join(', ') }}</dd>
+                        </div>
+                      </dl>
+                    </div>
+                    <div class="shrink-0 text-right">
+                      <p class="text-xs text-slate-400">Цена</p>
+                      <p class="text-sm font-semibold tabular-nums text-slate-900">
+                        {{ formatPrice(item.total, cartCurrency) }}
+                      </p>
+                      <div class="mt-2 flex justify-end gap-1">
+                        <AppButton size="sm" variant="ghost" @click="editTask(item)">Изменить</AppButton>
+                        <a-button
+                          type="text"
+                          danger
+                          shape="circle"
+                          size="small"
+                          aria-label="Удалить задачу"
+                          @click="removeTask(item.key)"
+                        >
+                          <template #icon><AppIcon name="close" class="size-4" /></template>
+                        </a-button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <p v-else class="mt-2 text-sm text-slate-400">Задач пока нет</p>
+            </section>
+
+            <section v-if="!canManageOrders || cartItems.length">
+              <div class="flex items-center justify-between gap-3">
+                <h2 class="text-sm font-semibold text-slate-900">Услуги</h2>
+                <AppButton
+                  v-if="!canManageOrders"
+                  size="sm"
+                  variant="secondary"
+                  @click="openAddService"
+                >
+                  <template #icon><AppIcon name="plus" class="size-4" /></template>
+                  Услуга
+                </AppButton>
+              </div>
+
+              <div v-if="cartItems.length" class="mt-3 space-y-2">
+                <div
+                  v-for="item in cartItems"
+                  :key="item.key"
+                  class="rounded-xl border border-slate-200 bg-slate-50/40 p-3"
+                >
+                  <div class="flex items-start justify-between gap-3">
+                    <div class="min-w-0">
+                      <p class="truncate text-sm font-medium text-slate-900">{{ item.service.name }}</p>
+                      <p v-if="optionSummary(item.service, item.options)" class="mt-1 text-xs text-slate-500">
+                        {{ optionSummary(item.service, item.options) }}
+                      </p>
+                      <p v-if="item.comment" class="mt-1 whitespace-pre-line text-xs text-slate-500">
+                        Комментарий: {{ item.comment }}
+                      </p>
+                      <p class="mt-1 text-xs text-slate-400">
+                        {{ item.quantity }} × {{ formatPrice(item.unitPrice, item.service.currency) }}
+                      </p>
+                    </div>
+                    <div class="shrink-0 text-right">
+                      <p class="text-sm font-semibold tabular-nums text-slate-900">
+                        {{ formatPrice(item.quantity * item.unitPrice, item.service.currency) }}
+                      </p>
+                      <a-button
+                        type="text"
+                        danger
+                        shape="circle"
+                        size="small"
+                        aria-label="Удалить услугу"
+                        @click="removeItem(item.key)"
+                      >
+                        <template #icon><AppIcon name="close" class="size-4" /></template>
+                      </a-button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <p v-else class="mt-2 text-sm text-slate-400">Услуг пока нет</p>
+            </section>
+
+            <section v-if="canManageOrders || draftProducts.length">
+              <div class="flex items-center justify-between gap-3">
+                <h2 class="text-sm font-semibold text-slate-900">Товары</h2>
+              </div>
+              <div v-if="draftProducts.length" class="mt-2 divide-y divide-slate-100">
+                <div
+                  v-for="item in draftProducts"
+                  :key="item.key"
+                  class="flex items-center justify-between gap-3 py-2.5"
+                >
+                  <div class="min-w-0">
+                    <p class="truncate text-sm text-slate-900">{{ item.name }}</p>
+                    <p class="text-xs text-slate-400">
+                      {{ item.quantity }} шт. · {{ formatPrice(item.price) }}
+                    </p>
+                  </div>
+                  <div class="flex shrink-0 items-center gap-2">
+                    <span class="text-sm font-semibold tabular-nums text-slate-900">
+                      {{ formatPrice(item.quantity * item.price) }}
+                    </span>
+                    <a-button
+                      type="text"
+                      danger
+                      shape="circle"
+                      size="small"
+                      aria-label="Удалить товар"
+                      @click="removeDraftProduct(item.key)"
+                    >
+                      <template #icon><AppIcon name="close" class="size-4" /></template>
+                    </a-button>
+                  </div>
+                </div>
+              </div>
+              <p v-else class="mt-2 text-sm text-slate-400">
+                {{ canManageOrders ? 'Добавьте товар сканированием штрихкода' : 'Товаров нет' }}
+              </p>
+            </section>
+          </div>
         </div>
-      </a-col>
-    </a-row>
+      </div>
+
+    </a-form>
     <AppModal
       v-if="showAddService"
       title="Добавить услугу"
@@ -962,7 +1073,6 @@ async function submit(): Promise<void> {
             :min="1"
             :max="1000"
             class="w-full"
-            size="large"
           />
         </div>
 

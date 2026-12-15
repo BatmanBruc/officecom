@@ -10,6 +10,7 @@ type Repositories struct {
 	Orders              OrderRepository
 	OrderItems          OrderItemRepository
 	OrderStatusHistory  OrderStatusHistoryRepository
+	Returns             ReturnRepository
 	Notifications       NotificationRepository
 	RefreshTokens       RefreshTokenRepository
 	PasswordResetTokens PasswordResetTokenRepository
@@ -32,6 +33,7 @@ func New(db *gorm.DB) *Repositories {
 		Orders:              newOrderRepository(db),
 		OrderItems:          newOrderItemRepository(db),
 		OrderStatusHistory:  newOrderStatusHistoryRepository(db),
+		Returns:             newReturnRepository(db),
 		Notifications:       newNotificationRepository(db),
 		RefreshTokens:       newRefreshTokenRepository(db),
 		PasswordResetTokens: newPasswordResetTokenRepository(db),

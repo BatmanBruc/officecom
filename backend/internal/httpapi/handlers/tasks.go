@@ -182,13 +182,18 @@ func (h *TaskHandler) Get(c *gin.Context) {
 }
 
 type updateTaskRequest struct {
-	EngineerID    *uuid.UUID         `json:"engineer_id"`
-	ClearEngineer bool               `json:"clear_engineer"`
-	Status        *domain.TaskStatus `json:"status"`
-	WorkDone      *string            `json:"work_done"`
-	WaitingReason *string            `json:"waiting_reason"`
-	Comment       *string            `json:"comment"`
-	DueDate       *time.Time         `json:"due_date"`
+	EngineerID     *uuid.UUID         `json:"engineer_id"`
+	ClearEngineer  bool               `json:"clear_engineer"`
+	Status         *domain.TaskStatus `json:"status"`
+	WorkDone       *string            `json:"work_done"`
+	PostponeReason *string            `json:"postpone_reason"`
+	// WaitingReason — устаревшее имя postpone_reason, оставлено для совместимости.
+	WaitingReason *string    `json:"waiting_reason"`
+	ReturnReason  *string    `json:"return_reason"`
+	RefundAmount  *float64   `json:"refund_amount"`
+	RefundFinal   *bool      `json:"refund_final"`
+	Comment       *string    `json:"comment"`
+	DueDate       *time.Time `json:"due_date"`
 }
 
 // Update — PATCH /tasks/:taskID.
@@ -207,17 +212,24 @@ func (h *TaskHandler) Update(c *gin.Context) {
 		response.Error(c, http.StatusBadRequest, "invalid_request", "Некорректный JSON запроса")
 		return
 	}
+	postponeReason := request.PostponeReason
+	if postponeReason == nil {
+		postponeReason = request.WaitingReason
+	}
 	task, err := h.tasks.Update(c.Request.Context(), service.UpdateTaskInput{
-		ActorID:       claims.UserID,
-		ActorRole:     claims.Role,
-		TaskID:        taskID,
-		EngineerID:    request.EngineerID,
-		ClearEngineer: request.ClearEngineer,
-		Status:        request.Status,
-		WorkDone:      request.WorkDone,
-		WaitingReason: request.WaitingReason,
-		Comment:       request.Comment,
-		DueDate:       request.DueDate,
+		ActorID:        claims.UserID,
+		ActorRole:      claims.Role,
+		TaskID:         taskID,
+		EngineerID:     request.EngineerID,
+		ClearEngineer:  request.ClearEngineer,
+		Status:         request.Status,
+		WorkDone:       request.WorkDone,
+		PostponeReason: postponeReason,
+		ReturnReason:   request.ReturnReason,
+		RefundAmount:   request.RefundAmount,
+		RefundFinal:    request.RefundFinal,
+		Comment:        request.Comment,
+		DueDate:        request.DueDate,
 	})
 	if err != nil {
 		writeServiceError(c, err)
@@ -402,6 +414,9 @@ func taskForRole(task *domain.Task, role domain.Role) *domain.Task {
 	for index := range task.Products {
 		task.Products[index].UnitPrice = 0
 		task.Products[index].TotalPrice = 0
+	}
+	for index := range task.Returns {
+		task.Returns[index].Amount = 0
 	}
 	return task
 }

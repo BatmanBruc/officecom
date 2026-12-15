@@ -2,13 +2,9 @@ export type Role = 'client' | 'engineer' | 'manager' | 'admin'
 
 export type OrderStatus =
   | 'new'
-  | 'ready_for_work'
-  | 'waiting'
-  | 'return_to_client'
-  | 'issued'
+  | 'formed'
   | 'ready'
-  | 'return_from_client'
-  | 'in_work'
+  | 'completed'
 
 export type PaymentStatus = 'unpaid' | 'paid' | 'refunded'
 
@@ -154,7 +150,13 @@ export interface OrderProduct {
   updated_at: string
 }
 
-export type TaskStatus = 'new' | 'assigned' | 'in_progress' | 'waiting' | 'done' | 'canceled'
+export type TaskStatus =
+  | 'created'
+  | 'postponed'
+  | 'returned'
+  | 'in_progress'
+  | 'done'
+  | 'refused'
 
 export interface TaskEquipment {
   id: string
@@ -189,16 +191,34 @@ export interface TaskProductItem {
   total_price?: number
 }
 
+export type ReturnTargetType = 'task' | 'product'
+
+export interface OrderReturn {
+  id: string
+  order_id: string
+  target_type: ReturnTargetType
+  task_id?: string | null
+  order_product_id?: string | null
+  reason: string
+  final: boolean
+  amount: number
+  created_by_id?: string | null
+  created_at: string
+  updated_at: string
+}
+
 export interface OrderTask {
   id: string
   order_id: string
   task_type_id?: string | null
   task_type_name: string
   engineer_id?: string | null
+  engineer?: OrderParticipant | null
   status: TaskStatus
   client_comment: string
   work_done: string
-  waiting_reason: string
+  postpone_reason: string
+  returns?: OrderReturn[]
   due_date?: string | null
   completed_at?: string | null
   equipment: TaskEquipment[]
@@ -206,6 +226,8 @@ export interface OrderTask {
   products: TaskProductItem[]
   created_at: string
   updated_at: string
+  order_status?: OrderStatus
+  order_payment_status?: PaymentStatus
 }
 
 export interface Order {
@@ -213,6 +235,7 @@ export interface Order {
   external_id?: string
   number?: string
   master?: string
+  external_status_code?: number
   public_token: string
   public_url?: string
   status: OrderStatus
@@ -221,6 +244,7 @@ export interface Order {
   items: OrderItem[]
   tasks?: OrderTask[]
   products?: OrderProduct[]
+  returns?: OrderReturn[]
   equipment: OrderEquipment[]
 
   client?: OrderParticipant | null
@@ -258,12 +282,22 @@ export interface PublicOrderItem {
   total_price: number
 }
 
+export interface PublicOrderTask {
+  id: string
+  task_type_name: string
+  status: TaskStatus
+  service_names: string[]
+  equipment_names: string[]
+  total_price: number
+}
+
 /** Ограниченное представление заказа для публичной ссылки. */
 export interface PublicOrder {
   id: string
   status: OrderStatus
   status_code?: number
   items: PublicOrderItem[]
+  tasks: PublicOrderTask[]
   manager_phone: string | null
   fulfillment_type: FulfillmentType
   address: string
@@ -325,6 +359,7 @@ export type UpdateOrderPayload = Partial<CreateOrderPayload> & {
   comment?: string
   is_asap?: boolean
   due_date?: string | null
+  clear_due_date?: boolean
 }
 
 export interface OrderListParams {
