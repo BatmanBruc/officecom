@@ -142,6 +142,14 @@ func (r *fakeOrderRepo) DeleteProduct(_ context.Context, product *domain.OrderPr
 	return nil
 }
 
+func (r *fakeOrderRepo) Delete(_ context.Context, id uuid.UUID) error {
+	if _, exists := r.orders[id]; !exists {
+		return repository.ErrNotFound
+	}
+	delete(r.orders, id)
+	return nil
+}
+
 func (r *fakeOrderRepo) RecalculateTotal(_ context.Context, orderID uuid.UUID) error {
 	order, exists := r.orders[orderID]
 	if !exists {
@@ -457,8 +465,9 @@ func newTestEnv(t *testing.T) *testEnv {
 		client: domain.User{
 			ID:       uuid.New(),
 			Role:     domain.RoleClient,
-			LastName: "Клиент Иван", FirstName: "Клиент Иван",
+			LastName: "Клиент", FirstName: "Иван", MiddleName: "Петрович",
 			Email:    "client@example.com",
+			Phone:    "+7 999 111-11-11",
 			IsActive: true,
 		},
 		manager: domain.User{
@@ -592,8 +601,8 @@ func (e *testEnv) prepareReadyOrder(t *testing.T) *domain.Order {
 	for _, item := range order.Items {
 		if _, err := e.svc.CompleteItem(
 			context.Background(),
-			e.engineer.ID,
-			domain.RoleEngineer,
+			e.manager.ID,
+			domain.RoleManager,
 			order.ID,
 			item.ID,
 			"Работа выполнена",
@@ -627,8 +636,8 @@ func TestCreateOrderCart(t *testing.T) {
 	if order.TotalPrice != 430000 {
 		t.Fatalf("order total = %v, want 430000", order.TotalPrice)
 	}
-	if order.Status != domain.OrderStatusNew {
-		t.Fatalf("status = %q, want new", order.Status)
+	if order.Status != domain.OrderStatusFormed {
+		t.Fatalf("status = %q, want formed", order.Status)
 	}
 	if order.PublicToken == "" {
 		t.Fatal("public token must be generated")
@@ -653,6 +662,37 @@ func TestCreateOrderRequiresRequiredOption(t *testing.T) {
 	}
 }
 
+func TestCreateOrderFillsContactFromClientProfile(t *testing.T) {
+	env := newTestEnv(t)
+	input := env.clientInput()
+	input.ContactName = ""
+	input.ContactPhone = ""
+
+	order, err := env.svc.Create(context.Background(), input)
+	if err != nil {
+		t.Fatalf("create order: %v", err)
+	}
+	if order.ContactName != "Клиент Иван Петрович" {
+		t.Fatalf("contact name = %q", order.ContactName)
+	}
+	if order.ContactPhone != "+7 999 111-11-11" {
+		t.Fatalf("contact phone = %q", order.ContactPhone)
+	}
+}
+
+func TestCreateOrderKeepsExplicitContact(t *testing.T) {
+	env := newTestEnv(t)
+	input := env.clientInput()
+
+	order, err := env.svc.Create(context.Background(), input)
+	if err != nil {
+		t.Fatalf("create order: %v", err)
+	}
+	if order.ContactName != "Иван" || order.ContactPhone != "+7 999 000-00-00" {
+		t.Fatalf("explicit contact overwritten: %q / %q", order.ContactName, order.ContactPhone)
+	}
+}
+
 func TestCreateOrderManagerDraftWithoutClient(t *testing.T) {
 	env := newTestEnv(t)
 	input := env.clientInput()
@@ -668,26 +708,18 @@ func TestCreateOrderManagerDraftWithoutClient(t *testing.T) {
 	}
 }
 
-func TestManagerFormsOrder(t *testing.T) {
+func TestOrderCreatedAsFormed(t *testing.T) {
 	env := newTestEnv(t)
 	order := env.createClientOrder(t)
 
-	formed, err := env.svc.SetStatus(
-		context.Background(),
-		env.manager.ID,
-		domain.RoleManager,
-		order.ID,
-		domain.OrderStatusFormed,
-		"Заказ оформлен",
-	)
-	if err != nil {
-		t.Fatalf("form order: %v", err)
+	if order.Status != domain.OrderStatusFormed {
+		t.Fatalf("status = %q, want formed", order.Status)
 	}
-	if formed.Status != domain.OrderStatusFormed {
-		t.Fatalf("status = %q, want formed", formed.Status)
+	if len(order.StatusHistory) != 1 {
+		t.Fatalf("history entries = %d, want 1", len(order.StatusHistory))
 	}
-	if len(formed.StatusHistory) != 2 {
-		t.Fatalf("history entries = %d, want 2", len(formed.StatusHistory))
+	if order.StatusHistory[0].Status != domain.OrderStatusFormed {
+		t.Fatalf("history status = %q, want formed", order.StatusHistory[0].Status)
 	}
 
 	if _, err := env.svc.SetStatus(
@@ -695,10 +727,10 @@ func TestManagerFormsOrder(t *testing.T) {
 		env.engineer.ID,
 		domain.RoleEngineer,
 		order.ID,
-		domain.OrderStatusFormed,
+		domain.OrderStatusReady,
 		"",
 	); !errors.Is(err, service.ErrForbidden) {
-		t.Fatalf("engineer form error = %v, want ErrForbidden", err)
+		t.Fatalf("engineer status change error = %v, want ErrForbidden", err)
 	}
 }
 
@@ -716,8 +748,8 @@ func TestAssignAndCompleteOrder(t *testing.T) {
 	if err != nil {
 		t.Fatalf("assign: %v", err)
 	}
-	if assigned.Status != domain.OrderStatusNew {
-		t.Fatalf("status = %q, want new after assignment", assigned.Status)
+	if assigned.Status != domain.OrderStatusFormed {
+		t.Fatalf("status = %q, want formed after assignment", assigned.Status)
 	}
 
 	formed, err := env.svc.SetStatus(
@@ -738,8 +770,8 @@ func TestAssignAndCompleteOrder(t *testing.T) {
 	for _, item := range formed.Items {
 		if _, err := env.svc.CompleteItem(
 			context.Background(),
-			env.engineer.ID,
-			domain.RoleEngineer,
+			env.manager.ID,
+			domain.RoleManager,
 			order.ID,
 			item.ID,
 			"Работа выполнена",
@@ -797,8 +829,8 @@ func TestCompleteOrderItemRequiresWorkDone(t *testing.T) {
 	item := order.Items[0]
 	completed, err := env.svc.CompleteItem(
 		context.Background(),
-		env.engineer.ID,
-		domain.RoleEngineer,
+		env.manager.ID,
+		domain.RoleManager,
 		order.ID,
 		item.ID,
 		"Заменил картридж и проверил печать",
@@ -812,8 +844,8 @@ func TestCompleteOrderItemRequiresWorkDone(t *testing.T) {
 
 	if _, err := env.svc.CompleteItem(
 		context.Background(),
-		env.engineer.ID,
-		domain.RoleEngineer,
+		env.manager.ID,
+		domain.RoleManager,
 		order.ID,
 		order.Items[1].ID,
 		"   ",
@@ -823,8 +855,8 @@ func TestCompleteOrderItemRequiresWorkDone(t *testing.T) {
 
 	if _, err := env.svc.CompleteItem(
 		context.Background(),
-		env.engineer.ID,
-		domain.RoleEngineer,
+		env.manager.ID,
+		domain.RoleManager,
 		order.ID,
 		item.ID,
 		"Повторно",
@@ -904,15 +936,21 @@ func TestGetOrderAccess(t *testing.T) {
 	if _, err := env.svc.Get(context.Background(), env.manager.ID, domain.RoleManager, order.ID); err != nil {
 		t.Fatalf("manager must see order: %v", err)
 	}
-	if _, err := env.svc.Get(context.Background(), env.engineer.ID, domain.RoleEngineer, order.ID); err != nil {
-		t.Fatalf("competent engineer must see new order: %v", err)
+	if _, err := env.svc.Get(context.Background(), env.engineer.ID, domain.RoleEngineer, order.ID); !errors.Is(err, service.ErrForbidden) {
+		t.Fatalf("unassigned engineer error = %v, want ErrForbidden", err)
 	}
 
-	if err := env.competencies.Replace(context.Background(), env.engineer.ID, []uuid.UUID{env.serviceA.ID}); err != nil {
-		t.Fatalf("replace competencies: %v", err)
+	if _, err := env.svc.Assign(
+		context.Background(),
+		env.manager.ID,
+		domain.RoleManager,
+		order.ID,
+		env.engineer.ID,
+	); err != nil {
+		t.Fatalf("assign engineer: %v", err)
 	}
-	if _, err := env.svc.Get(context.Background(), env.engineer.ID, domain.RoleEngineer, order.ID); !errors.Is(err, service.ErrForbidden) {
-		t.Fatalf("incompetent engineer error = %v, want ErrForbidden", err)
+	if _, err := env.svc.Get(context.Background(), env.engineer.ID, domain.RoleEngineer, order.ID); err != nil {
+		t.Fatalf("assigned engineer must see order: %v", err)
 	}
 }
 
@@ -932,8 +970,8 @@ func TestManagerClaimsOrder(t *testing.T) {
 	if claimed.ManagerID == nil || *claimed.ManagerID != env.manager.ID {
 		t.Fatalf("manager = %v, want %s", claimed.ManagerID, env.manager.ID)
 	}
-	if claimed.Status != domain.OrderStatusNew {
-		t.Fatalf("status = %q, want new", claimed.Status)
+	if claimed.Status != domain.OrderStatusFormed {
+		t.Fatalf("status = %q, want formed", claimed.Status)
 	}
 	if len(claimed.StatusHistory) != 2 {
 		t.Fatalf("history entries = %d, want 2", len(claimed.StatusHistory))
@@ -987,7 +1025,7 @@ func TestClientCannotClaimOrder(t *testing.T) {
 	}
 }
 
-func TestManagerAndEngineerCanUpdateOrder(t *testing.T) {
+func TestManagerCanUpdateOrderEngineerCannot(t *testing.T) {
 	env := newTestEnv(t)
 	order := env.createClientOrder(t)
 
@@ -1017,23 +1055,15 @@ func TestManagerAndEngineerCanUpdateOrder(t *testing.T) {
 		t.Fatalf("assign: %v", err)
 	}
 
+	// Инженер только просматривает заказ, даже если назначен на него.
 	engineerComment := "Приступил к работе"
 	if _, err := env.svc.Update(context.Background(), service.UpdateOrderInput{
 		ActorID:   env.engineer.ID,
 		ActorRole: domain.RoleEngineer,
 		OrderID:   order.ID,
 		Comment:   &engineerComment,
-	}); err != nil {
-		t.Fatalf("engineer comment update: %v", err)
-	}
-
-	if _, err := env.svc.Update(context.Background(), service.UpdateOrderInput{
-		ActorID:     env.engineer.ID,
-		ActorRole:   domain.RoleEngineer,
-		OrderID:     order.ID,
-		ContactName: &contactName,
 	}); !errors.Is(err, service.ErrForbidden) {
-		t.Fatalf("engineer contact update error = %v, want ErrForbidden", err)
+		t.Fatalf("engineer comment update error = %v, want ErrForbidden", err)
 	}
 }
 
@@ -1057,6 +1087,43 @@ func TestCannotUpdateCompletedOrder(t *testing.T) {
 		Comment:   &comment,
 	}); !errors.Is(err, service.ErrConflict) {
 		t.Fatalf("error = %v, want ErrConflict", err)
+	}
+}
+
+func TestDeleteOrder(t *testing.T) {
+	env := newTestEnv(t)
+	order := env.createClientOrder(t)
+
+	// Менеджер удалять не может — только администратор.
+	if err := env.svc.Delete(
+		context.Background(), env.manager.ID, domain.RoleManager, order.ID,
+	); !errors.Is(err, service.ErrForbidden) {
+		t.Fatalf("manager delete error = %v, want ErrForbidden", err)
+	}
+	if _, err := env.svc.Get(context.Background(), env.manager.ID, domain.RoleManager, order.ID); err != nil {
+		t.Fatalf("order must survive forbidden delete: %v", err)
+	}
+
+	// Оплаченный заказ удалять нельзя.
+	paid := env.prepareReadyOrder(t)
+	if _, err := env.svc.ConfirmPayment(
+		context.Background(), env.manager.ID, domain.RoleManager, paid.ID,
+	); err != nil {
+		t.Fatalf("confirm payment: %v", err)
+	}
+	if err := env.svc.Delete(
+		context.Background(), env.manager.ID, domain.RoleAdmin, paid.ID,
+	); !errors.Is(err, service.ErrConflict) {
+		t.Fatalf("paid delete error = %v, want ErrConflict", err)
+	}
+
+	if err := env.svc.Delete(
+		context.Background(), env.manager.ID, domain.RoleAdmin, order.ID,
+	); err != nil {
+		t.Fatalf("admin delete: %v", err)
+	}
+	if _, err := env.svc.Get(context.Background(), env.manager.ID, domain.RoleManager, order.ID); !errors.Is(err, service.ErrNotFound) {
+		t.Fatalf("deleted order error = %v, want ErrNotFound", err)
 	}
 }
 
@@ -1112,8 +1179,8 @@ func TestManagerCanReplaceOrderItems(t *testing.T) {
 	if updated.TotalPrice != 600000 {
 		t.Fatalf("total = %v, want 600000", updated.TotalPrice)
 	}
-	if updated.Status != domain.OrderStatusNew {
-		t.Fatalf("status = %q, want new", updated.Status)
+	if updated.Status != domain.OrderStatusFormed {
+		t.Fatalf("status = %q, want formed", updated.Status)
 	}
 
 	empty := []service.CreateOrderItemInput{}

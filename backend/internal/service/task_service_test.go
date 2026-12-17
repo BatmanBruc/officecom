@@ -97,8 +97,8 @@ func (r *fakeTaskRepo) Update(_ context.Context, task *domain.Task) error {
 		return repository.ErrNotFound
 	}
 	r.tasks[task.ID] = cloneTask(task)
-	if r.orders != nil {
-		if order, exists := r.orders.orders[task.OrderID]; exists {
+	if r.orders != nil && task.OrderID != nil {
+		if order, exists := r.orders.orders[*task.OrderID]; exists {
 			for index := range order.Tasks {
 				if order.Tasks[index].ID == task.ID {
 					order.Tasks[index] = *cloneTask(task)
@@ -120,6 +120,26 @@ func (r *fakeTaskRepo) FindByID(_ context.Context, id uuid.UUID) (*domain.Task, 
 
 func (r *fakeTaskRepo) AddStatusHistory(_ context.Context, history *domain.TaskStatusHistory) error {
 	r.events = append(r.events, *history)
+	return nil
+}
+
+func (r *fakeTaskRepo) Delete(_ context.Context, id uuid.UUID) error {
+	task, exists := r.tasks[id]
+	if !exists {
+		return repository.ErrNotFound
+	}
+	delete(r.tasks, id)
+	if r.orders != nil && task.OrderID != nil {
+		if order, ok := r.orders.orders[*task.OrderID]; ok {
+			kept := make([]domain.Task, 0, len(order.Tasks))
+			for _, item := range order.Tasks {
+				if item.ID != id {
+					kept = append(kept, item)
+				}
+			}
+			order.Tasks = kept
+		}
+	}
 	return nil
 }
 
@@ -192,7 +212,7 @@ func newTaskStatusEnv(t *testing.T, orderStatus domain.OrderStatus) *taskStatusE
 	}
 	task := &domain.Task{
 		ID:           uuid.New(),
-		OrderID:      order.ID,
+		OrderID:      &order.ID,
 		TaskTypeName: "Работа с картриджем",
 		Status:       domain.TaskStatusCreated,
 		Services: []domain.TaskServiceItem{
@@ -233,13 +253,17 @@ func TestTaskWorkflowUpdatesOrderStatus(t *testing.T) {
 		t.Fatalf("assign engineer: %v", err)
 	}
 
-	if _, err := env.svc.Update(ctx, service.UpdateTaskInput{
+	started, err := env.svc.Update(ctx, service.UpdateTaskInput{
 		ActorID:   env.manager.ID,
 		ActorRole: domain.RoleManager,
 		TaskID:    env.task.ID,
 		Status:    statusPtr(domain.TaskStatusInProgress),
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatalf("in_progress: %v", err)
+	}
+	if started.WorkStartedAt == nil {
+		t.Fatal("work timer must start when task moves to in_progress")
 	}
 
 	if _, err := env.svc.Update(ctx, service.UpdateTaskInput{
@@ -389,6 +413,38 @@ func TestEngineerCannotRefuseOrReturnTask(t *testing.T) {
 		ReturnReason: workPtr("Клиент отказался"),
 	}); !errors.Is(err, service.ErrForbidden) {
 		t.Fatalf("engineer return error = %v, want ErrForbidden", err)
+	}
+}
+
+func TestDeleteTask(t *testing.T) {
+	ctx := context.Background()
+	env := newTaskStatusEnv(t, domain.OrderStatusFormed)
+
+	if err := env.svc.Delete(ctx, env.engineer.ID, domain.RoleEngineer, env.task.ID); !errors.Is(err, service.ErrForbidden) {
+		t.Fatalf("engineer delete error = %v, want ErrForbidden", err)
+	}
+
+	imported := &domain.Task{
+		ID:           uuid.New(),
+		TaskTypeName: "Импортированный заказ",
+		Status:       domain.TaskStatusCreated,
+	}
+	env.tasks.tasks[imported.ID] = imported
+	if err := env.svc.Delete(ctx, env.manager.ID, domain.RoleManager, imported.ID); !errors.Is(err, service.ErrConflict) {
+		t.Fatalf("imported task delete error = %v, want ErrConflict", err)
+	}
+
+	env.orders.orders[env.order.ID].Status = domain.OrderStatusCompleted
+	if err := env.svc.Delete(ctx, env.manager.ID, domain.RoleManager, env.task.ID); !errors.Is(err, service.ErrConflict) {
+		t.Fatalf("completed order task delete error = %v, want ErrConflict", err)
+	}
+
+	env.orders.orders[env.order.ID].Status = domain.OrderStatusFormed
+	if err := env.svc.Delete(ctx, env.manager.ID, domain.RoleManager, env.task.ID); err != nil {
+		t.Fatalf("manager delete: %v", err)
+	}
+	if _, exists := env.tasks.tasks[env.task.ID]; exists {
+		t.Fatal("task must be deleted")
 	}
 }
 

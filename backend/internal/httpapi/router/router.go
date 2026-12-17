@@ -37,9 +37,8 @@ type Dependencies struct {
 
 // New собирает HTTP-роутер на Gin.
 //
-// Бизнес-эндпоинты пока зарегистрированы заглушками (501): контракт API
-// зафиксирован, реализация добавляется следующим этапом. Маршруты уже закрыты
-// Auth- и ролевыми middleware.
+// Бизнес-эндпоинты закрыты Auth- и ролевыми middleware. Если зависимость не
+// передана, обработчик отвечает 501 (not implemented).
 func New(
 	cfg *config.Config,
 	db *gorm.DB,
@@ -80,6 +79,7 @@ func New(
 	createOrderHandler := gin.HandlerFunc(handlers.NotImplemented)
 	getOrderHandler := gin.HandlerFunc(handlers.NotImplemented)
 	updateOrderHandler := gin.HandlerFunc(handlers.NotImplemented)
+	deleteOrderHandler := gin.HandlerFunc(handlers.NotImplemented)
 	setOrderStatusHandler := gin.HandlerFunc(handlers.NotImplemented)
 	assignOrderHandler := gin.HandlerFunc(handlers.NotImplemented)
 	completeItemHandler := gin.HandlerFunc(handlers.NotImplemented)
@@ -96,6 +96,7 @@ func New(
 		createOrderHandler = orderHandler.Create
 		getOrderHandler = orderHandler.Get
 		updateOrderHandler = orderHandler.Update
+		deleteOrderHandler = orderHandler.Delete
 		setOrderStatusHandler = orderHandler.SetStatus
 		assignOrderHandler = orderHandler.Assign
 		completeItemHandler = orderHandler.CompleteItem
@@ -199,22 +200,28 @@ func New(
 	createTaskHandler := gin.HandlerFunc(handlers.NotImplemented)
 	listTasksHandler := gin.HandlerFunc(handlers.NotImplemented)
 	getTaskHandler := gin.HandlerFunc(handlers.NotImplemented)
+	claimTaskHandler := gin.HandlerFunc(handlers.NotImplemented)
+	scanTaskHandler := gin.HandlerFunc(handlers.NotImplemented)
 	updateTaskHandler := gin.HandlerFunc(handlers.NotImplemented)
 	updateTaskCompositionHandler := gin.HandlerFunc(handlers.NotImplemented)
 	changeTaskServiceHandler := gin.HandlerFunc(handlers.NotImplemented)
 	taskHistoryHandler := gin.HandlerFunc(handlers.NotImplemented)
 	taskStatusHistoryHandler := gin.HandlerFunc(handlers.NotImplemented)
+	taskEventsHandler := gin.HandlerFunc(handlers.NotImplemented)
 	deleteTaskHandler := gin.HandlerFunc(handlers.NotImplemented)
 	if deps.Tasks != nil {
 		taskHandler := handlers.NewTaskHandler(deps.Tasks)
 		createTaskHandler = taskHandler.Create
 		listTasksHandler = taskHandler.List
 		getTaskHandler = taskHandler.Get
+		claimTaskHandler = taskHandler.Claim
+		scanTaskHandler = taskHandler.Scan
 		updateTaskHandler = taskHandler.Update
 		updateTaskCompositionHandler = taskHandler.UpdateComposition
 		changeTaskServiceHandler = taskHandler.ChangeService
 		taskHistoryHandler = taskHandler.History
 		taskStatusHistoryHandler = taskHandler.StatusHistory
+		taskEventsHandler = taskHandler.Events
 		deleteTaskHandler = taskHandler.Delete
 	}
 
@@ -380,6 +387,12 @@ func New(
 				middleware.RequireRole(domain.RoleEngineer, domain.RoleManager, domain.RoleAdmin),
 				getTaskHandler,
 			)
+			protected.POST("/tasks/:taskID/claim", middleware.RequireRole(domain.RoleEngineer), claimTaskHandler)
+			protected.POST(
+				"/tasks/:taskID/scan",
+				middleware.RequireRole(domain.RoleEngineer, domain.RoleManager, domain.RoleAdmin),
+				scanTaskHandler,
+			)
 			protected.PATCH(
 				"/tasks/:taskID",
 				middleware.RequireRole(domain.RoleEngineer, domain.RoleManager, domain.RoleAdmin),
@@ -404,6 +417,11 @@ func New(
 				"/tasks/:taskID/status-history",
 				middleware.RequireManager(),
 				taskStatusHistoryHandler,
+			)
+			protected.GET(
+				"/tasks/:taskID/events",
+				middleware.RequireRole(domain.RoleEngineer, domain.RoleManager, domain.RoleAdmin),
+				taskEventsHandler,
 			)
 			protected.DELETE(
 				"/tasks/:taskID",
@@ -450,16 +468,18 @@ func New(
 				createTaskHandler,
 			)
 			protected.GET("/orders/:orderID", getOrderHandler)
+			protected.DELETE(
+				"/orders/:orderID",
+				middleware.RequireAdmin(),
+				deleteOrderHandler,
+			)
 			protected.POST(
 				"/orders/:orderID/claim",
 				middleware.RequireManager(),
 				claimHandler,
 			)
-			protected.PATCH(
-				"/orders/:orderID",
-				middleware.RequireRole(domain.RoleEngineer, domain.RoleManager, domain.RoleAdmin),
-				updateOrderHandler,
-			)
+			// Инженер заказ только просматривает: задачи он берёт из /tasks.
+			protected.PATCH("/orders/:orderID", middleware.RequireManager(), updateOrderHandler)
 			protected.POST(
 				"/orders/:orderID/status",
 				middleware.RequireManager(),
@@ -472,22 +492,22 @@ func New(
 			)
 			protected.POST(
 				"/orders/:orderID/items/:itemID/complete",
-				middleware.RequireRole(domain.RoleEngineer, domain.RoleManager, domain.RoleAdmin),
+				middleware.RequireManager(),
 				completeItemHandler,
 			)
 			protected.PATCH(
 				"/orders/:orderID/items/:itemID/price",
-				middleware.RequireRole(domain.RoleEngineer, domain.RoleManager, domain.RoleAdmin),
+				middleware.RequireManager(),
 				updateItemPriceHandler,
 			)
 			protected.POST(
 				"/orders/:orderID/products",
-				middleware.RequireRole(domain.RoleEngineer, domain.RoleManager, domain.RoleAdmin),
+				middleware.RequireManager(),
 				addOrderProductHandler,
 			)
 			protected.DELETE(
 				"/orders/:orderID/products/:productID",
-				middleware.RequireRole(domain.RoleEngineer, domain.RoleManager, domain.RoleAdmin),
+				middleware.RequireManager(),
 				removeOrderProductHandler,
 			)
 			protected.POST(
@@ -504,11 +524,6 @@ func New(
 				"/orders/:orderID/returns/:returnID",
 				middleware.RequireManager(),
 				updateReturnHandler,
-			)
-			protected.POST(
-				"/orders/:orderID/payment",
-				middleware.RequireClient(),
-				handlers.PayOrder,
 			)
 		}
 

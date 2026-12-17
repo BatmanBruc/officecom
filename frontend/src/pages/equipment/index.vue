@@ -14,6 +14,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { message } from 'antdv-next'
 
 import { clientEquipmentApi } from '@/api/clientEquipment'
+import { useBarcodeContext } from '@/composables/barcodeContext'
 import { barcodesApi } from '@/api/barcodes'
 import { equipmentApi } from '@/api/equipment'
 import { usersApi } from '@/api/users'
@@ -167,6 +168,43 @@ function openDetails(item: EquipmentItem): void {
   }).href
   window.open(href, '_blank')
 }
+
+async function openEquipmentByBarcode(code: string): Promise<void> {
+  try {
+    let equipment: EquipmentItem | undefined
+    const page = await equipmentApi.list({ search: code, limit: 10 })
+    equipment = page.items.find((item) => item.barcode === code)
+    if (!equipment) {
+      const links = await clientEquipmentApi.list({ search: code, limit: 10 })
+      const link = links.items.find(
+        (item) => item.barcode === code || item.equipment?.barcode === code,
+      )
+      equipment = link?.equipment ?? undefined
+    }
+    if (!equipment) {
+      message.info(`Оборудование со штрихкодом ${code} не найдено`)
+      return
+    }
+    await router.push({
+      name: 'equipment-detail',
+      params: { id: String(equipment.id) },
+    })
+  } catch (caught) {
+    message.error(apiErrorText(caught, 'Не удалось найти оборудование по штрихкоду'))
+  }
+}
+
+useBarcodeContext({
+  id: 'equipment-list.barcode',
+  routes: ['equipment'],
+  priority: 80,
+  isActive: () => !showForm.value && !showClientModal.value,
+  handle: (code) => {
+    if (!code.startsWith('24')) return false
+    void openEquipmentByBarcode(code)
+    return true
+  },
+})
 
 async function openEditFromQuery(): Promise<void> {
   const raw = route.query.edit

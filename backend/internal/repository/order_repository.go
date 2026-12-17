@@ -10,6 +10,25 @@ import (
 	"officecom/backend/internal/domain"
 )
 
+const (
+	// phoneMatchDigits — сколько последних цифр телефона сравниваем.
+	phoneMatchDigits = 10
+	// minPhoneSearchDigits — со скольки цифр запрос считается телефоном.
+	minPhoneSearchDigits = 6
+)
+
+// searchDigits оставляет только цифры запроса.
+func searchDigits(value string) string {
+	var builder strings.Builder
+	builder.Grow(len(value))
+	for _, char := range value {
+		if char >= '0' && char <= '9' {
+			builder.WriteRune(char)
+		}
+	}
+	return builder.String()
+}
+
 type orderRepository struct {
 	db *gorm.DB
 }
@@ -59,7 +78,7 @@ func (r *orderRepository) Create(ctx context.Context, order *domain.Order) error
 		}
 		for index := range order.Tasks {
 			task := &order.Tasks[index]
-			task.OrderID = order.ID
+			task.OrderID = &order.ID
 			if err := tx.
 				Omit("Order", "Engineer", "Equipment", "Services", "Products").
 				Create(task).
@@ -182,6 +201,18 @@ func (r *orderRepository) DeleteProduct(
 		Error)
 }
 
+func (r *orderRepository) Delete(ctx context.Context, id uuid.UUID) error {
+	return wrapError("delete order", r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// tasks.order_id объявлен ON DELETE SET NULL, поэтому задачи удаляем явно:
+		// иначе они превратятся в бесхозные «импортированные».
+		if err := tx.Delete(&domain.Task{}, "order_id = ?", id).Error; err != nil {
+			return err
+		}
+		// Товары, возвраты, оборудование и история уходят каскадом.
+		return tx.Delete(&domain.Order{}, "id = ?", id).Error
+	}))
+}
+
 func (r *orderRepository) RecalculateTotal(ctx context.Context, orderID uuid.UUID) error {
 	return wrapError("recalculate order total", r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		return recalculateOrderTotal(tx, orderID)
@@ -291,35 +322,55 @@ func (r *orderRepository) List(ctx context.Context, filter OrderFilter) ([]domai
 		}
 		if search := strings.TrimSpace(filter.Search); search != "" {
 			pattern := "%" + search + "%"
-			query = query.Where(
-				`(
-					orders.external_id ILIKE ? OR
-					orders.number ILIKE ? OR
-					orders.master ILIKE ? OR
-					orders.id::text ILIKE ? OR
-					orders.contact_name ILIKE ? OR
-					orders.contact_phone ILIKE ? OR
-					EXISTS (
+			conditions := []string{
+				`orders.external_id ILIKE ?`,
+				`orders.number ILIKE ?`,
+				`orders.master ILIKE ?`,
+				`orders.id::text ILIKE ?`,
+				`orders.contact_name ILIKE ?`,
+				`orders.contact_phone ILIKE ?`,
+				`EXISTS (
+					SELECT 1 FROM users
+					WHERE users.id = orders.client_id
+					  AND (
+						users.last_name ILIKE ? OR users.first_name ILIKE ? OR
+						users.middle_name ILIKE ? OR users.email ILIKE ? OR users.phone ILIKE ? OR
+						concat_ws(' ', users.last_name, users.first_name, users.middle_name) ILIKE ? OR
+						concat_ws(' ', users.first_name, users.last_name, users.middle_name) ILIKE ?
+					  )
+				)`,
+				`EXISTS (
+					SELECT 1 FROM order_equipments
+					WHERE order_equipments.order_id = orders.id
+					  AND (
+						order_equipments.name ILIKE ? OR order_equipments.model ILIKE ? OR
+						order_equipments.serial_number ILIKE ? OR order_equipments.barcode ILIKE ?
+					  )
+				)`,
+			}
+			args := []any{
+				pattern, pattern, pattern, pattern, pattern, pattern,
+				pattern, pattern, pattern, pattern, pattern, pattern, pattern,
+				pattern, pattern, pattern, pattern,
+			}
+			// Телефон ищем по цифрам: формат ввода не должен влиять на результат.
+			if digits := searchDigits(search); len(digits) >= minPhoneSearchDigits {
+				if len(digits) > phoneMatchDigits {
+					digits = digits[len(digits)-phoneMatchDigits:]
+				}
+				phonePattern := "%" + digits + "%"
+				conditions = append(
+					conditions,
+					`right(regexp_replace(orders.contact_phone, '[^0-9]', '', 'g'), 10) LIKE ?`,
+					`EXISTS (
 						SELECT 1 FROM users
 						WHERE users.id = orders.client_id
-						  AND (
-							users.last_name ILIKE ? OR users.first_name ILIKE ? OR
-							users.middle_name ILIKE ? OR users.email ILIKE ? OR users.phone ILIKE ?
-						  )
-					) OR
-					EXISTS (
-						SELECT 1 FROM order_equipments
-						WHERE order_equipments.order_id = orders.id
-						  AND (
-							order_equipments.name ILIKE ? OR order_equipments.model ILIKE ? OR
-							order_equipments.serial_number ILIKE ? OR order_equipments.barcode ILIKE ?
-						  )
-					)
-				)`,
-				pattern, pattern, pattern, pattern, pattern, pattern,
-				pattern, pattern, pattern, pattern, pattern,
-				pattern, pattern, pattern, pattern,
-			)
+						  AND right(regexp_replace(users.phone, '[^0-9]', '', 'g'), 10) LIKE ?
+					)`,
+				)
+				args = append(args, phonePattern, phonePattern)
+			}
+			query = query.Where("("+strings.Join(conditions, " OR ")+")", args...)
 		}
 		return query
 	}

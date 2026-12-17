@@ -135,6 +135,13 @@ declare module 'vue-router/auto-routes' {
       Record<never, never>,
       | never
     >,
+    'task-detail': RouteRecordInfo<
+      'task-detail',
+      '/tasks/:id',
+      { id: ParamValue<true> },
+      { id: ParamValue<false> },
+      | never
+    >,
     'team': RouteRecordInfo<
       'team',
       '/team',
@@ -260,9 +267,15 @@ declare module 'vue-router/auto-routes' {
       views:
         | never
     }
-    'src/pages/tasks.vue': {
+    'src/pages/tasks/index.vue': {
       routes:
         | 'tasks'
+      views:
+        | never
+    }
+    'src/pages/tasks/[id].vue': {
+      routes:
+        | 'task-detail'
       views:
         | never
     }

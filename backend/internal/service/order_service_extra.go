@@ -38,19 +38,14 @@ type UpdateOrderInput struct {
 // Update изменяет служебные поля заказа.
 //
 // Менеджер и администратор могут менять контакты, получение, комментарий,
-// срочность и дату. Инженер — только комментарий.
+// срочность и дату. Инженер заказ не редактирует — только просматривает.
 func (s *OrderService) Update(ctx context.Context, input UpdateOrderInput) (*domain.Order, error) {
 	switch input.ActorRole {
 	case domain.RoleManager, domain.RoleAdmin:
 	case domain.RoleEngineer:
-		if input.ClientID != nil || input.Items != nil || input.Equipment != nil ||
-			input.ContactName != nil || input.ContactPhone != nil ||
-			input.FulfillmentType != nil || input.Address != nil ||
-			input.IsAsap != nil || input.DueDate != nil || input.ClearDueDate {
-			return nil, fmt.Errorf("%w: инженер может изменить только комментарий", ErrForbidden)
-		}
+		return nil, fmt.Errorf("%w: инженер не может изменять заказ", ErrForbidden)
 	default:
-		return nil, fmt.Errorf("%w: редактировать заказ может менеджер или инженер", ErrForbidden)
+		return nil, fmt.Errorf("%w: редактировать заказ может менеджер", ErrForbidden)
 	}
 
 	if input.ClientID == nil && input.Items == nil && input.Equipment == nil &&
@@ -68,10 +63,6 @@ func (s *OrderService) Update(ctx context.Context, input UpdateOrderInput) (*dom
 	if order.Status == domain.OrderStatusCompleted {
 		return nil, conflict("нельзя редактировать завершённый заказ")
 	}
-	if input.ActorRole == domain.RoleEngineer &&
-		!engineerAssignedToOrder(order, input.ActorID) {
-		return nil, fmt.Errorf("%w: заказ назначен другому инженеру", ErrForbidden)
-	}
 	if input.ClientID != nil {
 		client, err := s.users.FindByID(ctx, *input.ClientID)
 		if errors.Is(err, repository.ErrNotFound) {
@@ -88,18 +79,31 @@ func (s *OrderService) Update(ctx context.Context, input UpdateOrderInput) (*dom
 
 	if input.ContactName != nil {
 		name := strings.TrimSpace(*input.ContactName)
-		if name == "" || len(name) > maxContactNameLen {
-			return nil, invalid("контактное лицо обязательно")
+		if len(name) > maxContactNameLen {
+			return nil, invalid("контактное лицо слишком длинное")
 		}
+		// Пустое имя в заказе заменяем именем из профиля клиента.
 		order.ContactName = name
+		if name == "" {
+			if err := s.fillContactFromClient(ctx, order); err != nil {
+				return nil, err
+			}
+		}
 	}
 
 	if input.ContactPhone != nil {
 		phone := strings.TrimSpace(*input.ContactPhone)
-		if err := validatePhone(phone); err != nil {
-			return nil, err
+		if phone == "" {
+			// Пустой телефон в заказе заменяем номером из профиля клиента.
+			if err := s.fillContactFromClient(ctx, order); err != nil {
+				return nil, err
+			}
+		} else {
+			if err := validatePhone(phone); err != nil {
+				return nil, err
+			}
+			order.ContactPhone = phone
 		}
-		order.ContactPhone = phone
 	}
 
 	if input.FulfillmentType != nil {

@@ -110,6 +110,22 @@ func (s *ClientEquipmentService) Create(
 	if err != nil {
 		return nil, mapRepositoryError(err)
 	}
+	equipmentBarcode := ""
+	if equipmentItem.Barcode != nil {
+		equipmentBarcode = strings.TrimSpace(*equipmentItem.Barcode)
+	}
+	switch {
+	case equipmentBarcode == "":
+		// У клиентского картриджа должен быть один штрихкод: если у
+		// оборудования его ещё нет, берём штрихкод привязки.
+		equipmentBarcode = barcode
+		equipmentItem.Barcode = &equipmentBarcode
+	case equipmentBarcode != barcode:
+		return nil, invalid(
+			"штрихкод клиентского оборудования должен совпадать со штрихкодом оборудования %q",
+			equipmentBarcode,
+		)
+	}
 	name := strings.TrimSpace(input.Name)
 	if name == "" {
 		name = equipmentItem.Name

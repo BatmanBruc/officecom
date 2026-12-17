@@ -153,11 +153,6 @@ const editingTask = computed(
   () => taskItems.value.find((item) => item.key === editingTaskKey.value) ?? null,
 )
 
-const itemsCount = computed(() =>
-  cartItems.value.reduce((total, item) => total + item.quantity, 0) +
-  taskItems.value.length +
-  draftProducts.value.reduce((total, item) => total + item.quantity, 0),
-)
 const cartTotal = computed(() =>
   cartItems.value.reduce((total, item) => total + item.quantity * item.unitPrice, 0) +
   taskItems.value.reduce((total, item) => total + item.total, 0) +
@@ -344,6 +339,12 @@ async function searchClients(query: string): Promise<void> {
 
 function selectClient(option: EntitySelectOption | undefined): void {
   selectedClientOption.value = option
+  if (!option) return
+  const client = clients.value.find((item) => item.id === option.value)
+  if (!client) return
+  // Подставляем контактные данные из профиля, не затирая уже введённые.
+  if (!form.contactName.trim()) form.contactName = formatPersonName(client)
+  if (!form.contactPhone.trim()) form.contactPhone = client.phone ?? ''
 }
 
 function openClientModal(): void {
@@ -742,19 +743,6 @@ async function submit(): Promise<void> {
           <AppBadge tone="info">Черновик</AppBadge>
         </div>
 
-        <div class="flex items-center gap-3 border-b border-slate-100 p-5">
-          <a-progress
-            :percent="itemsCount ? 100 : 0"
-            :show-info="false"
-            size="small"
-            stroke-color="#22c55e"
-            class="min-w-0 flex-1"
-          />
-          <span class="shrink-0 text-sm font-semibold tabular-nums text-slate-600">
-            {{ itemsCount }} поз.
-          </span>
-        </div>
-
         <div class="grid lg:grid-cols-[minmax(230px,0.85fr)_1.55fr]">
           <div class="flex h-full flex-col border-b border-slate-100 p-5 lg:border-b-0 lg:border-r">
             <div class="space-y-5">
@@ -811,7 +799,6 @@ async function submit(): Promise<void> {
               </section>
 
               <section>
-                <h2 class="mb-2 text-sm font-semibold text-slate-900">Дополнительно</h2>
                 <div class="space-y-4">
                   <AppTextarea
                     v-model="form.comment"
@@ -826,7 +813,7 @@ async function submit(): Promise<void> {
                     </p>
                   </div>
                   <div v-if="!form.isAsap">
-                    <label class="mb-1.5 block text-sm font-medium text-slate-700">
+                    <label class="mb-1.5 block text-sm font-medium text-slate-900">
                       Дата и время выполнения
                     </label>
                     <a-input

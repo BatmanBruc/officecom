@@ -18,3 +18,4 @@ export type IconName =
   | 'close'
   | 'check'
   | 'link'
+  | 'clock'

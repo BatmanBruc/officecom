@@ -49,7 +49,8 @@ func run() error {
 	catalogService := service.NewCatalogService(repos.Services)
 	productService := service.NewProductService(repos.Products)
 	actionService := service.NewActionService(repos.Actions)
-	equipmentService := service.NewEquipmentService(repos.EquipmentTypes, repos.Equipment)
+	equipmentService := service.NewEquipmentService(repos.EquipmentTypes, repos.Equipment).
+		WithClientEquipment(repos.ClientEquipment)
 	clientEquipmentService := service.NewClientEquipmentService(
 		repos.ClientEquipment,
 		repos.Equipment,
@@ -63,7 +64,8 @@ func run() error {
 		repos.Users,
 		repos.ClientEquipment,
 		repos.TaskTypes,
-	).WithReturns(repos.Returns)
+	).WithReturns(repos.Returns).
+		WithEvents(repos.TaskEvents)
 	taskTypeService := service.NewTaskTypeService(
 		repos.TaskTypes,
 		repos.Services,

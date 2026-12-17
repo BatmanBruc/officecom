@@ -29,7 +29,10 @@ func (r *taskRepository) Create(ctx context.Context, task *domain.Task) error {
 		if err := createTaskLinks(tx, task); err != nil {
 			return err
 		}
-		return recalculateOrderTotal(tx, task.OrderID)
+		if task.OrderID != nil {
+			return recalculateOrderTotal(tx, *task.OrderID)
+		}
+		return nil
 	}))
 }
 
@@ -53,7 +56,10 @@ func (r *taskRepository) Update(ctx context.Context, task *domain.Task) error {
 		if err := createTaskLinks(tx, task); err != nil {
 			return err
 		}
-		return recalculateOrderTotal(tx, task.OrderID)
+		if task.OrderID != nil {
+			return recalculateOrderTotal(tx, *task.OrderID)
+		}
+		return nil
 	}))
 }
 
@@ -77,6 +83,13 @@ func (r *taskRepository) List(
 		if filter.OrderID != nil {
 			query = query.Where("tasks.order_id = ?", *filter.OrderID)
 		}
+		if filter.VisibleToEngineer != nil {
+			query = query.Where(`(tasks.engineer_id = ? OR (tasks.engineer_id IS NULL
+				AND COALESCE(tasks.external_id, '') = ''
+				AND EXISTS (SELECT 1 FROM orders pool_order WHERE pool_order.id = tasks.order_id
+				AND pool_order.status = ? AND COALESCE(pool_order.external_id, '') = '')))`,
+				*filter.VisibleToEngineer, domain.OrderStatusFormed)
+		}
 		if filter.EngineerID != nil {
 			query = query.Where("tasks.engineer_id = ?", *filter.EngineerID)
 		}
@@ -89,15 +102,19 @@ func (r *taskRepository) List(
 		if search := strings.TrimSpace(filter.Search); search != "" {
 			pattern := "%" + search + "%"
 			query = query.Where(
-				`(EXISTS (SELECT 1 FROM task_equipment te WHERE te.task_id = tasks.id
-				          AND (te.equipment_name ILIKE ? OR te.equipment_barcode ILIKE ?))
+				`(EXISTS (SELECT 1 FROM task_equipment te
+				          LEFT JOIN client_equipment ce ON ce.id = te.client_equipment_id
+				          LEFT JOIN equipment eq ON eq.id = ce.equipment_id
+				          WHERE te.task_id = tasks.id
+				            AND (te.equipment_name ILIKE ? OR te.equipment_barcode ILIKE ?
+				                 OR ce.barcode ILIKE ? OR eq.barcode ILIKE ?))
 				  OR EXISTS (SELECT 1 FROM task_services ts WHERE ts.task_id = tasks.id
 				          AND ts.service_name ILIKE ?)
 				  OR EXISTS (SELECT 1 FROM task_products tp WHERE tp.task_id = tasks.id
 				          AND tp.product_name ILIKE ?)
 				  OR EXISTS (SELECT 1 FROM orders o WHERE o.id = tasks.order_id
 				          AND o.number ILIKE ?))`,
-				pattern, pattern, pattern, pattern, pattern,
+				pattern, pattern, pattern, pattern, pattern, pattern, pattern,
 			)
 		}
 		return query
@@ -240,14 +257,17 @@ func (r *taskRepository) Delete(ctx context.Context, id uuid.UUID) error {
 		if err := tx.Delete(&domain.Task{}, "id = ?", id).Error; err != nil {
 			return err
 		}
-		return recalculateOrderTotal(tx, task.OrderID)
+		if task.OrderID != nil {
+			return recalculateOrderTotal(tx, *task.OrderID)
+		}
+		return nil
 	}))
 }
 
 func (r *taskRepository) taskWithDetails(db *gorm.DB) *gorm.DB {
 	return db.
-		Joins("JOIN orders ON orders.id = tasks.order_id").
-		Select("tasks.*, orders.status AS order_status, orders.payment_status AS order_payment_status").
+		Joins("LEFT JOIN orders ON orders.id = tasks.order_id").
+		Select("tasks.*, COALESCE(orders.status, '') AS order_status, COALESCE(orders.payment_status, '') AS order_payment_status").
 		Preload("Engineer").
 		Preload("Equipment").
 		Preload("Services").

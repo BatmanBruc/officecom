@@ -65,13 +65,15 @@ type Order struct {
 	// StatusCode — числовой код статуса для API и фронтенда.
 	StatusCode int `gorm:"-" json:"status_code"`
 
-	PaymentMethod PaymentMethod `gorm:"type:varchar(20);not null;default:'cash';check:payment_method IN ('cash','online')" json:"payment_method"`
-	PaymentStatus PaymentStatus `gorm:"type:varchar(20);not null;default:'unpaid';check:payment_status IN ('unpaid','paid','refunded')" json:"payment_status"`
+	PaymentMethod PaymentMethod `gorm:"type:varchar(20);not null;default:'cash';check:payment_method = 'cash'" json:"payment_method"`
+	PaymentStatus PaymentStatus `gorm:"type:varchar(20);not null;default:'unpaid';check:payment_status IN ('unpaid','paid','partial_refunded','refunded')" json:"payment_status"`
 
 	// TotalPrice — сумма всех позиций в рублях.
-	TotalPrice float64    `gorm:"type:numeric(12,2);not null;default:0" json:"total_price"`
-	Currency   string     `gorm:"size:3;not null;default:'RUB'" json:"currency"`
-	PaidAt     *time.Time `json:"paid_at,omitempty"`
+	TotalPrice     float64    `gorm:"type:numeric(12,2);not null;default:0" json:"total_price"`
+	PaidAmount     float64    `gorm:"column:paid_amount;type:numeric(12,2);not null;default:0" json:"paid_amount"`
+	RefundedAmount float64    `gorm:"column:refunded_amount;type:numeric(12,2);not null;default:0" json:"refunded_amount"`
+	Currency       string     `gorm:"size:3;not null;default:'RUB'" json:"currency"`
+	PaidAt         *time.Time `json:"paid_at,omitempty"`
 
 	StatusHistory []OrderStatusHistory `gorm:"foreignKey:OrderID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;" json:"status_history,omitempty"`
 

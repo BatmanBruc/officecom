@@ -13,6 +13,7 @@ import { message } from 'antdv-next'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 
+import { clientEquipmentApi } from '@/api/clientEquipment'
 import { tasksApi } from '@/api/tasks'
 import { usersApi } from '@/api/users'
 import AppBadge from '@/components/ui/AppBadge.vue'
@@ -23,6 +24,7 @@ import AppInput from '@/components/ui/AppInput.vue'
 import AppSelect from '@/components/ui/AppSelect.vue'
 import AppTextarea from '@/components/ui/AppTextarea.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
+import { useBarcodeContext } from '@/composables/barcodeContext'
 import { TASK_STATUS_META } from '@/constants/orders'
 import { useAuthStore } from '@/stores/auth'
 import type { OrderReturn, OrderTask, TaskStatus, User } from '@/types'
@@ -34,6 +36,7 @@ const auth = useAuthStore()
 const canManage = computed(() => auth.role === 'manager' || auth.role === 'admin')
 const engineers = ref<User[]>([])
 const assigningTaskId = ref('')
+const deletingTaskId = ref('')
 const engineerOptions = computed(() => [
   { value: '', label: 'Не назначен' },
   ...engineers.value.map((engineer) => ({
@@ -84,10 +87,24 @@ const actionWorkDone = ref('')
 const actionRefundAmount = ref<number | null>(null)
 const actionRefundFinal = ref(false)
 const directSavingId = ref('')
+const openingTaskByBarcode = ref(false)
 
 const modalTitle = computed(() => {
   if (!actionStatus.value) return 'Статус задачи'
   return `Задача: ${TASK_STATUS_META[actionStatus.value].label}`
+})
+
+// Сохранить можно только когда заполнено обязательное поле для выбранного перехода.
+const actionCanSubmit = computed(() => {
+  const target = actionStatus.value
+  if (!target) return false
+  const reason = actionReason.value.trim()
+  const workDone = actionWorkDone.value.trim()
+  if (target === 'done') return workDone.length > 0
+  if (target === 'postponed' || target === 'refused' || target === 'returned') {
+    return reason.length > 0
+  }
+  return true
 })
 
 function actionLabel(current: TaskStatus, target: TaskStatus): string {
@@ -100,12 +117,26 @@ function actionLabel(current: TaskStatus, target: TaskStatus): string {
 }
 
 function actionsFor(task: OrderTask): TaskAction[] {
+  // Импортированные задачи (без заказа) доступны только для просмотра.
+  if (!task.order_id) return []
+  if (auth.role === 'engineer' && task.engineer_id !== auth.user?.id) {
+    if (
+      !task.engineer_id && task.order_status === 'formed' &&
+      (TASK_TRANSITIONS[task.status] ?? []).includes('in_progress') &&
+      !(task.status === 'returned' && latestReturn(task)?.final)
+    ) {
+      return [{ status: 'in_progress', label: 'Взять в работу' }]
+    }
+    return []
+  }
   return (TASK_TRANSITIONS[task.status] ?? [])
     .filter((target) => {
       if (target === 'in_progress' && !task.engineer_id) return false
       if (
         target === 'returned' &&
-        (task.order_status !== 'completed' || task.order_payment_status !== 'paid')
+        (task.order_status !== 'completed' ||
+          (task.order_payment_status !== 'paid' &&
+            task.order_payment_status !== 'partial_refunded'))
       ) {
         return false
       }
@@ -152,8 +183,95 @@ function onPageChange(next: number): void {
 }
 
 function openOrder(task: OrderTask): void {
+  if (!task.order_id) return
   void router.push({ name: 'order-detail', params: { id: task.order_id } })
 }
+
+function openTask(task: OrderTask): void {
+  if (!task.order_id) return
+  void router.push({ name: 'task-detail', params: { id: task.id } })
+}
+
+async function openTaskByBarcode(code: string): Promise<void> {
+  if (auth.role !== 'engineer' || openingTaskByBarcode.value) return
+  const value = code.trim()
+  if (!value) return
+  openingTaskByBarcode.value = true
+  try {
+    const linkIds = new Set<number>()
+    try {
+      const links = await clientEquipmentApi.list({ search: value, limit: 10 })
+      for (const link of links.items) {
+        if (link.barcode === value || link.equipment?.barcode === value) {
+          linkIds.add(link.id)
+        }
+      }
+    } catch {
+      // Если связь с оборудованием не найдена, ищем по штрихкоду задачи.
+    }
+
+    const page = await tasksApi.list({
+      search: value,
+      limit: 100,
+      has_equipment: true,
+    })
+    const matches = page.items.filter(
+      (task) =>
+        Boolean(task.order_id) &&
+        task.equipment.some(
+          (item) =>
+            item.equipment_barcode === value ||
+            (item.client_equipment_id != null && linkIds.has(item.client_equipment_id)),
+        ),
+    )
+    const engineerId = auth.user?.id
+    const assigned =
+      matches.find(
+        (task) => task.engineer_id === engineerId && task.status === 'in_progress',
+      ) ??
+      matches.find(
+        (task) =>
+          task.engineer_id === engineerId &&
+          ['created', 'postponed', 'returned'].includes(task.status),
+      )
+    const unassigned = matches.find(
+      (task) =>
+        !task.engineer_id &&
+        task.order_status === 'formed' &&
+        ['created', 'postponed', 'returned'].includes(task.status),
+    )
+    const task = assigned ?? unassigned
+    if (!task) {
+      message.info('Активная задача по этому картриджу не найдена')
+      return
+    }
+    if (!task.engineer_id) {
+      await tasksApi.claim(task.id)
+    } else if (task.status !== 'in_progress') {
+      await tasksApi.update(task.id, { status: 'in_progress' })
+    }
+    await router.push({ name: 'task-detail', params: { id: task.id } })
+  } catch (caught) {
+    message.error(errorText(caught, 'Не удалось открыть задачу по штрихкоду'))
+  } finally {
+    openingTaskByBarcode.value = false
+  }
+}
+
+useBarcodeContext({
+  id: 'tasks-list.cartridge-scan',
+  routes: ['tasks'],
+  priority: 100,
+  isActive: () =>
+    auth.role === 'engineer' &&
+    !actionModalOpen.value &&
+    !openingTaskByBarcode.value,
+  handle: (code) => {
+    if (auth.role !== 'engineer') return false
+    void openTaskByBarcode(code)
+    return true
+  },
+})
 
 let searchTimer: ReturnType<typeof setTimeout> | undefined
 watch(search, () => {
@@ -196,17 +314,41 @@ async function assignEngineer(task: OrderTask, engineerId: string): Promise<void
   }
 }
 
+async function removeTask(task: OrderTask): Promise<void> {
+  const name = task.task_type_name || 'задачу'
+  if (!window.confirm(`Удалить «${name}»? Действие необратимо.`)) return
+  deletingTaskId.value = task.id
+  try {
+    await tasksApi.remove(task.id)
+    message.success('Задача удалена')
+    await load()
+  } catch (caught) {
+    message.error(errorText(caught, 'Не удалось удалить задачу'))
+  } finally {
+    deletingTaskId.value = ''
+  }
+}
+
 async function handleTaskAction(task: OrderTask, target: TaskStatus): Promise<void> {
   if (target === 'in_progress') {
     directSavingId.value = task.id
     try {
-      await tasksApi.update(task.id, { status: target })
+      if (auth.role === 'engineer' && !task.engineer_id) {
+        await tasksApi.claim(task.id)
+      } else {
+        await tasksApi.update(task.id, { status: target })
+      }
       message.success(
         task.status === 'returned' ? 'Задача возвращена в работу' : 'Задача взята в работу',
       )
-      await load()
+      if (auth.role === 'engineer') {
+        await router.push({ name: 'task-detail', params: { id: task.id } })
+      } else {
+        await load()
+      }
     } catch (caught) {
       message.error(errorText(caught, 'Не удалось взять задачу в работу'))
+      await load()
     } finally {
       directSavingId.value = ''
     }
@@ -291,7 +433,9 @@ onMounted(() => {
   <div>
     <PageHeader
       title="Задачи"
-      description="Задачи по заказам клиентов: исполнитель, срок и статус."
+      :description="auth.role === 'engineer'
+        ? ''
+        : 'Задачи по заказам клиентов: исполнитель, срок и статус.'"
     >
       <template #actions>
         <AppButton variant="secondary" :loading="loading" @click="load">
@@ -308,6 +452,7 @@ onMounted(() => {
             v-model="search"
             label="Поиск"
             type="search"
+            data-barcode-field="true"
             placeholder="Название, штрихкод, номер заказа"
           />
           <AppSelect v-model="status" label="Статус" :options="statusOptions" />
@@ -342,9 +487,19 @@ onMounted(() => {
                 <AppBadge :tone="TASK_STATUS_META[task.status].tone">
                   {{ TASK_STATUS_META[task.status].label }}
                 </AppBadge>
+                <AppBadge v-if="auth.role === 'engineer' && !task.engineer_id && task.order_id" tone="info">
+                  Без исполнителя
+                </AppBadge>
               </div>
               <p class="mt-1 text-xs text-slate-500">
-                Заказ: {{ shortId(task.order_id) }} · создана {{ formatDate(task.created_at) }}
+                <template v-if="task.order_id">
+                  Заказ: {{ shortId(task.order_id) }}
+                </template>
+                <template v-else>
+                  {{ task.client_name || 'Импортированная задача' }}
+                  <span v-if="task.external_number"> · №{{ task.external_number }}</span>
+                </template>
+                · создана {{ formatDate(task.created_at) }}
               </p>
 
               <div class="mt-3 flex flex-wrap gap-2">
@@ -387,6 +542,16 @@ onMounted(() => {
                 >
                   {{ action.label }}
                 </AppButton>
+                <a-button
+                  v-if="canManage && task.order_id"
+                  type="text"
+                  danger
+                  size="small"
+                  :loading="deletingTaskId === task.id"
+                  @click="removeTask(task)"
+                >
+                  Удалить
+                </a-button>
               </div>
             </div>
 
@@ -395,7 +560,7 @@ onMounted(() => {
                 До {{ formatDate(task.due_date) }}
               </span>
               <div
-                v-if="canManage"
+                v-if="canManage && task.order_id"
                 class="flex items-center gap-2"
               >
                 <span class="text-xs text-slate-500">Инженер</span>
@@ -411,8 +576,27 @@ onMounted(() => {
               <span v-else-if="task.engineer_id" class="text-xs text-slate-500">
                 Инженер: {{ shortId(task.engineer_id) }}
               </span>
-              <AppButton size="sm" variant="secondary" @click="openOrder(task)">
+              <span
+                v-if="!task.order_id"
+                class="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600"
+              >
+                Только просмотр
+              </span>
+              <AppButton
+                v-if="task.order_id && (canManage || task.engineer_id === auth.user?.id)"
+                size="sm"
+                variant="secondary"
+                @click="openOrder(task)"
+              >
                 Открыть заказ
+              </AppButton>
+              <AppButton
+                v-if="task.order_id && (canManage || task.engineer_id === auth.user?.id)"
+                size="sm"
+                variant="primary"
+                @click="openTask(task)"
+              >
+                Открыть задачу
               </AppButton>
             </div>
           </div>
@@ -434,7 +618,6 @@ onMounted(() => {
     <a-modal
       :open="actionModalOpen"
       :title="modalTitle"
-      :footer="null"
       :mask-closable="false"
       @cancel="actionModalOpen = false"
     >
@@ -498,7 +681,9 @@ onMounted(() => {
 
       <template #footer>
         <AppButton variant="secondary" @click="actionModalOpen = false">Отмена</AppButton>
-        <AppButton :loading="actionSaving" @click="submitTaskAction">Сохранить</AppButton>
+        <AppButton :loading="actionSaving" :disabled="!actionCanSubmit" @click="submitTaskAction">
+          Сохранить
+        </AppButton>
       </template>
     </a-modal>
   </div>

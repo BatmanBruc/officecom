@@ -102,15 +102,16 @@ func (s OrderStatus) CanTransitionTo(next OrderStatus) bool {
 type PaymentStatus string
 
 const (
-	PaymentStatusUnpaid   PaymentStatus = "unpaid"
-	PaymentStatusPaid     PaymentStatus = "paid"
-	PaymentStatusRefunded PaymentStatus = "refunded"
+	PaymentStatusUnpaid          PaymentStatus = "unpaid"
+	PaymentStatusPaid            PaymentStatus = "paid"
+	PaymentStatusPartialRefunded PaymentStatus = "partial_refunded"
+	PaymentStatusRefunded        PaymentStatus = "refunded"
 )
 
 // Valid сообщает, поддерживается ли статус оплаты.
 func (s PaymentStatus) Valid() bool {
 	switch s {
-	case PaymentStatusUnpaid, PaymentStatusPaid, PaymentStatusRefunded:
+	case PaymentStatusUnpaid, PaymentStatusPaid, PaymentStatusPartialRefunded, PaymentStatusRefunded:
 		return true
 	default:
 		return false
@@ -121,14 +122,13 @@ func (s PaymentStatus) Valid() bool {
 type PaymentMethod string
 
 const (
-	PaymentMethodCash   PaymentMethod = "cash"
-	PaymentMethodOnline PaymentMethod = "online"
+	PaymentMethodCash PaymentMethod = "cash"
 )
 
 // Valid сообщает, поддерживается ли способ оплаты.
 func (m PaymentMethod) Valid() bool {
 	switch m {
-	case PaymentMethodCash, PaymentMethodOnline:
+	case PaymentMethodCash:
 		return true
 	default:
 		return false

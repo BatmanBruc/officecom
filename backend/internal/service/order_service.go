@@ -206,7 +206,7 @@ func (s *OrderService) Create(ctx context.Context, input CreateOrderInput) (*dom
 		ContactPhone:    strings.TrimSpace(input.ContactPhone),
 		Comment:         strings.TrimSpace(input.Comment),
 		IsAsap:          input.IsAsap,
-		Status:          domain.OrderStatusNew,
+		Status:          domain.OrderStatusFormed,
 		PaymentMethod:   input.PaymentMethod,
 		PaymentStatus:   domain.PaymentStatusUnpaid,
 		Currency:        "RUB",
@@ -228,6 +228,11 @@ func (s *OrderService) Create(ctx context.Context, input CreateOrderInput) (*dom
 		order.Address = ""
 	}
 
+	if order.ContactName == "" || order.ContactPhone == "" {
+		if err := s.fillContactFromClient(ctx, order); err != nil {
+			return nil, err
+		}
+	}
 	if len(order.ContactName) > maxContactNameLen {
 		return nil, invalid("контактное лицо слишком длинное")
 	}
@@ -334,8 +339,8 @@ func (s *OrderService) Create(ctx context.Context, input CreateOrderInput) (*dom
 
 	order.StatusHistory = []domain.OrderStatusHistory{{
 		OrderID:     order.ID,
-		Status:      domain.OrderStatusNew,
-		Comment:     "Заказ создан",
+		Status:      domain.OrderStatusFormed,
+		Comment:     "Заказ создан и оформлен",
 		ChangedByID: &input.ActorID,
 	}}
 
@@ -517,12 +522,9 @@ func (s *OrderService) ensureProductAccess(
 		return nil
 	}
 	if role == domain.RoleEngineer {
-		if !engineerAssignedToOrder(order, actorID) {
-			return fmt.Errorf("%w: заказ назначен другому инженеру", ErrForbidden)
-		}
-		return nil
+		return fmt.Errorf("%w: инженер не может менять состав заказа", ErrForbidden)
 	}
-	return fmt.Errorf("%w: добавлять товары может инженер или менеджер", ErrForbidden)
+	return fmt.Errorf("%w: добавлять товары может менеджер", ErrForbidden)
 }
 
 // List возвращает заказы с ролевой фильтрацией.
@@ -580,6 +582,11 @@ func (s *OrderService) Get(ctx context.Context, actorID uuid.UUID, role domain.R
 		if engineerAssignedToOrder(order, actorID) {
 			return order, nil
 		}
+		// Инженер видит заказ, из пула которого он может взять задачу.
+		// Изменять такой заказ он не может.
+		if hasClaimableTask(order) {
+			return order, nil
+		}
 		if order.Status == domain.OrderStatusNew {
 			if err := s.ensureCompetent(ctx, actorID, order.Items); err != nil {
 				return nil, err
@@ -591,10 +598,24 @@ func (s *OrderService) Get(ctx context.Context, actorID uuid.UUID, role domain.R
 	return nil, fmt.Errorf("%w: заказ недоступен", ErrForbidden)
 }
 
+// hasClaimableTask сообщает, что в заказе есть задача, которую инженер может
+// взять в работу: задача без исполнителя в оформленном заказе.
+func hasClaimableTask(order *domain.Order) bool {
+	if order.Status != domain.OrderStatusFormed {
+		return false
+	}
+	for _, task := range order.Tasks {
+		if task.EngineerID == nil && task.ExternalID == "" {
+			return true
+		}
+	}
+	return false
+}
+
 // CompleteItem отмечает отдельную услугу в заказе выполненной.
 //
 // Перед отметкой обязательно заполняется WorkDone. Отметить услугу может
-// назначенный инженер, менеджер или администратор; заказ должен быть в работе.
+// менеджер или администратор; заказ должен быть в работе.
 func (s *OrderService) CompleteItem(
 	ctx context.Context,
 	actorID uuid.UUID,
@@ -602,8 +623,8 @@ func (s *OrderService) CompleteItem(
 	orderID, itemID uuid.UUID,
 	workDone string,
 ) (*domain.Order, error) {
-	if role != domain.RoleEngineer && role != domain.RoleManager && role != domain.RoleAdmin {
-		return nil, fmt.Errorf("%w: отметить услугу может инженер или менеджер", ErrForbidden)
+	if role != domain.RoleManager && role != domain.RoleAdmin {
+		return nil, fmt.Errorf("%w: отметить услугу может менеджер", ErrForbidden)
 	}
 
 	order, err := s.findOrder(ctx, orderID)
@@ -612,9 +633,6 @@ func (s *OrderService) CompleteItem(
 	}
 	if order.Status != domain.OrderStatusFormed {
 		return nil, conflict("отметить услугу можно только в оформленном заказе")
-	}
-	if role == domain.RoleEngineer && !engineerAssignedToOrder(order, actorID) {
-		return nil, fmt.Errorf("%w: заказ назначен другому инженеру", ErrForbidden)
 	}
 
 	var item *domain.OrderItem
@@ -660,8 +678,8 @@ func (s *OrderService) UpdateItemPrice(
 	newPrice float64,
 	comment string,
 ) (*domain.Order, error) {
-	if role != domain.RoleEngineer && role != domain.RoleManager && role != domain.RoleAdmin {
-		return nil, fmt.Errorf("%w: менять цену может инженер, менеджер или администратор", ErrForbidden)
+	if role != domain.RoleManager && role != domain.RoleAdmin {
+		return nil, fmt.Errorf("%w: менять цену может менеджер", ErrForbidden)
 	}
 
 	order, err := s.findOrder(ctx, orderID)
@@ -670,14 +688,6 @@ func (s *OrderService) UpdateItemPrice(
 	}
 	if order.Status == domain.OrderStatusCompleted {
 		return nil, conflict("нельзя менять цену в завершённом заказе")
-	}
-	if role == domain.RoleEngineer {
-		if order.Status != domain.OrderStatusFormed {
-			return nil, conflict("менять цену можно только в заказе, который в работе")
-		}
-		if !engineerAssignedToOrder(order, actorID) {
-			return nil, fmt.Errorf("%w: заказ назначен другому инженеру", ErrForbidden)
-		}
 	}
 
 	var item *domain.OrderItem
@@ -824,8 +834,9 @@ func (s *OrderService) ConfirmPayment(
 	if err != nil {
 		return nil, err
 	}
-	if order.PaymentStatus == domain.PaymentStatusRefunded {
-		return nil, conflict("нельзя подтвердить оплату возвращённого заказа")
+	if order.PaymentStatus == domain.PaymentStatusRefunded ||
+		order.PaymentStatus == domain.PaymentStatusPartialRefunded {
+		return nil, conflict("нельзя подтвердить оплату заказа с возвратом")
 	}
 	if order.PaymentStatus == domain.PaymentStatusPaid {
 		return order, nil
@@ -842,6 +853,8 @@ func (s *OrderService) ConfirmPayment(
 
 	now := time.Now().UTC()
 	order.PaymentStatus = domain.PaymentStatusPaid
+	order.PaidAmount = order.TotalPrice
+	order.RefundedAmount = 0
 	order.PaidAt = &now
 	order.Status = domain.OrderStatusCompleted
 	history := s.history(
@@ -858,10 +871,43 @@ func (s *OrderService) ConfirmPayment(
 	return s.findOrder(ctx, order.ID)
 }
 
-// ClaimForProcessing — менеджер берёт заказ на оформление.
+// Delete удаляет заказ вместе с задачами, товарами, возвратами и историей.
 //
-// Менеджер становится ответственным за заказ (manager_id), но статус заказа
-// остаётся «Новый»: оформление — это управленческий этап, а не работа инженера.
+// Удалять может только администратор. Оплаченный заказ удалять нельзя:
+// по нему уже прошли деньги, и он должен остаться в учёте.
+func (s *OrderService) Delete(
+	ctx context.Context,
+	actorID uuid.UUID,
+	role domain.Role,
+	orderID uuid.UUID,
+) error {
+	if role != domain.RoleAdmin {
+		return fmt.Errorf("%w: удалять заказы может только администратор", ErrForbidden)
+	}
+
+	order, err := s.findOrder(ctx, orderID)
+	if err != nil {
+		return err
+	}
+	if order.PaymentStatus != domain.PaymentStatusUnpaid || order.PaidAmount > 0 {
+		return conflict("нельзя удалить оплаченный заказ")
+	}
+
+	if err := s.orders.Delete(ctx, orderID); err != nil {
+		return mapRepositoryError(err)
+	}
+	return nil
+}
+
+// ClaimForProcessing — менеджер закрепляет заказ за собой.
+//
+// Менеджер становится ответственным за заказ (manager_id). Статус при этом не
+// меняется: заказ уже создан оформленным.
+// Повторный вызов тем же менеджером идемпотентен.
+// ClaimForProcessing назначает менеджера ответственным за заказ.
+//
+// Заказ создаётся сразу оформленным, поэтому «взятие в оформление» больше не
+// меняет статус — оно только закрепляет ответственного менеджера.
 // Повторный вызов тем же менеджером идемпотентен.
 func (s *OrderService) ClaimForProcessing(
 	ctx context.Context,
@@ -877,8 +923,8 @@ func (s *OrderService) ClaimForProcessing(
 	if err != nil {
 		return nil, err
 	}
-	if order.Status != domain.OrderStatusNew {
-		return nil, conflict("заказ уже вышел из статуса «Новый»")
+	if order.Status == domain.OrderStatusCompleted {
+		return nil, conflict("нельзя взять в работу завершённый заказ")
 	}
 	if order.ManagerID != nil {
 		if *order.ManagerID == actorID {
@@ -907,6 +953,27 @@ func (s *OrderService) findOrder(ctx context.Context, orderID uuid.UUID) (*domai
 		return nil, mapRepositoryError(err)
 	}
 	return order, nil
+}
+
+// fillContactFromClient подставляет контактные данные из профиля клиента,
+// если в заказе они не указаны.
+func (s *OrderService) fillContactFromClient(ctx context.Context, order *domain.Order) error {
+	if order.ClientID == nil {
+		return nil
+	}
+	client, err := s.users.FindByID(ctx, *order.ClientID)
+	if err != nil {
+		return mapRepositoryError(err)
+	}
+	if order.ContactName == "" {
+		if name := strings.TrimSpace(client.DisplayName()); name != "" {
+			order.ContactName = name
+		}
+	}
+	if order.ContactPhone == "" {
+		order.ContactPhone = strings.TrimSpace(client.Phone)
+	}
+	return nil
 }
 
 func (s *OrderService) resolveParticipants(

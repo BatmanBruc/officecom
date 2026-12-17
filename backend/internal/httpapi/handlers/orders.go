@@ -24,6 +24,7 @@ type OrderManagementService interface {
 	List(ctx context.Context, input service.ListOrdersInput) ([]domain.Order, int64, error)
 	Get(ctx context.Context, actorID uuid.UUID, role domain.Role, orderID uuid.UUID) (*domain.Order, error)
 	Update(ctx context.Context, input service.UpdateOrderInput) (*domain.Order, error)
+	Delete(ctx context.Context, actorID uuid.UUID, role domain.Role, orderID uuid.UUID) error
 	SetStatus(
 		ctx context.Context,
 		actorID uuid.UUID,
@@ -794,6 +795,22 @@ func (h *OrderManagementHandler) ConfirmPayment(c *gin.Context) {
 	response.JSON(c, http.StatusOK, order)
 }
 
+// Delete — DELETE /orders/:orderID.
+func (h *OrderManagementHandler) Delete(c *gin.Context) {
+	if h.unavailable(c) {
+		return
+	}
+	claims, orderID, ok := h.actorAndOrder(c)
+	if !ok {
+		return
+	}
+	if err := h.orders.Delete(c.Request.Context(), claims.UserID, claims.Role, orderID); err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
 // Public — GET /public/orders/:token.
 func (h *OrderManagementHandler) Public(c *gin.Context) {
 	if h.unavailable(c) {
@@ -806,11 +823,6 @@ func (h *OrderManagementHandler) Public(c *gin.Context) {
 		return
 	}
 	response.JSON(c, http.StatusOK, order)
-}
-
-// PayOrder — клиент инициирует онлайн-оплату.
-func PayOrder(c *gin.Context) {
-	notImplementedAction(c, "оплатить заказ")
 }
 
 func (h *OrderManagementHandler) unavailable(c *gin.Context) bool {

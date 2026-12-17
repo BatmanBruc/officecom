@@ -89,6 +89,7 @@ type TaskManagement struct {
 	clientEquipment repository.ClientEquipmentRepository
 	taskTypes       repository.TaskTypeRepository
 	returns         repository.ReturnRepository
+	events          repository.TaskEventRepository
 }
 
 // NewTaskService создаёт сервис задач.
@@ -113,6 +114,12 @@ func (s *TaskManagement) WithReturns(returns repository.ReturnRepository) *TaskM
 	return s
 }
 
+// WithEvents подключает журнал событий задачи.
+func (s *TaskManagement) WithEvents(events repository.TaskEventRepository) *TaskManagement {
+	s.events = events
+	return s
+}
+
 // Create создаёт задачу строго по шаблону типа задачи.
 func (s *TaskManagement) Create(ctx context.Context, input CreateTaskInput) (*domain.Task, error) {
 	order, err := s.orders.FindByID(ctx, input.OrderID)
@@ -132,7 +139,7 @@ func (s *TaskManagement) Create(ctx context.Context, input CreateTaskInput) (*do
 			name = item.EquipmentBarcode
 		}
 		if err := s.orders.AddEquipment(ctx, &domain.OrderEquipment{
-			OrderID: task.OrderID,
+			OrderID: order.ID,
 			Name:    name,
 			Barcode: item.EquipmentBarcode,
 		}); err != nil {
@@ -140,12 +147,12 @@ func (s *TaskManagement) Create(ctx context.Context, input CreateTaskInput) (*do
 		}
 	}
 	if err := s.recordTaskEvent(
-		ctx, task.OrderID, input.ActorID, "task_added",
+		ctx, order.ID, input.ActorID, "task_added",
 		fmt.Sprintf("Добавлена задача «%s»", task.TaskTypeName),
 	); err != nil {
 		return nil, err
 	}
-	if err := syncOrderWorkStatus(ctx, s.orders, task.OrderID, input.ActorID); err != nil {
+	if err := syncOrderWorkStatus(ctx, s.orders, order.ID, input.ActorID); err != nil {
 		return nil, err
 	}
 	return s.tasks.FindByID(ctx, task.ID)
@@ -191,7 +198,7 @@ func (s *TaskManagement) Build(
 
 	task := &domain.Task{
 		ID:            uuid.New(),
-		OrderID:       order.ID,
+		OrderID:       &order.ID,
 		TaskTypeID:    &taskType.ID,
 		TaskTypeName:  taskType.Name,
 		EngineerID:    input.EngineerID,
@@ -214,7 +221,8 @@ func (s *TaskManagement) List(
 ) ([]domain.Task, int64, error) {
 	switch role {
 	case domain.RoleEngineer:
-		filter.EngineerID = &actorID
+		filter.EngineerID = nil
+		filter.VisibleToEngineer = &actorID
 	case domain.RoleManager, domain.RoleAdmin:
 	default:
 		return nil, 0, fmt.Errorf("%w: просмотр задач недоступен", ErrForbidden)
@@ -238,7 +246,31 @@ func (s *TaskManagement) Get(
 		return nil, mapRepositoryError(err)
 	}
 	if err := ensureTaskAccess(task, actorID, role); err != nil {
+		if role != domain.RoleEngineer || task.EngineerID != nil || task.OrderID == nil || task.ExternalID != "" {
+			return nil, err
+		}
+		order, orderErr := s.orders.FindByID(ctx, *task.OrderID)
+		if orderErr != nil {
+			return nil, mapRepositoryError(orderErr)
+		}
+		if order.Status != domain.OrderStatusFormed || order.ExternalID != "" {
+			return nil, err
+		}
+	}
+	return task, nil
+}
+
+// Claim lets an active engineer take an available task without competency checks.
+func (s *TaskManagement) Claim(ctx context.Context, actorID uuid.UUID, role domain.Role, taskID uuid.UUID) (*domain.Task, error) {
+	if role != domain.RoleEngineer {
+		return nil, fmt.Errorf("%w: взять задачу может только инженер", ErrForbidden)
+	}
+	if err := s.ensureEngineer(ctx, actorID); err != nil {
 		return nil, err
+	}
+	task, err := s.tasks.Claim(ctx, taskID, actorID)
+	if err != nil {
+		return nil, mapRepositoryError(err)
 	}
 	return task, nil
 }
@@ -252,12 +284,19 @@ func (s *TaskManagement) Update(ctx context.Context, input UpdateTaskInput) (*do
 	if err := ensureTaskAccess(task, input.ActorID, input.ActorRole); err != nil {
 		return nil, err
 	}
-	order, err := s.orders.FindByID(ctx, task.OrderID)
-	if err != nil {
-		return nil, mapRepositoryError(err)
+	var order *domain.Order
+	if task.OrderID != nil {
+		order, err = s.orders.FindByID(ctx, *task.OrderID)
+		if err != nil {
+			return nil, mapRepositoryError(err)
+		}
+	}
+	// Импортированные задачи живут без заказа и доступны только для просмотра.
+	if order == nil {
+		return nil, conflict("импортированная задача доступна только для просмотра")
 	}
 	if order.Status == domain.OrderStatusCompleted {
-		hasOpenReturn := len(task.Returns) > 0 && !task.Returns[0].Final
+		hasOpenReturn := hasOpenTaskReturn(task)
 		statusChangeAllowed := input.Status != nil &&
 			(*input.Status == domain.TaskStatusReturned || hasOpenReturn)
 		assigningReturned := task.Status == domain.TaskStatusReturned &&
@@ -365,8 +404,11 @@ func (s *TaskManagement) Update(ctx context.Context, input UpdateTaskInput) (*do
 	}
 	returning := input.Status != nil && *input.Status == domain.TaskStatusReturned
 	if returning {
+		if order == nil {
+			return nil, conflict("возврат доступен только для задач заказа")
+		}
 		if order.Status != domain.OrderStatusCompleted ||
-			order.PaymentStatus != domain.PaymentStatusPaid {
+			!returnablePaymentStatus(order.PaymentStatus) {
 			return nil, conflict(
 				"возврат задачи доступен только после оплаты и завершения заказа",
 			)
@@ -406,11 +448,20 @@ func (s *TaskManagement) Update(ctx context.Context, input UpdateTaskInput) (*do
 	}
 
 	now := time.Now().UTC()
+	if task.Status == domain.TaskStatusInProgress && task.WorkStartedAt == nil {
+		task.WorkStartedAt = &now
+	}
 	if task.Status == domain.TaskStatusDone {
 		if strings.TrimSpace(task.WorkDone) == "" {
 			return nil, invalid("для завершения задачи заполните, что сделано")
 		}
 		task.CompletedAt = &now
+		if task.WorkStartedAt == nil {
+			task.WorkStartedAt = &now
+		}
+		if task.RefillStartedAt != nil && task.RefillFinishedAt == nil {
+			task.RefillFinishedAt = &now
+		}
 	} else {
 		task.CompletedAt = nil
 	}
@@ -452,6 +503,7 @@ func (s *TaskManagement) Update(ctx context.Context, input UpdateTaskInput) (*do
 			return nil, invalid("сумма возврата не может превышать стоимость задачи")
 		}
 		latest, err := s.returns.FindLatestByTask(ctx, task.ID)
+		createdReturn := false
 		switch {
 		case err == nil && !latest.Final:
 			latest.Reason = returnReason
@@ -464,7 +516,7 @@ func (s *TaskManagement) Update(ctx context.Context, input UpdateTaskInput) (*do
 			return nil, mapRepositoryError(err)
 		default:
 			item := &domain.OrderReturn{
-				OrderID:     task.OrderID,
+				OrderID:     *task.OrderID,
 				TargetType:  domain.ReturnTargetTask,
 				TaskID:      &task.ID,
 				Reason:      returnReason,
@@ -475,13 +527,35 @@ func (s *TaskManagement) Update(ctx context.Context, input UpdateTaskInput) (*do
 			if err := s.returns.Create(ctx, item); err != nil {
 				return nil, mapRepositoryError(err)
 			}
+			createdReturn = true
 		}
-		if err := s.orders.RecalculateTotal(ctx, task.OrderID); err != nil {
+		if err := s.orders.RecalculateTotal(ctx, *task.OrderID); err != nil {
 			return nil, mapRepositoryError(err)
 		}
+		eventType := "return_updated"
+		action := "Изменён возврат задачи"
+		if createdReturn {
+			eventType = "return_created"
+			action = "Оформлен возврат задачи"
+		}
+		if refundFinal {
+			eventType = "return_finalized"
+			action = "Оформлен окончательный возврат задачи"
+		}
+		if err := s.recordTaskEvent(
+			ctx, *task.OrderID, input.ActorID, eventType,
+			fmt.Sprintf(
+				"%s «%s» на сумму %.2f %s",
+				action, task.TaskTypeName, refundAmount, order.Currency,
+			),
+		); err != nil {
+			return nil, err
+		}
 	}
-	if err := syncOrderWorkStatus(ctx, s.orders, task.OrderID, input.ActorID); err != nil {
-		return nil, err
+	if order != nil {
+		if err := syncOrderWorkStatus(ctx, s.orders, order.ID, input.ActorID); err != nil {
+			return nil, err
+		}
 	}
 	return s.tasks.FindByID(ctx, task.ID)
 }
@@ -526,7 +600,10 @@ func (s *TaskManagement) FinalizeTaskReturn(
 	if err := s.tasks.AddStatusHistory(ctx, history); err != nil {
 		return mapRepositoryError(err)
 	}
-	return syncOrderWorkStatus(ctx, s.orders, task.OrderID, actorID)
+	if task.OrderID == nil {
+		return nil
+	}
+	return syncOrderWorkStatus(ctx, s.orders, *task.OrderID, actorID)
 }
 
 // UpdateComposition меняет услуги и/или товары задачи в рамках шаблона.
@@ -544,11 +621,17 @@ func (s *TaskManagement) UpdateComposition(
 	if err := ensureTaskAccess(task, input.ActorID, input.ActorRole); err != nil {
 		return nil, err
 	}
-	order, err := s.orders.FindByID(ctx, task.OrderID)
-	if err != nil {
-		return nil, mapRepositoryError(err)
+	var order *domain.Order
+	if task.OrderID != nil {
+		order, err = s.orders.FindByID(ctx, *task.OrderID)
+		if err != nil {
+			return nil, mapRepositoryError(err)
+		}
 	}
-	if order.Status == domain.OrderStatusCompleted {
+	if order == nil {
+		return nil, conflict("импортированная задача доступна только для просмотра")
+	}
+	if order.Status == domain.OrderStatusCompleted && !hasOpenTaskReturn(task) {
 		return nil, conflict("нельзя изменять задачу завершённого заказа")
 	}
 	if task.Status == domain.TaskStatusDone || task.Status == domain.TaskStatusReturned {
@@ -573,12 +656,16 @@ func (s *TaskManagement) UpdateComposition(
 		task.Services = services
 		servicesChanged = true
 	}
+	productsChanged := false
+	var oldProducts []domain.TaskProductItem
 	if input.Products != nil {
 		products, err := s.buildProducts(ctx, taskType, *input.Products)
 		if err != nil {
 			return nil, err
 		}
+		oldProducts = task.Products
 		task.Products = products
+		productsChanged = true
 	}
 
 	if err := s.tasks.Update(ctx, task); err != nil {
@@ -589,11 +676,16 @@ func (s *TaskManagement) UpdateComposition(
 			return nil, err
 		}
 	}
-	if err := s.recordTaskEvent(
-		ctx, task.OrderID, input.ActorID, "task_updated",
-		fmt.Sprintf("Изменена задача «%s»", task.TaskTypeName),
-	); err != nil {
-		return nil, err
+	if productsChanged {
+		s.recordProductChanges(ctx, task.ID, input.ActorID, oldProducts, task.Products)
+	}
+	if order != nil {
+		if err := s.recordTaskEvent(
+			ctx, order.ID, input.ActorID, "task_updated",
+			fmt.Sprintf("Изменена задача «%s»", task.TaskTypeName),
+		); err != nil {
+			return nil, err
+		}
 	}
 	return s.tasks.FindByID(ctx, task.ID)
 }
@@ -671,11 +763,17 @@ func (s *TaskManagement) ChangeService(
 	if err := ensureTaskAccess(task, input.ActorID, input.ActorRole); err != nil {
 		return nil, err
 	}
-	order, err := s.orders.FindByID(ctx, task.OrderID)
-	if err != nil {
-		return nil, mapRepositoryError(err)
+	var order *domain.Order
+	if task.OrderID != nil {
+		order, err = s.orders.FindByID(ctx, *task.OrderID)
+		if err != nil {
+			return nil, mapRepositoryError(err)
+		}
 	}
-	if order.Status == domain.OrderStatusCompleted {
+	if order == nil {
+		return nil, conflict("импортированная задача доступна только для просмотра")
+	}
+	if order.Status == domain.OrderStatusCompleted && !hasOpenTaskReturn(task) {
 		return nil, conflict("нельзя менять услугу в задаче завершённого заказа")
 	}
 	if task.Status == domain.TaskStatusDone || task.Status == domain.TaskStatusReturned {
@@ -811,23 +909,33 @@ func (s *TaskManagement) Delete(
 	if err != nil {
 		return mapRepositoryError(err)
 	}
-	order, err := s.orders.FindByID(ctx, task.OrderID)
-	if err != nil {
-		return mapRepositoryError(err)
+	var order *domain.Order
+	if task.OrderID != nil {
+		order, err = s.orders.FindByID(ctx, *task.OrderID)
+		if err != nil {
+			return mapRepositoryError(err)
+		}
+		if order.Status == domain.OrderStatusCompleted {
+			return conflict("нельзя удалять задачи завершённого заказа")
+		}
 	}
-	if order.Status == domain.OrderStatusCompleted {
-		return conflict("нельзя удалять задачи завершённого заказа")
+	// Импортированные задачи приходят из внешней системы — их не удаляем.
+	if order == nil {
+		return conflict("импортированная задача доступна только для просмотра")
 	}
 	if err := s.tasks.Delete(ctx, taskID); err != nil {
 		return mapRepositoryError(err)
 	}
-	if err := s.recordTaskEvent(
-		ctx, task.OrderID, actorID, "task_removed",
-		fmt.Sprintf("Удалена задача «%s»", task.TaskTypeName),
-	); err != nil {
-		return err
+	if order != nil {
+		if err := s.recordTaskEvent(
+			ctx, order.ID, actorID, "task_removed",
+			fmt.Sprintf("Удалена задача «%s»", task.TaskTypeName),
+		); err != nil {
+			return err
+		}
+		return syncOrderWorkStatus(ctx, s.orders, order.ID, actorID)
 	}
-	return syncOrderWorkStatus(ctx, s.orders, task.OrderID, actorID)
+	return nil
 }
 
 func (s *TaskManagement) recordTaskEvent(
@@ -1055,6 +1163,13 @@ func (s *TaskManagement) ensureEngineer(ctx context.Context, engineerID uuid.UUI
 		return invalid("пользователь не является активным инженером")
 	}
 	return nil
+}
+
+func hasOpenTaskReturn(task *domain.Task) bool {
+	if task == nil || len(task.Returns) == 0 {
+		return false
+	}
+	return !task.Returns[0].Final
 }
 
 func ensureTaskAccess(task *domain.Task, actorID uuid.UUID, role domain.Role) error {

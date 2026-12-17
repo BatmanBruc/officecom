@@ -243,6 +243,145 @@ func TestRemovedOrderActionsReturnNotFound(t *testing.T) {
 	}
 }
 
+func TestEngineerCannotMutateOrder(t *testing.T) {
+	tests := []struct {
+		name   string
+		method string
+		path   string
+	}{
+		{"update order", http.MethodPatch, "/api/v1/orders/123"},
+		{"create task", http.MethodPost, "/api/v1/orders/123/tasks"},
+		{"claim order", http.MethodPost, "/api/v1/orders/123/claim"},
+		{"set status", http.MethodPost, "/api/v1/orders/123/status"},
+		{"assign order", http.MethodPost, "/api/v1/orders/123/assign"},
+		{"complete item", http.MethodPost, "/api/v1/orders/123/items/456/complete"},
+		{"update item price", http.MethodPatch, "/api/v1/orders/123/items/456/price"},
+		{"add product", http.MethodPost, "/api/v1/orders/123/products"},
+		{"remove product", http.MethodDelete, "/api/v1/orders/123/products/456"},
+		{"confirm payment", http.MethodPost, "/api/v1/orders/123/confirm-payment"},
+		{"create return", http.MethodPost, "/api/v1/orders/123/returns"},
+		{"delete order", http.MethodDelete, "/api/v1/orders/123"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := performRequest(t, tt.method, tt.path, tokenFor(t, domain.RoleEngineer))
+			if rec.Code != http.StatusForbidden {
+				t.Fatalf("status = %d, want %d", rec.Code, http.StatusForbidden)
+			}
+		})
+	}
+}
+
+func TestEngineerCanViewOrderAndClaimTask(t *testing.T) {
+	orderRec := performRequest(
+		t,
+		http.MethodGet,
+		"/api/v1/orders/123",
+		tokenFor(t, domain.RoleEngineer),
+	)
+	if orderRec.Code != http.StatusNotImplemented {
+		t.Fatalf("order status = %d, want %d", orderRec.Code, http.StatusNotImplemented)
+	}
+
+	claimRec := performRequest(
+		t,
+		http.MethodPost,
+		"/api/v1/tasks/123/claim",
+		tokenFor(t, domain.RoleEngineer),
+	)
+	if claimRec.Code != http.StatusNotImplemented {
+		t.Fatalf("claim status = %d, want %d", claimRec.Code, http.StatusNotImplemented)
+	}
+
+	managerClaimRec := performRequest(
+		t,
+		http.MethodPost,
+		"/api/v1/tasks/123/claim",
+		tokenFor(t, domain.RoleManager),
+	)
+	if managerClaimRec.Code != http.StatusForbidden {
+		t.Fatalf("manager claim status = %d, want %d", managerClaimRec.Code, http.StatusForbidden)
+	}
+}
+
+func TestOrderDeletionIsAdminOnly(t *testing.T) {
+	managerRec := performRequest(
+		t,
+		http.MethodDelete,
+		"/api/v1/orders/123",
+		tokenFor(t, domain.RoleManager),
+	)
+	if managerRec.Code != http.StatusForbidden {
+		t.Fatalf("manager status = %d, want %d", managerRec.Code, http.StatusForbidden)
+	}
+
+	adminRec := performRequest(
+		t,
+		http.MethodDelete,
+		"/api/v1/orders/123",
+		tokenFor(t, domain.RoleAdmin),
+	)
+	if adminRec.Code != http.StatusNotImplemented {
+		t.Fatalf("admin status = %d, want %d", adminRec.Code, http.StatusNotImplemented)
+	}
+}
+
+func TestTaskDeletionIsManagerOrAdminOnly(t *testing.T) {
+	for _, role := range []domain.Role{domain.RoleEngineer, domain.RoleClient} {
+		rec := performRequest(t, http.MethodDelete, "/api/v1/tasks/123", tokenFor(t, role))
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("role %s status = %d, want %d", role, rec.Code, http.StatusForbidden)
+		}
+	}
+	for _, role := range []domain.Role{domain.RoleManager, domain.RoleAdmin} {
+		rec := performRequest(t, http.MethodDelete, "/api/v1/tasks/123", tokenFor(t, role))
+		if rec.Code != http.StatusNotImplemented {
+			t.Fatalf("role %s status = %d, want %d", role, rec.Code, http.StatusNotImplemented)
+		}
+	}
+}
+
+func TestOnlinePaymentRouteRemoved(t *testing.T) {
+	rec := performRequest(
+		t,
+		http.MethodPost,
+		"/api/v1/orders/123/payment",
+		tokenFor(t, domain.RoleClient),
+	)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusNotFound)
+	}
+}
+
+func TestTaskScanRoutePermissions(t *testing.T) {
+	for _, role := range []domain.Role{
+		domain.RoleEngineer,
+		domain.RoleManager,
+		domain.RoleAdmin,
+	} {
+		rec := performRequest(
+			t,
+			http.MethodPost,
+			"/api/v1/tasks/123/scan",
+			tokenFor(t, role),
+		)
+		if rec.Code != http.StatusNotImplemented {
+			t.Fatalf("role %s status = %d, want %d", role, rec.Code, http.StatusNotImplemented)
+		}
+	}
+
+	rec := performRequest(
+		t,
+		http.MethodPost,
+		"/api/v1/tasks/123/scan",
+		tokenFor(t, domain.RoleClient),
+	)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("client status = %d, want %d", rec.Code, http.StatusForbidden)
+	}
+}
+
 func TestManagerCanSetOrderStatus(t *testing.T) {
 	rec := performRequest(
 		t,

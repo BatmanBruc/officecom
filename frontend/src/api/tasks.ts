@@ -1,4 +1,11 @@
-import type { OrderTask, OrderTaskPayload, Paginated, TaskStatus } from '@/types'
+import type {
+  OrderTask,
+  OrderTaskPayload,
+  Paginated,
+  TaskHistoryItem,
+  TaskScanResult,
+  TaskStatus,
+} from '@/types'
 import { http } from './client'
 
 export interface TaskListParams {
@@ -25,6 +32,21 @@ export const tasksApi = {
   async create(orderId: string, payload: OrderTaskPayload): Promise<OrderTask> {
     const { data } = await http.post<OrderTask>(`/orders/${orderId}/tasks`, payload)
     return data
+  },
+
+  async claim(id: string): Promise<OrderTask> {
+    const { data } = await http.post<OrderTask>(`/tasks/${id}/claim`)
+    return data
+  },
+
+  async scan(id: string, barcode: string): Promise<TaskScanResult> {
+    const { data } = await http.post<TaskScanResult>(`/tasks/${id}/scan`, { barcode })
+    return data
+  },
+
+  async events(id: string): Promise<TaskHistoryItem[]> {
+    const { data } = await http.get<{ items: TaskHistoryItem[] }>(`/tasks/${id}/events`)
+    return data.items
   },
 
   async update(
@@ -55,5 +77,9 @@ export const tasksApi = {
   ): Promise<OrderTask> {
     const { data } = await http.patch<OrderTask>(`/tasks/${id}/composition`, payload)
     return data
+  },
+
+  async remove(id: string): Promise<void> {
+    await http.delete(`/tasks/${id}`)
   },
 }

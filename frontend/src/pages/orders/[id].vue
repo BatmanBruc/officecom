@@ -7,6 +7,7 @@ definePage({
 
 import { computed, onMounted, ref, watch } from 'vue'
 import { message } from 'antdv-next'
+import { useRoute, useRouter } from 'vue-router'
 
 import { ordersApi } from '@/api/orders'
 import { clientEquipmentApi } from '@/api/clientEquipment'
@@ -40,6 +41,7 @@ import {
 import { useAuthStore } from '@/stores/auth'
 import type {
   Order,
+  EquipmentItem,
   OrderItem,
   OrderReturn,
   OrderStatus,
@@ -57,6 +59,8 @@ import { formatDate, formatDateTime, formatPersonName, formatPrice, shortId } fr
 
 const props = defineProps<{ id: string }>()
 const auth = useAuthStore()
+const route = useRoute()
+const router = useRouter()
 
 const order = ref<Order | null>(null)
 const clients = ref<User[]>([])
@@ -87,6 +91,13 @@ const productQuantity = ref(1)
 const productSaving = ref(false)
 const productError = ref('')
 
+const showEquipmentModal = ref(false)
+const saleEquipment = ref<EquipmentItem[]>([])
+const selectedEquipmentId = ref('')
+const equipmentLoading = ref(false)
+const equipmentSaving = ref(false)
+const equipmentError = ref('')
+
 const showReturnModal = ref(false)
 const returnProductId = ref('')
 const returnProductName = ref('')
@@ -97,6 +108,8 @@ const returnSaving = ref(false)
 const returnError = ref('')
 const finalizingReturnId = ref('')
 
+const showTaskDetailsModal = ref(false)
+const detailsTask = ref<OrderTask | null>(null)
 const showTaskReturnModal = ref(false)
 const returnTask = ref<OrderTask | null>(null)
 const taskReturnReason = ref('')
@@ -104,7 +117,6 @@ const taskReturnAmount = ref<number | null>(null)
 const taskReturnFinal = ref(false)
 const taskReturnSaving = ref(false)
 const taskReturnError = ref('')
-const returningTaskId = ref('')
 
 const showTaskStatusModal = ref(false)
 const taskStatusTask = ref<OrderTask | null>(null)
@@ -177,6 +189,9 @@ const EVENT_LABELS: Record<string, string> = {
   task_removed: 'Удалена задача',
   task_updated: 'Изменена задача',
   payment_confirmed: 'Оплата подтверждена',
+  return_created: 'Оформлен возврат',
+  return_updated: 'Изменён возврат',
+  return_finalized: 'Возврат окончательный',
   external_status: 'Статус из внешней системы',
 }
 
@@ -192,10 +207,22 @@ const STATUS_TIMELINE_COLORS: Record<OrderStatus, string> = {
 }
 
 const canManage = computed(() => auth.role === 'manager' || auth.role === 'admin')
-const isEngineer = computed(() => auth.role === 'engineer')
+const isAdmin = computed(() => auth.role === 'admin')
 const isClient = computed(() => auth.role === 'client')
+const isEngineer = computed(() => auth.role === 'engineer')
+const canDeleteOrder = computed(() => {
+  if (!isAdmin.value || !order.value) return false
+  return order.value.payment_status === 'unpaid' && order.value.paid_amount === 0
+})
 const orderPaidAndCompleted = computed(
-  () => order.value?.status === 'completed' && order.value?.payment_status === 'paid',
+  () =>
+    order.value?.status === 'completed' &&
+    (order.value?.payment_status === 'paid' ||
+      order.value?.payment_status === 'partial_refunded'),
+)
+const detailsTaskReturns = computed(
+  () =>
+    order.value?.returns?.filter((item) => item.task_id === detailsTask.value?.id) ?? [],
 )
 const editFulfillmentOptions = (Object.keys(FULFILLMENT_LABELS) as FulfillmentType[]).map(
   (value) => ({ value, label: FULFILLMENT_LABELS[value] }),
@@ -219,13 +246,8 @@ const hasNonFinalTaskReturn = computed(() =>
     (item) => item.target_type === 'task' && !item.final,
   ),
 )
-const isAssignedEngineer = computed(
-  () => order.value?.engineer?.id === auth.user?.id,
-)
 const canMarkItems = computed(
-  () =>
-    order.value?.status === 'formed' &&
-    (canManage.value || (isEngineer.value && isAssignedEngineer.value)),
+  () => order.value?.status === 'formed' && canManage.value,
 )
 const progressTasks = computed(() => order.value?.tasks ?? [])
 const allTasksDone = computed(() => {
@@ -242,9 +264,6 @@ const allTasksDone = computed(() => {
 })
 const visibleStatusOptions = computed(() => {
   if (!order.value) return []
-  if (order.value.status === 'new') {
-    return ORDER_STATUS_OPTIONS.filter((option) => option.value === 'formed')
-  }
   if (order.value.status === 'formed' && allTasksDone.value) {
     return ORDER_STATUS_OPTIONS.filter((option) => option.value === 'ready')
   }
@@ -325,9 +344,7 @@ interface EditOrderForm {
 }
 
 const canAddProducts = computed(
-  () =>
-    order.value?.status !== 'completed' &&
-    (canManage.value || (isEngineer.value && isAssignedEngineer.value)),
+  () => canManage.value && order.value?.status !== 'completed',
 )
 async function load(): Promise<void> {
   loading.value = true
@@ -367,8 +384,15 @@ const productOptions = computed(() =>
   })),
 )
 
+const equipmentSaleOptions = computed(() =>
+  saleEquipment.value.map((item) => ({
+    value: String(item.id),
+    label: `${item.name}${item.barcode ? ` · ${item.barcode}` : ''} · ${formatPrice(item.sale_price)}`,
+  })),
+)
+
 async function loadProducts(): Promise<void> {
-  if (!canManage.value && !isEngineer.value) return
+  if (!canManage.value) return
   try {
     const data = await productsApi.list({ limit: 100 })
     products.value = data.items
@@ -512,7 +536,9 @@ function openEditTask(key: string): void {
   editingTask.value = task
   editTaskPayload.value = {
     task_type_id: task.task_type_id,
-    equipment_ids: task.equipment.map((item) => item.client_equipment_id),
+    equipment_ids: task.equipment
+      .map((item) => item.client_equipment_id)
+      .filter((id): id is number => id != null),
     service_selections: task.services
       .filter((item) => item.task_type_service_id)
       .map((item) => ({
@@ -578,6 +604,45 @@ function openProductModal(): void {
   productError.value = ''
   showProductModal.value = true
   if (products.value.length === 0) void loadProducts()
+}
+
+async function openEquipmentModal(): Promise<void> {
+  selectedEquipmentId.value = ''
+  equipmentError.value = ''
+  showEquipmentModal.value = true
+  equipmentLoading.value = true
+  try {
+    const data = await equipmentApi.list({ limit: 100 })
+    saleEquipment.value = data.items.filter(
+      (item) => item.owner_type === 'company' && item.sale_price > 0,
+    )
+  } catch (caught) {
+    saleEquipment.value = []
+    equipmentError.value = errorText(caught, 'Не удалось загрузить оборудование')
+  } finally {
+    equipmentLoading.value = false
+  }
+}
+
+async function saveEquipment(): Promise<void> {
+  if (!order.value || !selectedEquipmentId.value) {
+    equipmentError.value = 'Выберите оборудование'
+    return
+  }
+  equipmentSaving.value = true
+  equipmentError.value = ''
+  try {
+    order.value = await ordersApi.addEquipment(
+      order.value.id,
+      Number(selectedEquipmentId.value),
+    )
+    showEquipmentModal.value = false
+    message.success('Оборудование добавлено')
+  } catch (caught) {
+    equipmentError.value = errorText(caught, 'Не удалось добавить оборудование')
+  } finally {
+    equipmentSaving.value = false
+  }
 }
 
 async function saveProduct(): Promise<void> {
@@ -681,22 +746,17 @@ useBarcodeContext({
 })
 
 useBarcodeContext({
-  id: 'order-detail.task-equipment-return',
+  id: 'order-detail.task-details',
   routes: ['order-detail'],
   priority: 80,
-  isActive: () => Boolean(order.value) && !showTaskReturnModal.value && !showReturnModal.value,
+  isActive: () =>
+    Boolean(order.value) &&
+    !showTaskDetailsModal.value &&
+    !showTaskReturnModal.value &&
+    !showReturnModal.value,
   handle: (code) => {
-    const task = findTaskByEquipmentBarcode(code)
-    if (!task) return false
-    if (task.status !== 'done') {
-      message.info('В заказе уже есть задача по этому оборудованию')
-      return true
-    }
-    if (!orderPaidAndCompleted.value) {
-      message.info('Возврат доступен только после оплаты и завершения заказа')
-      return true
-    }
-    openTaskReturn(task)
+    if (!code.startsWith('24')) return false
+    void openTaskByEquipmentCode(code)
     return true
   },
 })
@@ -787,6 +847,34 @@ function taskValue(task: OrderTask): number {
   )
 }
 
+function openTaskDetails(task: OrderTask, syncQuery = true): void {
+  detailsTask.value = task
+  showTaskDetailsModal.value = true
+  // Ссылка на задачу живёт в query: «Назад» закрывает окно, а не уводит со страницы.
+  if (syncQuery && route.query.task !== task.id) {
+    // push, а не replace: шаг назад должен вернуть к заказу без окна.
+    void router.push({ query: { ...route.query, task: task.id } })
+  }
+}
+
+function closeTaskDetails(): void {
+  showTaskDetailsModal.value = false
+  detailsTask.value = null
+  if (route.query.task) {
+    // replace, чтобы закрытие окна не добавляло ещё одну запись в историю.
+    const query = { ...route.query }
+    delete query.task
+    void router.replace({ query })
+  }
+}
+
+function openTaskReturnFromDetails(): void {
+  if (!detailsTask.value) return
+  const task = detailsTask.value
+  closeTaskDetails()
+  openTaskReturn(task)
+}
+
 function openTaskReturn(task: OrderTask): void {
   if (!canManage.value) {
     message.error('Оформлять возврат может менеджер или администратор')
@@ -846,16 +934,10 @@ const TASK_STATUS_ACTIONS: Record<TaskStatus, TaskStatus[]> = {
   returned: ['in_progress'],
 }
 
-function canChangeTaskStatus(task: OrderTask): boolean {
-  if (canManage.value) return true
-  return isEngineer.value && task.engineer_id === auth.user?.id
-}
-
 function taskStatusActions(task: OrderTask): TaskStatus[] {
-  if (!canChangeTaskStatus(task)) return []
+  if (!canManage.value) return []
   return (TASK_STATUS_ACTIONS[task.status] ?? []).filter((target) => {
     if (target === 'in_progress' && !task.engineer_id) return false
-    if (!canManage.value && (target === 'refused' || target === 'returned')) return false
     if (task.status === 'returned' && target === 'in_progress' && task.returns?.[0]?.final) {
       return false
     }
@@ -881,26 +963,7 @@ function openTaskStatusModal(task: OrderTask, target: TaskStatus): void {
 }
 
 function handleTaskStatusAction(task: OrderTask, target: TaskStatus): void {
-  if (target === 'in_progress') {
-    void takeTaskInWork(task)
-    return
-  }
   openTaskStatusModal(task, target)
-}
-
-async function takeTaskInWork(task: OrderTask): Promise<void> {
-  returningTaskId.value = task.id
-  try {
-    await tasksApi.update(task.id, { status: 'in_progress' })
-    await load()
-    message.success(
-      task.status === 'returned' ? 'Задача возвращена в работу' : 'Задача взята в работу',
-    )
-  } catch (caught) {
-    message.error(errorText(caught, 'Не удалось изменить статус задачи'))
-  } finally {
-    returningTaskId.value = ''
-  }
 }
 
 async function saveTaskStatus(): Promise<void> {
@@ -947,13 +1010,69 @@ function findTaskByEquipmentBarcode(code: string): OrderTask | undefined {
   )
 }
 
-onMounted(() => {
-  void load()
+async function findTaskByEquipmentCode(code: string): Promise<OrderTask | undefined> {
+  const direct = findTaskByEquipmentBarcode(code)
+  if (direct) return direct
+  try {
+    const links = await clientEquipmentApi.list({ search: code, limit: 10 })
+    const linkIDs = new Set(
+      links.items
+        .filter((item) => item.barcode === code || item.equipment?.barcode === code)
+        .map((item) => item.id),
+    )
+    if (linkIDs.size === 0) return undefined
+    return order.value?.tasks?.find((task) =>
+      task.equipment.some(
+        (item) =>
+          item.client_equipment_id != null && linkIDs.has(item.client_equipment_id),
+      ),
+    )
+  } catch {
+    return undefined
+  }
+}
+
+async function openTaskByEquipmentCode(code: string): Promise<void> {
+  const task = await findTaskByEquipmentCode(code)
+  if (task) {
+    openTaskDetails(task)
+    return
+  }
+  await addEquipmentProductByBarcode(code)
+}
+
+function openTaskFromQuery(): void {
+  const raw = route.query.task
+  const taskId = Array.isArray(raw) ? raw[0] : raw
+  if (!taskId) return
+  const task = order.value?.tasks?.find((item) => item.id === taskId)
+  if (task) {
+    // Query уже содержит задачу — второй записи в истории не создаём.
+    openTaskDetails(task, false)
+  }
+}
+
+onMounted(async () => {
+  await load()
+  openTaskFromQuery()
   void loadEngineers()
   void loadServices()
   void loadProducts()
   void loadTaskTypes()
 })
+
+watch(
+  () => route.query.task,
+  (next) => {
+    if (!next) {
+      // «Назад» убрал задачу из query — закрываем окно, не трогая URL.
+      showTaskDetailsModal.value = false
+      detailsTask.value = null
+      return
+    }
+    if (order.value) openTaskFromQuery()
+  },
+)
 
 async function runAction(action: () => Promise<Order>): Promise<void> {
   if (!order.value) return
@@ -979,11 +1098,6 @@ function openStatusModal(): void {
   statusComment.value = ''
   statusError.value = ''
   showStatusModal.value = true
-}
-
-function formOrder(): void {
-  if (!order.value) return
-  void runAction(() => ordersApi.setStatus(order.value!.id, 'formed'))
 }
 
 async function saveStatus(): Promise<void> {
@@ -1069,6 +1183,43 @@ async function saveItemCompletion(): Promise<void> {
 function confirmPayment(): void {
   if (!order.value) return
   void runAction(() => ordersApi.confirmPayment(order.value!.id))
+}
+
+const orderDeleting = ref(false)
+
+async function deleteOrder(): Promise<void> {
+  if (!order.value) return
+  const number = order.value.number || order.value.external_id || shortId(order.value.id)
+  if (!window.confirm(`Удалить заказ #${number} вместе с задачами и историей? Действие необратимо.`)) {
+    return
+  }
+  orderDeleting.value = true
+  try {
+    await ordersApi.remove(order.value.id)
+    message.success('Заказ удалён')
+    await router.push('/orders')
+  } catch (caught) {
+    error.value = errorText(caught, 'Не удалось удалить заказ')
+  } finally {
+    orderDeleting.value = false
+  }
+}
+
+const taskDeleting = ref('')
+
+async function deleteTask(task: OrderTask): Promise<void> {
+  const name = task.task_type_name || 'задачу'
+  if (!window.confirm(`Удалить «${name}» из заказа? Действие необратимо.`)) return
+  taskDeleting.value = task.id
+  try {
+    await tasksApi.remove(task.id)
+    message.success('Задача удалена')
+    await load()
+  } catch (caught) {
+    message.error(errorText(caught, 'Не удалось удалить задачу'))
+  } finally {
+    taskDeleting.value = ''
+  }
 }
 
 const editorService = computed(
@@ -1217,11 +1368,12 @@ async function saveItems(): Promise<void> {
       <template #actions>
         <AppBadge v-if="order?.is_asap" tone="danger">Срочно</AppBadge>
         <AppButton
-          v-if="canManage && order?.status === 'new'"
+          v-if="canManage && order && order.status !== 'completed' && order.items.length > 0"
           size="sm"
-          @click="formOrder"
+          variant="secondary"
+          @click="openItemsEditor"
         >
-          Оформить заказ
+          Состав
         </AppButton>
         <AppButton
           v-if="canManage && order && order.status !== 'completed'"
@@ -1244,6 +1396,15 @@ async function saveItems(): Promise<void> {
           <template #icon><AppIcon name="arrow-left" class="size-4" /></template>
           К списку
         </AppButton>
+        <a-button
+          v-if="canDeleteOrder"
+          danger
+          size="small"
+          :loading="orderDeleting"
+          @click="deleteOrder"
+        >
+          Удалить заказ
+        </a-button>
       </template>
     </PageHeader>
 
@@ -1281,11 +1442,18 @@ async function saveItems(): Promise<void> {
 
         <template #task-actions="{ task }">
           <AppButton
+            v-if="canManage || isEngineer"
+            size="sm"
+            variant="primary"
+            @click="openTaskDetails(task)"
+          >
+            Открыть
+          </AppButton>
+          <AppButton
             v-for="target in taskStatusActions(task)"
             :key="target"
             size="sm"
             :variant="target === 'done' ? 'success' : 'secondary'"
-            :loading="target === 'in_progress' && returningTaskId === task.id"
             @click="handleTaskStatusAction(task, target)"
           >
             {{ taskStatusActionLabel(task.status, target) }}
@@ -1306,6 +1474,16 @@ async function saveItems(): Promise<void> {
           >
             Изменить
           </AppButton>
+          <a-button
+            v-if="canManage && order.status !== 'completed'"
+            type="text"
+            danger
+            size="small"
+            :loading="taskDeleting === task.id"
+            @click="deleteTask(task)"
+          >
+            Удалить
+          </a-button>
         </template>
 
         <template #items-actions="{ item }">
@@ -1328,6 +1506,10 @@ async function saveItems(): Promise<void> {
           <AppButton v-if="canAddProducts" size="sm" variant="secondary" @click="openProductModal">
             <template #icon><AppIcon name="plus" class="size-4" /></template>
             Товар
+          </AppButton>
+          <AppButton v-if="canAddProducts" size="sm" variant="secondary" @click="openEquipmentModal">
+            <template #icon><AppIcon name="plus" class="size-4" /></template>
+            Оборудование
           </AppButton>
         </template>
 
@@ -1457,6 +1639,12 @@ async function saveItems(): Promise<void> {
             </p>
             <p v-if="order.paid_at" class="text-xs text-slate-500">
               Оплачено: {{ formatDate(order.paid_at) }}
+            </p>
+            <p v-if="order.paid_amount" class="text-xs text-slate-500">
+              Сумма оплаты: {{ formatPrice(order.paid_amount, order.currency) }}
+            </p>
+            <p v-if="order.refunded_amount" class="text-xs text-slate-500">
+              Возвращено: {{ formatPrice(order.refunded_amount, order.currency) }}
             </p>
             <AppButton
               v-if="canManage && order.payment_status === 'unpaid' && order.status === 'ready'"
@@ -1924,6 +2112,186 @@ async function saveItems(): Promise<void> {
             Оформить возврат
           </a-button>
         </a-space>
+      </div>
+    </a-modal>
+
+    <a-modal
+      :open="showEquipmentModal"
+      title="Добавить оборудование"
+      :footer="null"
+      @cancel="showEquipmentModal = false"
+    >
+      <a-form layout="vertical">
+        <a-form-item label="Оборудование">
+          <a-select
+            v-model:value="selectedEquipmentId"
+            :options="equipmentSaleOptions"
+            :loading="equipmentLoading"
+            placeholder="Выберите оборудование"
+            show-search
+            option-filter-prop="label"
+          />
+        </a-form-item>
+        <p
+          v-if="!equipmentLoading && equipmentSaleOptions.length === 0"
+          class="text-sm text-slate-500"
+        >
+          Нет оборудования компании с ценой продажи.
+        </p>
+        <p v-if="equipmentError" class="text-sm text-red-600">{{ equipmentError }}</p>
+        <a-space class="flex justify-end">
+          <a-button @click="showEquipmentModal = false">Отмена</a-button>
+          <a-button
+            type="primary"
+            :loading="equipmentSaving"
+            :disabled="!selectedEquipmentId"
+            @click="saveEquipment"
+          >
+            Добавить
+          </a-button>
+        </a-space>
+      </a-form>
+    </a-modal>
+
+    <a-modal
+      :open="showTaskDetailsModal"
+      title="Задача"
+      width="760px"
+      :footer="null"
+      @cancel="closeTaskDetails"
+    >
+      <div v-if="detailsTask" class="space-y-4">
+        <div class="flex flex-wrap items-start justify-between gap-3">
+          <div class="min-w-0">
+            <p class="text-base font-semibold text-slate-900">
+              {{ detailsTask.task_type_name || 'Задача' }}
+            </p>
+            <p class="mt-0.5 text-xs text-slate-500">
+              Заказ: {{ order ? `#${order.number || order.external_id || shortId(order.id)}` : shortId(detailsTask.order_id ?? '') }}
+            </p>
+          </div>
+          <AppBadge :tone="TASK_STATUS_META[detailsTask.status].tone">
+            {{ TASK_STATUS_META[detailsTask.status].label }}
+          </AppBadge>
+        </div>
+
+        <dl class="grid gap-x-6 gap-y-3 rounded-xl border border-slate-200 bg-slate-50/60 p-4 text-sm sm:grid-cols-2">
+          <div>
+            <dt class="text-xs text-slate-500">Инженер</dt>
+            <dd class="mt-0.5 font-medium text-slate-900">
+              {{ detailsTask.engineer ? formatPersonName(detailsTask.engineer) : 'Не назначен' }}
+            </dd>
+          </div>
+          <div>
+            <dt class="text-xs text-slate-500">Создана</dt>
+            <dd class="mt-0.5 font-medium text-slate-900">{{ formatDateTime(detailsTask.created_at) }}</dd>
+          </div>
+          <div>
+            <dt class="text-xs text-slate-500">Срок</dt>
+            <dd class="mt-0.5 font-medium text-slate-900">{{ formatDateTime(detailsTask.due_date) }}</dd>
+          </div>
+          <div>
+            <dt class="text-xs text-slate-500">Завершена</dt>
+            <dd class="mt-0.5 font-medium text-slate-900">{{ formatDateTime(detailsTask.completed_at) }}</dd>
+          </div>
+        </dl>
+
+        <div v-if="detailsTask.equipment.length">
+          <h3 class="text-sm font-semibold text-slate-900">Оборудование</h3>
+          <div class="mt-2 flex flex-wrap gap-2">
+            <a-tag v-for="item in detailsTask.equipment" :key="item.id" color="blue">
+              {{ item.equipment_name || item.equipment_barcode }}
+              <span v-if="item.equipment_barcode" class="ml-1 font-mono text-xs opacity-70">
+                {{ item.equipment_barcode }}
+              </span>
+            </a-tag>
+          </div>
+        </div>
+
+        <div v-if="detailsTask.services.length">
+          <h3 class="text-sm font-semibold text-slate-900">Услуги</h3>
+          <div class="mt-2 space-y-2">
+            <div
+              v-for="service in detailsTask.services"
+              :key="service.id"
+              class="flex items-center justify-between gap-3 rounded-xl border border-slate-200 p-3 text-sm"
+            >
+              <span class="text-slate-700">{{ service.service_name }} × {{ service.quantity }}</span>
+              <span class="font-medium tabular-nums text-slate-900">
+                {{ formatPrice(service.total_price ?? (service.unit_price ?? 0) * service.quantity, order?.currency) }}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div v-if="detailsTask.products.length">
+          <h3 class="text-sm font-semibold text-slate-900">Товары</h3>
+          <div class="mt-2 space-y-2">
+            <div
+              v-for="product in detailsTask.products"
+              :key="product.id"
+              class="flex items-center justify-between gap-3 rounded-xl border border-slate-200 p-3 text-sm"
+            >
+              <span class="text-slate-700">{{ product.product_name }} × {{ product.quantity }}</span>
+              <span class="font-medium tabular-nums text-slate-900">
+                {{ formatPrice(product.total_price ?? (product.unit_price ?? 0) * product.quantity, order?.currency) }}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div v-if="detailsTask.client_comment || detailsTask.work_done || detailsTask.postpone_reason" class="space-y-2">
+          <div v-if="detailsTask.client_comment">
+            <h3 class="text-sm font-semibold text-slate-900">Комментарий</h3>
+            <p class="mt-1 whitespace-pre-line rounded-xl border border-slate-200 bg-slate-50/60 p-3 text-sm text-slate-700">
+              {{ detailsTask.client_comment }}
+            </p>
+          </div>
+          <div v-if="detailsTask.work_done">
+            <h3 class="text-sm font-semibold text-slate-900">Что сделано</h3>
+            <p class="mt-1 whitespace-pre-line rounded-xl border border-emerald-100 bg-emerald-50/60 p-3 text-sm text-emerald-900">
+              {{ detailsTask.work_done }}
+            </p>
+          </div>
+          <div v-if="detailsTask.postpone_reason">
+            <h3 class="text-sm font-semibold text-slate-900">Причина откладывания</h3>
+            <p class="mt-1 whitespace-pre-line rounded-xl border border-amber-100 bg-amber-50/60 p-3 text-sm text-amber-900">
+              {{ detailsTask.postpone_reason }}
+            </p>
+          </div>
+        </div>
+
+        <div v-if="detailsTaskReturns.length">
+          <h3 class="text-sm font-semibold text-slate-900">Возвраты</h3>
+          <div class="mt-2 space-y-2">
+            <p
+              v-for="item in detailsTaskReturns"
+              :key="item.id"
+              class="rounded-xl border border-slate-200 p-3 text-xs text-slate-600"
+            >
+              {{ item.reason }}
+              <span class="font-medium text-slate-900"> · {{ formatPrice(item.amount, order?.currency) }}</span>
+              <span v-if="item.final"> · окончательный</span>
+            </p>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-4">
+          <p
+            v-if="canManage && !(orderPaidAndCompleted && detailsTask.status === 'done')"
+            class="mr-auto text-xs text-slate-500"
+          >
+            Возврат доступен после выполнения задачи, оплаты и завершения заказа.
+          </p>
+          <AppButton variant="secondary" @click="closeTaskDetails">Закрыть</AppButton>
+          <AppButton
+            v-if="canManage"
+            :disabled="!(orderPaidAndCompleted && detailsTask.status === 'done')"
+            @click="openTaskReturnFromDetails"
+          >
+            Возврат
+          </AppButton>
+        </div>
       </div>
     </a-modal>
 

@@ -6,8 +6,10 @@ import AppIcon from '@/components/ui/AppIcon.vue'
 import StatusBadge from '@/components/domain/StatusBadge.vue'
 import {
   FULFILLMENT_LABELS,
+  ORDER_STATUS_META,
   PAYMENT_STATUS_META,
   TASK_STATUS_META,
+  orderStatusDisplay,
 } from '@/constants/orders'
 import type {
   Order,
@@ -83,15 +85,18 @@ const progressTotal = computed(() =>
 )
 const progressDone = computed(() => {
   if (tasks.value.length > 0) {
-    return tasks.value.filter(
-      (task) => task.status === 'done' || task.status === 'returned',
-    ).length
+    // Возвращённая задача больше не считается выполненной: прогресс уменьшается.
+    return tasks.value.filter((task) => task.status === 'done').length
   }
   return items.value.filter((item) => Boolean(item.completed_at)).length
 })
 const progressRefused = computed(() => {
   if (tasks.value.length === 0) return 0
   return tasks.value.filter((task) => task.status === 'refused').length
+})
+const progressReturned = computed(() => {
+  if (tasks.value.length === 0) return 0
+  return tasks.value.filter((task) => task.status === 'returned').length
 })
 const progressDonePercent = computed(() => {
   if (!progressTotal.value) return 0
@@ -100,6 +105,10 @@ const progressDonePercent = computed(() => {
 const progressRefusedPercent = computed(() => {
   if (!progressTotal.value) return 0
   return (progressRefused.value / progressTotal.value) * 100
+})
+const progressReturnedPercent = computed(() => {
+  if (!progressTotal.value) return 0
+  return (progressReturned.value / progressTotal.value) * 100
 })
 
 const clientName = computed(
@@ -194,6 +203,12 @@ const productRows = computed<SketchProductRow[]>(() => {
 })
 
 const paymentMeta = computed(() => PAYMENT_STATUS_META[props.order.payment_status])
+const statusDisplay = computed(() => orderStatusDisplay(props.order))
+const priceLabel = computed(() =>
+  props.order.status === 'ready' || props.order.status === 'completed'
+    ? 'Итоговая сумма'
+    : 'Начальная цена',
+)
 const orderNumber = computed(
   () => props.order.number || props.order.external_id || props.order.id.slice(0, 8),
 )
@@ -227,7 +242,9 @@ const labelClass =
         >
           <StatusBadge :status="order.status" />
         </button>
-        <StatusBadge v-else :status="order.status" />
+        <AppBadge v-else :tone="statusDisplay.tone" dot>
+          {{ ORDER_STATUS_META[order.status].code }} · {{ statusDisplay.label }}
+        </AppBadge>
       </div>
     </div>
 
@@ -249,9 +266,20 @@ const labelClass =
           class="h-full bg-rose-500 transition-all"
           :style="{ width: `${progressRefusedPercent}%` }"
         />
+        <div
+          v-if="progressReturnedPercent > 0"
+          class="h-full bg-amber-400 transition-all"
+          :style="{ width: `${progressReturnedPercent}%` }"
+        />
       </div>
       <span class="shrink-0 text-sm font-semibold tabular-nums text-slate-600">
         {{ progressDone }}/{{ progressTotal }}
+      </span>
+      <span
+        v-if="progressReturned > 0"
+        class="shrink-0 text-xs font-medium text-amber-600"
+      >
+        возврат {{ progressReturned }}
       </span>
     </div>
 
@@ -289,7 +317,7 @@ const labelClass =
         <slot name="left-additional" />
 
         <div class="mt-6 border-t border-slate-100 pt-4">
-          <p :class="labelClass">Начальная цена</p>
+          <p :class="labelClass">{{ priceLabel }}</p>
           <p class="mt-1 text-2xl font-semibold tracking-tight tabular-nums text-slate-900">
             {{ formatPrice(order.total_price, order.currency) }}
           </p>

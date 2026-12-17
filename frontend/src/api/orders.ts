@@ -10,11 +10,6 @@ import type {
 } from '@/types'
 import { http } from './client'
 
-export interface PaymentInit {
-  payment_url: string
-  payment_id: string
-}
-
 export const ordersApi = {
   async list(params: OrderListParams = {}): Promise<Paginated<Order>> {
     const { data } = await http.get<Paginated<Order>>('/orders', { params })
@@ -34,6 +29,10 @@ export const ordersApi = {
   async update(id: string, payload: UpdateOrderPayload): Promise<Order> {
     const { data } = await http.patch<Order>(`/orders/${id}`, payload)
     return data
+  },
+
+  async remove(id: string): Promise<void> {
+    await http.delete(`/orders/${id}`)
   },
 
   async setStatus(id: string, status: OrderStatus, comment = ''): Promise<Order> {
@@ -123,11 +122,6 @@ export const ordersApi = {
 
   async confirmPayment(id: string): Promise<Order> {
     const { data } = await http.post<Order>(`/orders/${id}/confirm-payment`)
-    return data
-  },
-
-  async initiatePayment(id: string): Promise<PaymentInit> {
-    const { data } = await http.post<PaymentInit>(`/orders/${id}/payment`)
     return data
   },
 

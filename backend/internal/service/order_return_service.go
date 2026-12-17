@@ -12,6 +12,11 @@ import (
 	"officecom/backend/internal/repository"
 )
 
+func returnablePaymentStatus(status domain.PaymentStatus) bool {
+	return status == domain.PaymentStatusPaid ||
+		status == domain.PaymentStatusPartialRefunded
+}
+
 // CreateProductReturnInput — оформление возврата товара заказа.
 type CreateProductReturnInput struct {
 	OrderProductID uuid.UUID
@@ -47,7 +52,7 @@ func (s *OrderService) CreateProductReturn(
 		return nil, err
 	}
 	if order.Status != domain.OrderStatusCompleted ||
-		order.PaymentStatus != domain.PaymentStatusPaid {
+		!returnablePaymentStatus(order.PaymentStatus) {
 		return nil, conflict(
 			"возврат товара доступен только после оплаты и завершения заказа",
 		)
@@ -93,6 +98,15 @@ func (s *OrderService) CreateProductReturn(
 	if err := s.orders.RecalculateTotal(ctx, orderID); err != nil {
 		return nil, mapRepositoryError(err)
 	}
+	if err := s.recordEvent(
+		ctx, order, actorID, "return_created",
+		fmt.Sprintf(
+			"Оформлен возврат товара «%s» на сумму %.2f %s",
+			product.ProductName, amount, order.Currency,
+		),
+	); err != nil {
+		return nil, err
+	}
 	return s.findOrder(ctx, orderID)
 }
 
@@ -116,7 +130,7 @@ func (s *OrderService) UpdateReturn(
 		return nil, err
 	}
 	if order.Status != domain.OrderStatusCompleted ||
-		order.PaymentStatus != domain.PaymentStatusPaid {
+		!returnablePaymentStatus(order.PaymentStatus) {
 		return nil, conflict(
 			"изменение возврата доступно только после оплаты и завершения заказа",
 		)
@@ -147,6 +161,28 @@ func (s *OrderService) UpdateReturn(
 		if *input.Amount < 0 {
 			return nil, invalid("сумма возврата не может быть отрицательной")
 		}
+		maxAmount := 0.0
+		switch item.TargetType {
+		case domain.ReturnTargetProduct:
+			if item.OrderProductID != nil {
+				product, err := s.orders.FindProduct(ctx, orderID, *item.OrderProductID)
+				if err != nil {
+					return nil, mapRepositoryError(err)
+				}
+				maxAmount = product.TotalPrice
+			}
+		case domain.ReturnTargetTask:
+			if item.TaskID != nil && s.taskManager != nil {
+				task, err := s.taskManager.tasks.FindByID(ctx, *item.TaskID)
+				if err != nil {
+					return nil, mapRepositoryError(err)
+				}
+				maxAmount = taskValue(task)
+			}
+		}
+		if maxAmount > 0 && *input.Amount > maxAmount {
+			return nil, invalid("сумма возврата не может превышать стоимость позиции")
+		}
 		item.Amount = *input.Amount
 	}
 	if input.Final != nil {
@@ -169,6 +205,22 @@ func (s *OrderService) UpdateReturn(
 	}
 	if err := s.orders.RecalculateTotal(ctx, orderID); err != nil {
 		return nil, mapRepositoryError(err)
+	}
+	eventType := "return_updated"
+	action := "Изменён возврат"
+	if item.Final && !wasFinal {
+		eventType = "return_finalized"
+		action = "Возврат стал окончательным"
+	}
+	target := "товара"
+	if item.TargetType == domain.ReturnTargetTask {
+		target = "задачи"
+	}
+	if err := s.recordEvent(
+		ctx, order, actorID, eventType,
+		fmt.Sprintf("%s %s на сумму %.2f %s", action, target, item.Amount, order.Currency),
+	); err != nil {
+		return nil, err
 	}
 	return s.findOrder(ctx, orderID)
 }

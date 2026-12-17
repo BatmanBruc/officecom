@@ -17,6 +17,25 @@ import (
 	"officecom/backend/internal/domain"
 )
 
+const importedTaskTypeName = "Импортированный заказ"
+
+func importedTaskStatus(status domain.OrderStatus) domain.TaskStatus {
+	switch status {
+	case domain.OrderStatusReady, domain.OrderStatusCompleted:
+		return domain.TaskStatusDone
+	default:
+		return domain.TaskStatusCreated
+	}
+}
+
+func importedTaskStatusFromExternalCode(code int) (domain.TaskStatus, bool) {
+	status, ok := domain.OrderStatusFromExternalCode(code)
+	if !ok {
+		return "", false
+	}
+	return importedTaskStatus(status), true
+}
+
 // Importer периодически забирает заказы с внешнего HTTP-сервера.
 type Importer struct {
 	db       *gorm.DB
@@ -191,12 +210,12 @@ func (i *Importer) upsert(ctx context.Context, item orderPayload) error {
 	if item.CreatedAt.IsZero() {
 		return fmt.Errorf("не указана дата создания")
 	}
-	status, ok := domain.OrderStatusFromExternalCode(item.StatusCode)
+	status, ok := importedTaskStatusFromExternalCode(item.StatusCode)
 	if !ok {
 		return fmt.Errorf("неизвестный код статуса %d", item.StatusCode)
 	}
 
-	equipment := make([]domain.OrderEquipment, 0, len(item.Equipment))
+	equipment := make([]domain.TaskEquipment, 0, len(item.Equipment))
 	for _, entry := range item.Equipment {
 		name := strings.TrimSpace(entry.Name)
 		if name == "" {
@@ -206,96 +225,93 @@ func (i *Importer) upsert(ctx context.Context, item orderPayload) error {
 		if barcode == "" {
 			barcode = externalID
 		}
-		equipment = append(equipment, domain.OrderEquipment{
-			Name:         name,
-			Model:        strings.TrimSpace(entry.Model),
-			SerialNumber: strings.TrimSpace(entry.SerialNumber),
-			Barcode:      barcode,
-			Comment:      strings.TrimSpace(entry.Comment),
+		equipment = append(equipment, domain.TaskEquipment{
+			EquipmentName:    name,
+			EquipmentBarcode: barcode,
 		})
 	}
 
 	return i.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var order domain.Order
-		err := tx.Where("external_id = ?", externalID).First(&order).Error
+		var task domain.Task
+		err := tx.Where("external_id = ?", externalID).First(&task).Error
 		if err != nil && err != gorm.ErrRecordNotFound {
 			return err
 		}
-		if err == gorm.ErrRecordNotFound && number != "" {
-			err = tx.Where("number = ?", number).First(&order).Error
-			if err != nil && err != gorm.ErrRecordNotFound {
-				return err
-			}
-		}
 
+		statusChanged := false
 		if err == gorm.ErrRecordNotFound {
-			token, tokenErr := domain.NewPublicToken()
-			if tokenErr != nil {
-				return tokenErr
+			createdAt := item.CreatedAt
+			if createdAt.IsZero() {
+				createdAt = time.Now().UTC()
 			}
-			order = domain.Order{
+			task = domain.Task{
 				ID:                 uuid.New(),
+				TaskTypeName:       importedTaskTypeName,
 				ExternalID:         externalID,
-				Number:             number,
+				ExternalNumber:     number,
 				ExternalStatusCode: item.StatusCode,
-				PublicToken:        token,
-				ContactName:        strings.TrimSpace(item.Client),
-				ContactPhone:       strings.TrimSpace(item.ClientPhone),
+				ClientName:         strings.TrimSpace(item.Client),
+				ClientPhone:        strings.TrimSpace(item.ClientPhone),
 				Master:             strings.TrimSpace(item.Master),
-				FulfillmentType:    domain.FulfillmentPickup,
 				Status:             status,
-				PaymentMethod:      domain.PaymentMethodCash,
-				PaymentStatus:      domain.PaymentStatusUnpaid,
-				Currency:           "RUB",
-				CreatedAt:          item.CreatedAt,
-				UpdatedAt:          item.CreatedAt,
+				Position:           0,
+				CreatedAt:          createdAt,
+				UpdatedAt:          createdAt,
 			}
 			if err := tx.
-				Omit("Client", "Manager", "Engineer", "Items", "Equipment", "StatusHistory").
-				Create(&order).
+				Omit("Order", "Engineer", "Equipment", "Services", "Products", "Returns").
+				Create(&task).
 				Error; err != nil {
 				return err
 			}
 		} else {
 			updates := map[string]any{
-				"external_id":          externalID,
-				"number":               number,
-				"external_status_code": item.StatusCode,
-				"contact_name":         strings.TrimSpace(item.Client),
-				"contact_phone":        strings.TrimSpace(item.ClientPhone),
-				"master":               strings.TrimSpace(item.Master),
-				"created_at":           item.CreatedAt,
+				"task_type_name":  importedTaskTypeName,
+				"external_number": number,
+				"client_name":     strings.TrimSpace(item.Client),
+				"client_phone":    strings.TrimSpace(item.ClientPhone),
+				"master":          strings.TrimSpace(item.Master),
+				"created_at":      item.CreatedAt,
+				"updated_at":      time.Now().UTC(),
 			}
-			statusChanged := false
-			if order.ExternalStatusCode != item.StatusCode {
-				oldStatus, hadOld := domain.OrderStatusFromExternalCode(order.ExternalStatusCode)
-				if order.ExternalStatusCode == 0 || (hadOld && order.Status == oldStatus) {
-					if order.Status != status {
+			oldStatus := task.Status
+			if task.ExternalStatusCode != item.StatusCode {
+				oldMapped, hadOld := importedTaskStatusFromExternalCode(task.ExternalStatusCode)
+				if task.ExternalStatusCode == 0 || (hadOld && task.Status == oldMapped) {
+					if task.Status != status {
 						statusChanged = true
 					}
 					updates["status"] = status
 				}
 			}
-			if err := tx.Model(&order).Updates(updates).Error; err != nil {
+			updates["external_status_code"] = item.StatusCode
+			if err := tx.Model(&task).Updates(updates).Error; err != nil {
 				return err
 			}
 			if statusChanged {
-				if err := tx.Create(&domain.OrderStatusHistory{
-					OrderID:   order.ID,
-					Status:    status,
-					EventType: "external_status",
-					Comment:   fmt.Sprintf("Статус импортирован из внешней системы: %d · %s", item.StatusCode, status.Label()),
+				if err := tx.Create(&domain.TaskStatusHistory{
+					TaskID:        task.ID,
+					OldStatus:     oldStatus,
+					NewStatus:     status,
+					Reason:        fmt.Sprintf("Статус импортирован из внешней системы: %d · %s", item.StatusCode, status.Label()),
+					ChangedByName: "Импорт",
 				}).Error; err != nil {
 					return err
 				}
 			}
 		}
 
-		if err := tx.Where("order_id = ?", order.ID).Delete(&domain.OrderEquipment{}).Error; err != nil {
+		if err := tx.Where("task_id = ?", task.ID).Delete(&domain.TaskEquipment{}).Error; err != nil {
 			return err
 		}
+		seen := make(map[string]struct{}, len(equipment))
 		for index := range equipment {
-			equipment[index].OrderID = order.ID
+			key := equipment[index].EquipmentName + "\x00" + equipment[index].EquipmentBarcode
+			if _, exists := seen[key]; exists {
+				continue
+			}
+			seen[key] = struct{}{}
+			equipment[index].TaskID = task.ID
 			if err := tx.Create(&equipment[index]).Error; err != nil {
 				return err
 			}

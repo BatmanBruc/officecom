@@ -5,9 +5,13 @@ definePage({
 })
 
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { message } from 'antdv-next'
 import { useRouter } from 'vue-router'
 
 import { ordersApi } from '@/api/orders'
+import { clientEquipmentApi } from '@/api/clientEquipment'
+import { tasksApi } from '@/api/tasks'
+import { useBarcodeContext } from '@/composables/barcodeContext'
 import OrderCard from '@/components/domain/OrderCard.vue'
 import AppBadge from '@/components/ui/AppBadge.vue'
 import AppButton from '@/components/ui/AppButton.vue'
@@ -17,10 +21,9 @@ import AppInput from '@/components/ui/AppInput.vue'
 import AppModal from '@/components/ui/AppModal.vue'
 import AppSelect from '@/components/ui/AppSelect.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
-import { ORDER_STATUS_FILTERS, ORDER_STATUS_META, PAYMENT_STATUS_META } from '@/constants/orders'
+import { ORDER_STATUS_FILTERS } from '@/constants/orders'
 import { useAuthStore } from '@/stores/auth'
-import type { Order, OrderStatus } from '@/types'
-import type { BadgeTone } from '@/types/ui'
+import type { Order, OrderStatus, OrderTask } from '@/types'
 import { errorText } from '@/utils/errors'
 import { formatDate, formatDateTime, formatPrice } from '@/utils/format'
 
@@ -46,10 +49,6 @@ const error = ref('')
 let loadVersion = 0
 let pageObserver: IntersectionObserver | undefined
 
-const selected = ref<Order | null>(null)
-const detailLoading = ref(false)
-const actionLoading = ref(false)
-
 const statusOptions = ORDER_STATUS_FILTERS
 
 const pageTitle = computed(() => {
@@ -63,10 +62,6 @@ const pageDescription = computed(() => {
   if (isEngineer.value) return 'Заказы, в которых вам назначены задачи.'
   return 'Все заказы компании: распределение инженеров, статусы и оплата.'
 })
-
-function statusTone(status: OrderStatus): BadgeTone {
-  return ORDER_STATUS_META[status].tone
-}
 
 async function load(options: { reset?: boolean; silent?: boolean } = {}): Promise<void> {
   const reset = options.reset ?? true
@@ -177,28 +172,90 @@ function openOrder(order: Order): void {
   void router.push(`/orders/${order.id}`)
 }
 
-async function runAction(action: () => Promise<Order>): Promise<void> {
-  actionLoading.value = true
-  error.value = ''
+async function openLatestOrderForEquipment(code: string): Promise<void> {
   try {
-    selected.value = await action()
-    await load()
-  } catch (e) {
-    error.value = errorText(e, 'Не удалось выполнить действие')
-  } finally {
-    actionLoading.value = false
+    const codes = new Set<string>([code])
+    try {
+      const links = await clientEquipmentApi.list({ search: code, limit: 10 })
+      for (const link of links.items) {
+        if (link.barcode === code || link.equipment?.barcode === code) {
+          if (link.barcode) codes.add(link.barcode)
+          if (link.equipment?.barcode) codes.add(link.equipment.barcode)
+        }
+      }
+    } catch {
+      // Если связь с клиентским оборудованием не найдена, ищем по исходному коду.
+    }
+
+    const found: OrderTask[] = []
+    const seen = new Set<string>()
+    for (const barcode of codes) {
+      const data = await tasksApi.list({
+        search: barcode,
+        limit: 100,
+        has_equipment: true,
+      })
+      for (const task of data.items) {
+        if (!seen.has(task.id)) {
+          seen.add(task.id)
+          found.push(task)
+        }
+      }
+    }
+    const matches = found.filter(
+      (task) =>
+        Boolean(task.order_id) &&
+        task.equipment.some((item) => codes.has(item.equipment_barcode)),
+    )
+    if (matches.length === 0) {
+      message.info('Задача с этим оборудованием не найдена')
+      return
+    }
+    const orderIds = [
+      ...new Set(
+        matches
+          .map((task) => task.order_id)
+          .filter((id): id is string => Boolean(id)),
+      ),
+    ]
+    const orders = await Promise.all(orderIds.map((id) => ordersApi.get(id)))
+    orders.sort(
+      (left, right) =>
+        new Date(right.created_at).getTime() - new Date(left.created_at).getTime(),
+    )
+    const latest = orders[0]
+    const task = matches
+      .filter((item) => item.order_id === latest.id)
+      .sort(
+        (left, right) =>
+          new Date(right.created_at).getTime() - new Date(left.created_at).getTime(),
+      )[0]
+    if (!task) {
+      message.info('Задача с этим оборудованием не найдена')
+      return
+    }
+    await router.push({
+      name: 'order-detail',
+      params: { id: latest.id },
+      query: { task: task.id },
+    })
+  } catch (caught) {
+    message.error(errorText(caught, 'Не удалось найти заказ по оборудованию'))
   }
 }
 
-function claim(): void {
-  if (!selected.value) return
-  void runAction(() => ordersApi.claim(selected.value!.id))
-}
-
-function confirmPayment(): void {
-  if (!selected.value) return
-  void runAction(() => ordersApi.confirmPayment(selected.value!.id))
-}
+useBarcodeContext({
+  id: 'orders.equipment-task',
+  routes: ['orders'],
+  priority: 80,
+  isActive: () =>
+    (canManageOrders.value || isEngineer.value) && !loading.value,
+  handle: (code) => {
+    if (!code.startsWith('24')) return false
+    void openLatestOrderForEquipment(code)
+    return true
+  },
+})
 </script>
 
 <template>
@@ -221,7 +278,7 @@ function confirmPayment(): void {
 
     <div class="space-y-5">
       <p
-        v-if="error && !selected"
+        v-if="error"
         class="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-700"
         role="alert"
       >
@@ -241,7 +298,7 @@ function confirmPayment(): void {
         <div class="w-full sm:w-auto">
           <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
             <div class="w-full sm:w-64">
-              <AppInput v-model="search" type="search" placeholder="Поиск: номер, клиент, мастер, оборудование" />
+              <AppInput v-model="search" type="search" placeholder="Поиск: номер, клиент, телефон, мастер, оборудование" />
             </div>
             <div class="flex w-full gap-2 sm:w-auto">
               <input

@@ -76,12 +76,14 @@ type EquipmentFilter struct {
 
 // TaskFilter — фильтр списка задач.
 type TaskFilter struct {
-	OrderID      *uuid.UUID
-	EngineerID   *uuid.UUID
-	Status       *domain.TaskStatus
-	Search       string
-	HasEquipment bool
-	Page         Page
+	// VisibleToEngineer includes own tasks and the unassigned formed-order pool.
+	VisibleToEngineer *uuid.UUID
+	OrderID           *uuid.UUID
+	EngineerID        *uuid.UUID
+	Status            *domain.TaskStatus
+	Search            string
+	HasEquipment      bool
+	Page              Page
 }
 
 // ClientEquipmentFilter — фильтр оборудования клиентов.
@@ -127,6 +129,7 @@ type ClientEquipmentRepository interface {
 
 // TaskRepository — доступ к задачам.
 type TaskRepository interface {
+	Claim(ctx context.Context, taskID, engineerID uuid.UUID) (*domain.Task, error)
 	Create(ctx context.Context, task *domain.Task) error
 	Update(ctx context.Context, task *domain.Task) error
 	FindByID(ctx context.Context, id uuid.UUID) (*domain.Task, error)
@@ -139,6 +142,12 @@ type TaskRepository interface {
 	AddStatusHistory(ctx context.Context, history *domain.TaskStatusHistory) error
 	ListStatusHistory(ctx context.Context, taskID uuid.UUID) ([]domain.TaskStatusHistory, error)
 	Delete(ctx context.Context, id uuid.UUID) error
+}
+
+// TaskEventRepository — события работы над задачей.
+type TaskEventRepository interface {
+	Create(ctx context.Context, event *domain.TaskEvent) error
+	ListByTask(ctx context.Context, taskID uuid.UUID) ([]domain.TaskEvent, error)
 }
 
 // TaskTypeRepository — доступ к шаблонам задач.
@@ -183,6 +192,7 @@ type ServiceRepository interface {
 type OrderRepository interface {
 	Create(ctx context.Context, order *domain.Order) error
 	Update(ctx context.Context, order *domain.Order) error
+	Delete(ctx context.Context, id uuid.UUID) error
 	UpdateItem(ctx context.Context, item *domain.OrderItem) error
 	UpdateItemPrice(ctx context.Context, item *domain.OrderItem) error
 	UpdateEquipment(ctx context.Context, order *domain.Order) error

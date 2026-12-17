@@ -68,8 +68,9 @@ type UpdateEquipmentInput struct {
 
 // EquipmentService — подсистема номенклатуры оборудования.
 type EquipmentService struct {
-	types     repository.EquipmentTypeRepository
-	equipment repository.EquipmentRepository
+	types           repository.EquipmentTypeRepository
+	equipment       repository.EquipmentRepository
+	clientEquipment repository.ClientEquipmentRepository
 }
 
 // NewEquipmentService создаёт сервис оборудования.
@@ -78,6 +79,15 @@ func NewEquipmentService(
 	equipment repository.EquipmentRepository,
 ) *EquipmentService {
 	return &EquipmentService{types: types, equipment: equipment}
+}
+
+// WithClientEquipment подключает репозиторий клиентского оборудования, чтобы
+// синхронизировать штрихкод привязки при изменении штрихкода оборудования.
+func (s *EquipmentService) WithClientEquipment(
+	clientEquipment repository.ClientEquipmentRepository,
+) *EquipmentService {
+	s.clientEquipment = clientEquipment
+	return s
 }
 
 // CreateType создаёт тип оборудования.
@@ -382,8 +392,44 @@ func (s *EquipmentService) UpdateEquipment(
 	}
 	item.TypeID = typeID
 	item.Attributes = domain.JSONB(raw)
+	var linkedClientEquipment *domain.ClientEquipment
+	if s.clientEquipment != nil && input.Barcode != nil &&
+		item.OwnerType == domain.EquipmentOwnerClient {
+		items, _, err := s.clientEquipment.List(ctx, repository.ClientEquipmentFilter{
+			EquipmentID: &id,
+			Page:        repository.Page{Limit: 100},
+		})
+		if err != nil {
+			return nil, mapRepositoryError(err)
+		}
+		if len(items) > 1 {
+			return nil, invalid("к оборудованию привязано несколько клиентских карточек")
+		}
+		if len(items) == 1 {
+			if item.Barcode == nil || strings.TrimSpace(*item.Barcode) == "" {
+				return nil, invalid("нельзя очистить штрихкод оборудования, привязанного к клиенту")
+			}
+			barcode := strings.TrimSpace(*item.Barcode)
+			if items[0].Barcode != barcode {
+				existing, err := s.clientEquipment.FindByBarcode(ctx, barcode)
+				if err == nil && existing != nil && existing.ID != items[0].ID {
+					return nil, invalid("штрихкод %q уже используется", barcode)
+				}
+				if err != nil && !errors.Is(err, repository.ErrNotFound) {
+					return nil, mapRepositoryError(err)
+				}
+				items[0].Barcode = barcode
+				linkedClientEquipment = &items[0]
+			}
+		}
+	}
 	if err := s.equipment.Update(ctx, item); err != nil {
 		return nil, mapRepositoryError(err)
+	}
+	if linkedClientEquipment != nil {
+		if err := s.clientEquipment.Update(ctx, linkedClientEquipment); err != nil {
+			return nil, mapRepositoryError(err)
+		}
 	}
 	return s.equipment.FindByID(ctx, item.ID)
 }

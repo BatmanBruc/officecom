@@ -6,9 +6,9 @@ export type OrderStatus =
   | 'ready'
   | 'completed'
 
-export type PaymentStatus = 'unpaid' | 'paid' | 'refunded'
+export type PaymentStatus = 'unpaid' | 'paid' | 'partial_refunded' | 'refunded'
 
-export type PaymentMethod = 'cash' | 'online'
+export type PaymentMethod = 'cash'
 
 export type FulfillmentType = 'pickup' | 'remote' | 'delivery'
 
@@ -161,7 +161,7 @@ export type TaskStatus =
 export interface TaskEquipment {
   id: string
   task_id: string
-  client_equipment_id: number
+  client_equipment_id?: number | null
   equipment_name: string
   equipment_barcode: string
 }
@@ -209,7 +209,13 @@ export interface OrderReturn {
 
 export interface OrderTask {
   id: string
-  order_id: string
+  order_id?: string
+  external_id?: string
+  external_number?: string
+  external_status_code?: number
+  client_name?: string
+  client_phone?: string
+  master?: string
   task_type_id?: string | null
   task_type_name: string
   engineer_id?: string | null
@@ -221,6 +227,9 @@ export interface OrderTask {
   returns?: OrderReturn[]
   due_date?: string | null
   completed_at?: string | null
+  work_started_at?: string | null
+  refill_started_at?: string | null
+  refill_finished_at?: string | null
   equipment: TaskEquipment[]
   services: TaskServiceItem[]
   products: TaskProductItem[]
@@ -228,6 +237,28 @@ export interface OrderTask {
   updated_at: string
   order_status?: OrderStatus
   order_payment_status?: PaymentStatus
+}
+
+export type TaskScanAction =
+  | 'task_started'
+  | 'task_completed'
+  | 'refill_started'
+  | 'refill_finished'
+  | 'product_added'
+  | 'product_removed'
+
+export interface TaskScanResult {
+  task: OrderTask
+  action: TaskScanAction
+  message: string
+}
+
+export interface TaskHistoryItem {
+  id: string
+  type: string
+  message: string
+  actor_name?: string
+  created_at: string
 }
 
 export interface Order {
@@ -264,6 +295,8 @@ export interface Order {
   payment_method: PaymentMethod
   payment_status: PaymentStatus
   total_price: number
+  paid_amount: number
+  refunded_amount: number
   currency: string
   paid_at: string | null
 

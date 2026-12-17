@@ -71,9 +71,16 @@ func (s TaskStatus) CanTransitionTo(next TaskStatus) bool {
 // Task — рабочий наряд по заказу. Задача ссылается на оборудование,
 // услуги и товары, но сами справочники о задаче не знают.
 type Task struct {
-	ID      uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
-	OrderID uuid.UUID `gorm:"type:uuid;not null;index" json:"order_id"`
-	Order   *Order    `gorm:"foreignKey:OrderID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;" json:"-"`
+	ID      uuid.UUID  `gorm:"type:uuid;primaryKey" json:"id"`
+	OrderID *uuid.UUID `gorm:"type:uuid;index" json:"order_id,omitempty"`
+	Order   *Order     `gorm:"foreignKey:OrderID;constraint:OnUpdate:CASCADE,OnDelete:SET NULL;" json:"-"`
+
+	ExternalID         string `gorm:"column:external_id;type:text" json:"external_id,omitempty"`
+	ExternalNumber     string `gorm:"column:external_number;type:text;not null;default:''" json:"external_number,omitempty"`
+	ExternalStatusCode int    `gorm:"column:external_status_code;not null;default:0" json:"external_status_code,omitempty"`
+	ClientName         string `gorm:"column:client_name;type:text;not null;default:''" json:"client_name,omitempty"`
+	ClientPhone        string `gorm:"column:client_phone;type:text;not null;default:''" json:"client_phone,omitempty"`
+	Master             string `gorm:"column:master;type:text;not null;default:''" json:"master,omitempty"`
 
 	TaskTypeID   *uuid.UUID `gorm:"type:uuid;index" json:"task_type_id,omitempty"`
 	TaskTypeName string     `gorm:"type:text;not null;default:''" json:"task_type_name"`
@@ -83,11 +90,14 @@ type Task struct {
 
 	Status TaskStatus `gorm:"type:text;not null;default:'created'" json:"status"`
 
-	ClientComment  string     `gorm:"type:text;not null;default:''" json:"client_comment"`
-	WorkDone       string     `gorm:"type:text;not null;default:''" json:"work_done"`
-	PostponeReason string     `gorm:"column:postpone_reason;type:text;not null;default:''" json:"postpone_reason"`
-	DueDate        *time.Time `json:"due_date,omitempty"`
-	CompletedAt    *time.Time `json:"completed_at,omitempty"`
+	ClientComment    string     `gorm:"type:text;not null;default:''" json:"client_comment"`
+	WorkDone         string     `gorm:"type:text;not null;default:''" json:"work_done"`
+	PostponeReason   string     `gorm:"column:postpone_reason;type:text;not null;default:''" json:"postpone_reason"`
+	DueDate          *time.Time `json:"due_date,omitempty"`
+	CompletedAt      *time.Time `json:"completed_at,omitempty"`
+	WorkStartedAt    *time.Time `json:"work_started_at,omitempty"`
+	RefillStartedAt  *time.Time `json:"refill_started_at,omitempty"`
+	RefillFinishedAt *time.Time `json:"refill_finished_at,omitempty"`
 
 	Equipment []TaskEquipment   `gorm:"foreignKey:TaskID" json:"equipment"`
 	Services  []TaskServiceItem `gorm:"foreignKey:TaskID" json:"services"`

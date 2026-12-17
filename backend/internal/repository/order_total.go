@@ -3,8 +3,6 @@ package repository
 import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
-
-	"officecom/backend/internal/domain"
 )
 
 // recalculateOrderTotal — единственное место, где считается итог заказа.
@@ -56,8 +54,16 @@ func recalculateOrderTotal(tx *gorm.DB, orderID uuid.UUID) error {
 		total = 0
 	}
 
-	return tx.Model(&domain.Order{}).
-		Where("id = ?", orderID).
-		Update("total_price", total).
-		Error
+	return tx.Exec(`
+		UPDATE orders
+		SET total_price = ?,
+		    refunded_amount = ?,
+		    payment_status = CASE
+		        WHEN paid_amount > 0 AND ? >= paid_amount THEN 'refunded'
+		        WHEN paid_amount > 0 AND ? > 0 THEN 'partial_refunded'
+		        WHEN paid_amount > 0 THEN 'paid'
+		        ELSE payment_status
+		    END
+		WHERE id = ?
+	`, total, refunded, refunded, refunded, orderID).Error
 }

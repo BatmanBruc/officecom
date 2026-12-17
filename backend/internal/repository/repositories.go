@@ -20,6 +20,7 @@ type Repositories struct {
 	Equipment           EquipmentRepository
 	ClientEquipment     ClientEquipmentRepository
 	Tasks               TaskRepository
+	TaskEvents          TaskEventRepository
 	TaskTypes           TaskTypeRepository
 	ProductTypes        ProductTypeRepository
 }
@@ -43,6 +44,7 @@ func New(db *gorm.DB) *Repositories {
 		Equipment:           newEquipmentRepository(db),
 		ClientEquipment:     newClientEquipmentRepository(db),
 		Tasks:               newTaskRepository(db),
+		TaskEvents:          newTaskEventRepository(db),
 		TaskTypes:           newTaskTypeRepository(db),
 		ProductTypes:        newProductTypeRepository(db),
 	}

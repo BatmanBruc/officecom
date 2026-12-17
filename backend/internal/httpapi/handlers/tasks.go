@@ -18,14 +18,17 @@ import (
 
 // TaskManagementService — операции с задачами.
 type TaskManagementService interface {
+	Claim(ctx context.Context, actorID uuid.UUID, role domain.Role, taskID uuid.UUID) (*domain.Task, error)
 	Create(ctx context.Context, input service.CreateTaskInput) (*domain.Task, error)
 	List(ctx context.Context, actorID uuid.UUID, role domain.Role, filter repository.TaskFilter) ([]domain.Task, int64, error)
 	Get(ctx context.Context, actorID uuid.UUID, role domain.Role, taskID uuid.UUID) (*domain.Task, error)
 	Update(ctx context.Context, input service.UpdateTaskInput) (*domain.Task, error)
 	UpdateComposition(ctx context.Context, input service.UpdateTaskCompositionInput) (*domain.Task, error)
 	ChangeService(ctx context.Context, input service.ChangeTaskServiceInput) (*domain.Task, error)
+	Scan(ctx context.Context, input service.ScanTaskInput) (*service.TaskScanResult, error)
 	History(ctx context.Context, actorID uuid.UUID, role domain.Role, taskID uuid.UUID) ([]domain.TaskServiceHistory, error)
 	StatusHistory(ctx context.Context, actorID uuid.UUID, role domain.Role, taskID uuid.UUID) ([]domain.TaskStatusHistory, error)
+	Events(ctx context.Context, actorID uuid.UUID, role domain.Role, taskID uuid.UUID) ([]service.TaskHistoryItem, error)
 	Delete(ctx context.Context, actorID uuid.UUID, role domain.Role, taskID uuid.UUID) error
 }
 
@@ -181,6 +184,25 @@ func (h *TaskHandler) Get(c *gin.Context) {
 	response.JSON(c, http.StatusOK, taskForRole(task, claims.Role))
 }
 
+// Claim — POST /tasks/:taskID/claim. The authenticated engineer is the assignee.
+func (h *TaskHandler) Claim(c *gin.Context) {
+	claims, ok := middleware.CurrentClaims(c)
+	if !ok {
+		response.Error(c, http.StatusUnauthorized, "unauthorized", "Требуется авторизация")
+		return
+	}
+	taskID, ok := taskIDParam(c)
+	if !ok {
+		return
+	}
+	task, err := h.tasks.Claim(c.Request.Context(), claims.UserID, claims.Role, taskID)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	response.JSON(c, http.StatusOK, taskForRole(task, claims.Role))
+}
+
 type updateTaskRequest struct {
 	EngineerID     *uuid.UUID         `json:"engineer_id"`
 	ClearEngineer  bool               `json:"clear_engineer"`
@@ -242,6 +264,42 @@ type changeTaskServiceRequest struct {
 	TaskTypeServiceID uuid.UUID `json:"task_type_service_id"`
 	ServiceID         uuid.UUID `json:"service_id"`
 	Reason            string    `json:"reason"`
+}
+
+type scanTaskRequest struct {
+	Barcode string `json:"barcode"`
+}
+
+// Scan — POST /tasks/:taskID/scan.
+func (h *TaskHandler) Scan(c *gin.Context) {
+	claims, ok := middleware.CurrentClaims(c)
+	if !ok {
+		response.Error(c, http.StatusUnauthorized, "unauthorized", "Требуется авторизация")
+		return
+	}
+	taskID, ok := taskIDParam(c)
+	if !ok {
+		return
+	}
+	var request scanTaskRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "Некорректный JSON запроса")
+		return
+	}
+	result, err := h.tasks.Scan(c.Request.Context(), service.ScanTaskInput{
+		ActorID:   claims.UserID,
+		ActorRole: claims.Role,
+		TaskID:    taskID,
+		Barcode:   request.Barcode,
+	})
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	if result != nil && result.Task != nil {
+		result.Task = taskForRole(result.Task, claims.Role)
+	}
+	response.JSON(c, http.StatusOK, result)
 }
 
 type updateTaskCompositionRequest struct {
@@ -365,6 +423,25 @@ func (h *TaskHandler) StatusHistory(c *gin.Context) {
 		return
 	}
 	items, err := h.tasks.StatusHistory(c.Request.Context(), claims.UserID, claims.Role, taskID)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	response.JSON(c, http.StatusOK, gin.H{"items": items})
+}
+
+// Events — GET /tasks/:taskID/events.
+func (h *TaskHandler) Events(c *gin.Context) {
+	claims, ok := middleware.CurrentClaims(c)
+	if !ok {
+		response.Error(c, http.StatusUnauthorized, "unauthorized", "Требуется авторизация")
+		return
+	}
+	taskID, ok := taskIDParam(c)
+	if !ok {
+		return
+	}
+	items, err := h.tasks.Events(c.Request.Context(), claims.UserID, claims.Role, taskID)
 	if err != nil {
 		writeServiceError(c, err)
 		return

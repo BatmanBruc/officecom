@@ -1,10 +1,12 @@
 <script setup lang="ts">
+import { computed } from 'vue'
+
 import AppCard from '@/components/ui/AppCard.vue'
-import { ORDER_STATUS_META } from '@/constants/orders'
+import { orderStatusDisplay } from '@/constants/orders'
 import type { Order, OrderStatus } from '@/types'
 import { formatDate, formatPersonName } from '@/utils/format'
 
-defineProps<{
+const props = defineProps<{
   order: Order
 }>()
 
@@ -13,6 +15,8 @@ const emit = defineEmits<{
 }>()
 
 type AntBadgeStatus = 'success' | 'processing' | 'default' | 'error' | 'warning'
+
+const statusDisplay = computed(() => orderStatusDisplay(props.order))
 
 function antStatus(status: OrderStatus): AntBadgeStatus {
   switch (status) {
@@ -23,7 +27,8 @@ function antStatus(status: OrderStatus): AntBadgeStatus {
     case 'ready':
       return 'warning'
     case 'completed':
-      return 'success'
+      // Полный возврат показываем нейтрально, а не как успешное завершение.
+      return statusDisplay.value.isReturn ? 'default' : 'success'
     default:
       return 'default'
   }
@@ -50,7 +55,7 @@ function antStatus(status: OrderStatus): AntBadgeStatus {
         <div class="min-w-0">
           <a-badge
             :status="antStatus(order.status)"
-            :text="ORDER_STATUS_META[order.status].label"
+            :text="statusDisplay.label"
             class="shrink-0 whitespace-nowrap"
           />
           <div v-if="order.master" class="mt-1 truncate text-xs text-slate-500 text-right">

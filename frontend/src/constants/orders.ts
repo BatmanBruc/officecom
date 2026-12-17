@@ -37,6 +37,48 @@ export const ORDER_STATUS_META: Record<
   },
 }
 
+// Возврат — не отдельный статус заказа в БД, а производное состояние оплаты.
+// Полный возврат показываем как «Возвращён», частичный — как «Завершён · возврат».
+export type OrderStatusView = OrderStatus | 'returned'
+
+export interface OrderStatusDisplay {
+  view: OrderStatusView
+  label: string
+  tone: BadgeTone
+  description: string
+  isReturn: boolean
+}
+
+export function orderStatusDisplay(order: {
+  status: OrderStatus
+  payment_status: PaymentStatus
+  paid_amount?: number
+  refunded_amount?: number
+}): OrderStatusDisplay {
+  const meta = ORDER_STATUS_META[order.status]
+  const refunded = order.refunded_amount ?? 0
+  const paid = order.paid_amount ?? 0
+  if (order.status !== 'completed' || refunded <= 0) {
+    return { view: order.status, ...meta, isReturn: false }
+  }
+  if (paid > 0 && refunded >= paid) {
+    return {
+      view: 'returned',
+      label: 'Возвращён',
+      tone: 'neutral',
+      description: 'Оплата полностью возвращена клиенту',
+      isReturn: true,
+    }
+  }
+  return {
+    view: order.status,
+    label: `${meta.label} · возврат`,
+    tone: 'warning',
+    description: 'Завершён, оформлен частичный возврат',
+    isReturn: true,
+  }
+}
+
 export const ORDER_STATUS_OPTIONS: { value: OrderStatus; label: string }[] = (
   Object.entries(ORDER_STATUS_META) as [OrderStatus, (typeof ORDER_STATUS_META)[OrderStatus]][]
 )
@@ -68,7 +110,6 @@ export const FULFILLMENT_HINTS: Record<FulfillmentType, string> = {
 
 export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
   cash: 'Наличными',
-  online: 'Онлайн',
 }
 
 export const PAYMENT_STATUS_META: Record<
@@ -77,6 +118,7 @@ export const PAYMENT_STATUS_META: Record<
 > = {
   unpaid: { label: 'Не оплачен', tone: 'warning' },
   paid: { label: 'Оплачен', tone: 'success' },
+  partial_refunded: { label: 'Частичный возврат', tone: 'warning' },
   refunded: { label: 'Возврат', tone: 'neutral' },
 }
 

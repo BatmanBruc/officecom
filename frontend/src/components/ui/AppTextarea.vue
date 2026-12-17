@@ -19,7 +19,7 @@ const id = useId()
 
 <template>
   <div>
-    <label v-if="label" :for="id" class="mb-1.5 block text-sm font-medium text-slate-700">
+    <label v-if="label" :for="id" class="mb-1.5 block text-sm font-medium text-slate-900">
       {{ label }}
     </label>
 

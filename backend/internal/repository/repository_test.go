@@ -68,3 +68,26 @@ func TestUniqueUUIDs(t *testing.T) {
 		t.Fatalf("nil input must return nil, got %v", got)
 	}
 }
+
+func TestSearchDigits(t *testing.T) {
+	tests := []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{"plain", "9143324739", "9143324739"},
+		{"plus and spaces", "+7 914 332-47-39", "79143324739"},
+		{"eight prefix", "8 (914) 332-47-39", "89143324739"},
+		{"letters ignored", "тел. 8-914-332-47-39", "89143324739"},
+		{"no digits", "Шемереко", ""},
+		{"empty", "", ""},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := searchDigits(test.input); got != test.want {
+				t.Fatalf("searchDigits(%q) = %q, want %q", test.input, got, test.want)
+			}
+		})
+	}
+}
