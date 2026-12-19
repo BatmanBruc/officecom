@@ -13,26 +13,57 @@ import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { productsApi } from '@/api/products'
+import { equipmentApi } from '@/api/equipment'
+import ProductFormModal from '@/components/domain/ProductFormModal.vue'
+import AppButton from '@/components/ui/AppButton.vue'
 import AppCard from '@/components/ui/AppCard.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
-import type { Product } from '@/types'
+import { useAuthStore } from '@/stores/auth'
+import type { EquipmentType, EquipmentTypeField, Product } from '@/types'
 import { apiErrorText, showApiError } from '@/utils/errors'
 import { formatPrice } from '@/utils/format'
 
 const route = useRoute()
 const router = useRouter()
+const auth = useAuthStore()
 const product = ref<Product | null>(null)
+const productType = ref<EquipmentType | null>(null)
 const loading = ref(false)
 const error = ref('')
+const showEdit = ref(false)
+const canManageProducts = computed(
+  () => auth.role === 'manager' || auth.role === 'admin',
+)
 
 const productId = computed(() => String((route.params as { id?: string | string[] }).id ?? ''))
+const fields = computed(() =>
+  (productType.value?.fields ?? [])
+    .filter((field) => field.is_active)
+    .sort((left, right) => left.sort_order - right.sort_order),
+)
+
+function fieldLabel(field: EquipmentTypeField): string {
+  const raw = product.value?.attributes?.[field.field_key]
+  if (raw === null || raw === undefined || raw === '') return '—'
+  if (field.data_type === 'bool') {
+    return raw === true || raw === 'true' || raw === 1 || raw === '1' ? 'Да' : 'Нет'
+  }
+  const value = String(raw)
+  const option = (field.options ?? []).find(
+    (item) => item.value === value || item.label === value,
+  )
+  return option?.label ?? value
+}
 
 async function load(): Promise<void> {
   loading.value = true
   error.value = ''
   try {
     product.value = await productsApi.get(productId.value)
+    productType.value = product.value.product_type_id
+      ? await equipmentApi.getType(product.value.product_type_id)
+      : null
   } catch (caught) {
     error.value = apiErrorText(caught, 'Не удалось загрузить товар')
     showApiError(caught, 'Не удалось загрузить товар')
@@ -44,6 +75,11 @@ async function load(): Promise<void> {
 onMounted(() => {
   void load()
 })
+
+function onProductSaved(saved: Product): void {
+  product.value = saved
+  showEdit.value = false
+}
 </script>
 
 <template>
@@ -53,6 +89,9 @@ onMounted(() => {
       :description="product ? product.name : ''"
     >
       <template #actions>
+        <AppButton v-if="canManageProducts && product" @click="showEdit = true">
+          Редактировать
+        </AppButton>
         <a-button @click="router.push('/products')">
           <template #icon><AppIcon name="arrow-left" class="size-4" /></template>
           Назад
@@ -77,6 +116,17 @@ onMounted(() => {
       </div>
 
       <AppCard v-else-if="product">
+        <div v-if="fields.length" class="border-b border-slate-100 px-5 py-4">
+          <h2 class="text-base font-semibold text-slate-900">Характеристики</h2>
+        </div>
+        <dl v-if="fields.length" class="grid gap-x-6 gap-y-4 px-5 py-4 sm:grid-cols-2">
+          <div v-for="field in fields" :key="field.id">
+            <dt class="text-sm text-slate-500">{{ field.label }}</dt>
+            <dd class="mt-0.5 text-sm font-medium text-slate-900">
+              {{ fieldLabel(field) }}
+            </dd>
+          </div>
+        </dl>
         <div class="border-b border-slate-100 px-5 py-4">
           <h2 class="text-base font-semibold text-slate-900">Информация</h2>
         </div>
@@ -92,9 +142,9 @@ onMounted(() => {
             </dd>
           </div>
           <div>
-            <dt class="text-sm text-slate-500">Группа</dt>
+              <dt class="text-sm text-slate-500">Тип</dt>
             <dd class="mt-0.5 text-sm font-medium text-slate-900">
-              {{ product.product_type?.name || 'Без группы' }}
+              {{ product.product_type?.name || 'Без типа' }}
             </dd>
           </div>
           <div>
@@ -112,5 +162,12 @@ onMounted(() => {
         </dl>
       </AppCard>
     </div>
+
+    <ProductFormModal
+      v-if="showEdit && product"
+      :product="product"
+      @close="showEdit = false"
+      @saved="onProductSaved"
+    />
   </div>
 </template>

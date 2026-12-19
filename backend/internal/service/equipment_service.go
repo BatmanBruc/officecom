@@ -464,7 +464,16 @@ func (s *EquipmentService) validateAttributes(
 	typeID uint64,
 	input map[string]any,
 ) (map[string]any, error) {
-	equipmentType, err := s.types.FindTypeByID(ctx, typeID)
+	return validateTypeAttributes(ctx, s.types, typeID, input)
+}
+
+func validateTypeAttributes(
+	ctx context.Context,
+	types repository.EquipmentTypeRepository,
+	typeID uint64,
+	input map[string]any,
+) (map[string]any, error) {
+	equipmentType, err := types.FindTypeByID(ctx, typeID)
 	if err != nil {
 		return nil, mapRepositoryError(err)
 	}
@@ -514,7 +523,7 @@ func (s *EquipmentService) validateAttributes(
 			return nil, invalid("поле %q: %s", key, err)
 		}
 		if len(field.Options) > 0 {
-			normalized, err = s.normalizeOptionValue(ctx, equipmentType, field, input, normalized)
+			normalized, err = normalizeOptionValue(ctx, types, equipmentType, field, input, normalized)
 			if err != nil {
 				return nil, err
 			}
@@ -524,8 +533,9 @@ func (s *EquipmentService) validateAttributes(
 	return result, nil
 }
 
-func (s *EquipmentService) normalizeOptionValue(
+func normalizeOptionValue(
 	ctx context.Context,
+	types repository.EquipmentTypeRepository,
 	equipmentType *domain.EquipmentType,
 	field domain.EquipmentTypeField,
 	allValues map[string]any,
@@ -551,7 +561,7 @@ func (s *EquipmentService) normalizeOptionValue(
 	}
 
 	if matched.ParentID != nil {
-		parent, err := s.types.FindOptionByID(ctx, *matched.ParentID)
+		parent, err := types.FindOptionByID(ctx, *matched.ParentID)
 		if err != nil {
 			return nil, mapRepositoryError(err)
 		}

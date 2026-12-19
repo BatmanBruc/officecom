@@ -24,8 +24,8 @@ type User struct {
 	PasswordHash string    `gorm:"size:255;not null" json:"-"`
 	IsActive     bool      `gorm:"not null;default:true" json:"is_active"`
 
-	// Competencies — услуги, которые инженер имеет право выполнять.
-	Competencies []Service `gorm:"many2many:engineer_competencies;" json:"competencies,omitempty"`
+	// Competencies — типы задач, которые инженер умеет выполнять.
+	Competencies []TaskType `gorm:"many2many:engineer_task_type_competencies;" json:"competencies,omitempty"`
 
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`

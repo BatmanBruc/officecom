@@ -11,6 +11,7 @@ import { useRouter } from 'vue-router'
 import { ordersApi } from '@/api/orders'
 import { clientEquipmentApi } from '@/api/clientEquipment'
 import { tasksApi } from '@/api/tasks'
+import { useAutoRefresh } from '@/composables/autoRefresh'
 import { useBarcodeContext } from '@/composables/barcodeContext'
 import OrderCard from '@/components/domain/OrderCard.vue'
 import AppBadge from '@/components/ui/AppBadge.vue'
@@ -137,11 +138,10 @@ onMounted(() => {
   }
 })
 
-const refreshTimer = setInterval(() => {
-  if (page.value === 1 && !loading.value && !loadingMore.value) {
-    void load({ reset: true, silent: true })
-  }
-}, 30000)
+useAutoRefresh(() => load({ reset: true, silent: true }), {
+  interval: 3000,
+  enabled: () => page.value === 1 && !loading.value && !loadingMore.value,
+})
 
 watch(activeStatus, () => {
   void load()
@@ -164,7 +164,6 @@ watch(
 
 onBeforeUnmount(() => {
   if (searchTimer) clearTimeout(searchTimer)
-  clearInterval(refreshTimer)
   pageObserver?.disconnect()
 })
 

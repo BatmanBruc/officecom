@@ -9,6 +9,7 @@ definePage({
   },
 })
 
+import { message } from 'antdv-next'
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
@@ -20,6 +21,7 @@ import AppIcon from '@/components/ui/AppIcon.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import type { ClientEquipment, EquipmentItem, EquipmentType, EquipmentTypeField } from '@/types'
 import { apiErrorText } from '@/utils/errors'
+import { printBarcodeLabel } from '@/utils/barcode'
 import { formatDateTime, formatPersonName } from '@/utils/format'
 
 const route = useRoute()
@@ -84,6 +86,14 @@ function goBack(): void {
 
 function edit(): void {
   void router.push({ name: 'equipment', query: { edit: String(id) } })
+}
+
+function printBarcode(): void {
+  const code = equipment.value?.barcode
+  if (!code) return
+  if (!printBarcodeLabel(code, equipment.value?.name ?? '')) {
+    message.error('Разрешите всплывающие окна для печати штрихкода')
+  }
 }
 
 onMounted(load)
@@ -152,6 +162,16 @@ onMounted(load)
             <h2 class="text-sm font-semibold text-slate-900">Информация</h2>
           </div>
           <dl class="divide-y divide-slate-100 px-5">
+            <div v-if="equipment.barcode" class="flex items-center justify-between gap-3 py-3">
+              <dt class="text-xs text-slate-500">Штрихкод</dt>
+              <dd class="flex items-center gap-2">
+                <span class="font-mono text-xs text-slate-900">{{ equipment.barcode }}</span>
+                <AppButton size="sm" variant="secondary" @click="printBarcode">
+                  <template #icon><AppIcon name="printer" class="size-4" /></template>
+                  Печать
+                </AppButton>
+              </dd>
+            </div>
             <div class="flex items-center justify-between gap-3 py-3">
               <dt class="text-xs text-slate-500">ID</dt>
               <dd class="font-mono text-xs text-slate-900">{{ equipment.id }}</dd>

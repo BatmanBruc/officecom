@@ -11,29 +11,44 @@ definePage({
 
 import { message } from 'antdv-next'
 import { computed, onMounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 
 import { clientEquipmentApi } from '@/api/clientEquipment'
+import { ordersApi } from '@/api/orders'
 import { tasksApi } from '@/api/tasks'
+import { taskTypesApi } from '@/api/taskTypes'
 import { usersApi } from '@/api/users'
+import CartridgeTaskForm from '@/components/domain/CartridgeTaskForm.vue'
+import { useAutoRefresh } from '@/composables/autoRefresh'
 import AppBadge from '@/components/ui/AppBadge.vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppEmptyState from '@/components/ui/AppEmptyState.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import AppInput from '@/components/ui/AppInput.vue'
+import AppModal from '@/components/ui/AppModal.vue'
 import AppSelect from '@/components/ui/AppSelect.vue'
 import AppTextarea from '@/components/ui/AppTextarea.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import { useBarcodeContext } from '@/composables/barcodeContext'
 import { TASK_STATUS_META } from '@/constants/orders'
 import { useAuthStore } from '@/stores/auth'
-import type { OrderReturn, OrderTask, TaskStatus, User } from '@/types'
+import type {
+  Order,
+  OrderReturn,
+  OrderTask,
+  OrderTaskPayload,
+  TaskStatus,
+  TaskType,
+  User,
+} from '@/types'
 import { errorText } from '@/utils/errors'
 import { formatDate, formatPersonName, shortId } from '@/utils/format'
 
 const router = useRouter()
+const route = useRoute()
 const auth = useAuthStore()
 const canManage = computed(() => auth.role === 'manager' || auth.role === 'admin')
+const isOrdinaryList = computed(() => String(route.query.type ?? '') === 'ordinary')
 const engineers = ref<User[]>([])
 const assigningTaskId = ref('')
 const deletingTaskId = ref('')
@@ -52,6 +67,38 @@ const search = ref('')
 const status = ref<TaskStatus | 'all'>('all')
 const loading = ref(false)
 const error = ref('')
+const showCreateTask = ref(false)
+const createTaskLoading = ref(false)
+const createTaskSaving = ref(false)
+const createTaskError = ref('')
+const createOrders = ref<Order[]>([])
+const createTaskTypes = ref<TaskType[]>([])
+const createOrderId = ref('')
+const createTaskTypeId = ref('')
+const createWithoutOrder = ref(false)
+
+const createOrderOptions = computed(() =>
+  createOrders.value.map((order) => ({
+    value: order.id,
+    label: `Заказ #${order.number || order.external_id || shortId(order.id)} · ${
+      order.client ? formatPersonName(order.client) : order.contact_name || 'Без клиента'
+    }`,
+  })),
+)
+const createTaskTypeOptions = computed(() =>
+  createTaskTypes.value.map((type) => ({ value: type.id, label: type.name })),
+)
+const selectedCreateOrder = computed(
+  () => createOrders.value.find((order) => order.id === createOrderId.value) ?? null,
+)
+const selectedCreateTaskType = computed(
+  () => createTaskTypes.value.find((type) => type.id === createTaskTypeId.value) ?? null,
+)
+const canShowCreateTaskForm = computed(
+  () =>
+    Boolean(selectedCreateTaskType.value) &&
+    (createWithoutOrder.value || Boolean(selectedCreateOrder.value)),
+)
 
 const statusOptions: { value: TaskStatus | 'all'; label: string }[] = [
   { value: 'all', label: 'Все статусы' },
@@ -117,11 +164,12 @@ function actionLabel(current: TaskStatus, target: TaskStatus): string {
 }
 
 function actionsFor(task: OrderTask): TaskAction[] {
-  // Импортированные задачи (без заказа) доступны только для просмотра.
-  if (!task.order_id) return []
+  // Импортированные задачи доступны только для просмотра.
+  if (isImportedTask(task)) return []
   if (auth.role === 'engineer' && task.engineer_id !== auth.user?.id) {
     if (
-      !task.engineer_id && task.order_status === 'formed' &&
+      !task.engineer_id &&
+      (!task.order_id || task.order_status === 'formed') &&
       (TASK_TRANSITIONS[task.status] ?? []).includes('in_progress') &&
       !(task.status === 'returned' && latestReturn(task)?.final)
     ) {
@@ -134,7 +182,8 @@ function actionsFor(task: OrderTask): TaskAction[] {
       if (target === 'in_progress' && !task.engineer_id) return false
       if (
         target === 'returned' &&
-        (task.order_status !== 'completed' ||
+        (!task.order_id ||
+          task.order_status !== 'completed' ||
           (task.order_payment_status !== 'paid' &&
             task.order_payment_status !== 'partial_refunded'))
       ) {
@@ -154,26 +203,48 @@ function actionsFor(task: OrderTask): TaskAction[] {
     .map((target) => ({ status: target, label: actionLabel(task.status, target) }))
 }
 
+function isImportedTask(task: OrderTask): boolean {
+  return !task.order_id && (Boolean(task.external_id) || !task.task_type_id)
+}
+
+function canOpenTask(task: OrderTask): boolean {
+  return Boolean(task.order_id || task.task_type_id)
+}
+
+function canViewTask(task: OrderTask): boolean {
+  if (canManage.value) return true
+  if (task.engineer_id === auth.user?.id) return true
+  if (task.engineer_id) return false
+  if (!task.order_id) return Boolean(task.task_type_id)
+  return task.order_status === 'formed'
+}
+
 function latestReturn(task: OrderTask): OrderReturn | undefined {
   return task.returns?.[0]
 }
 
-async function load(): Promise<void> {
-  loading.value = true
-  error.value = ''
+async function load(silent = false): Promise<void> {
+  if (!silent) {
+    loading.value = true
+    error.value = ''
+  }
   try {
     const data = await tasksApi.list({
       page: page.value,
       limit,
       ...(search.value.trim() ? { search: search.value.trim() } : {}),
       ...(status.value !== 'all' ? { status: status.value } : {}),
+      ...(isOrdinaryList.value ? { task_type_code: 'ordinary' } : {}),
     })
     tasks.value = data.items
     total.value = data.total
+    error.value = ''
   } catch (caught) {
-    error.value = errorText(caught, 'Не удалось загрузить задачи')
+    if (!silent) {
+      error.value = errorText(caught, 'Не удалось загрузить задачи')
+    }
   } finally {
-    loading.value = false
+    if (!silent) loading.value = false
   }
 }
 
@@ -188,7 +259,6 @@ function openOrder(task: OrderTask): void {
 }
 
 function openTask(task: OrderTask): void {
-  if (!task.order_id) return
   void router.push({ name: 'task-detail', params: { id: task.id } })
 }
 
@@ -287,6 +357,14 @@ watch(status, () => {
   void load()
 })
 
+watch(
+  () => route.query.type,
+  () => {
+    page.value = 1
+    void load()
+  },
+)
+
 async function loadEngineers(): Promise<void> {
   if (!canManage.value) return
   try {
@@ -294,6 +372,72 @@ async function loadEngineers(): Promise<void> {
     engineers.value = data.items
   } catch {
     engineers.value = []
+  }
+}
+
+async function openCreateTask(): Promise<void> {
+  if (!canManage.value) return
+  showCreateTask.value = true
+  createTaskError.value = ''
+  createTaskLoading.value = true
+  try {
+    const [orderPage, types] = await Promise.all([
+      ordersApi.list({ limit: 100 }),
+      taskTypesApi.list(),
+    ])
+    createOrders.value = orderPage.items.filter((order) => order.status !== 'completed')
+    createTaskTypes.value = types
+    createWithoutOrder.value = createOrders.value.length === 0
+    if (!createOrders.value.some((order) => order.id === createOrderId.value)) {
+      createOrderId.value = createOrders.value[0]?.id ?? ''
+    }
+    if (!createTaskTypes.value.some((type) => type.id === createTaskTypeId.value)) {
+      const preferred = isOrdinaryList.value
+        ? createTaskTypes.value.find((type) => type.code === 'ordinary')
+        : createTaskTypes.value.find((type) => type.code === 'cartridge_work')
+      createTaskTypeId.value = preferred?.id ?? createTaskTypes.value[0]?.id ?? ''
+    }
+  } catch (caught) {
+    createTaskError.value = errorText(caught, 'Не удалось загрузить заказы и типы задач')
+  } finally {
+    createTaskLoading.value = false
+  }
+}
+
+function openNewOrder(): void {
+  showCreateTask.value = false
+  void router.push({ name: 'order-new' })
+}
+
+async function saveCreatedTask(value: {
+  tasks: { payload: OrderTaskPayload }[]
+}): Promise<void> {
+  if (createTaskSaving.value) return
+  if (!createWithoutOrder.value && !createOrderId.value) return
+  createTaskSaving.value = true
+  createTaskError.value = ''
+  try {
+    for (const item of value.tasks) {
+      if (createWithoutOrder.value) {
+        await tasksApi.createStandalone({
+          task_type_id: item.payload.task_type_id,
+          ...(item.payload.engineer_id ? { engineer_id: item.payload.engineer_id } : {}),
+          equipment_ids: item.payload.equipment_ids,
+          service_selections: item.payload.service_selections,
+          product_selections: item.payload.product_selections,
+          ...(item.payload.comment ? { comment: item.payload.comment } : {}),
+        })
+      } else {
+        await tasksApi.create(createOrderId.value, item.payload)
+      }
+    }
+    showCreateTask.value = false
+    message.success('Задача создана')
+    await load()
+  } catch (caught) {
+    createTaskError.value = errorText(caught, 'Не удалось создать задачу')
+  } finally {
+    createTaskSaving.value = false
   }
 }
 
@@ -427,17 +571,32 @@ onMounted(() => {
   void load()
   void loadEngineers()
 })
+
+useAutoRefresh(() => load(true), {
+  interval: 3000,
+  enabled: () =>
+    !loading.value &&
+    !showCreateTask.value &&
+    !actionModalOpen.value &&
+    !openingTaskByBarcode.value,
+})
 </script>
 
 <template>
   <div>
     <PageHeader
-      title="Задачи"
-      :description="auth.role === 'engineer'
-        ? ''
-        : 'Задачи по заказам клиентов: исполнитель, срок и статус.'"
+      :title="isOrdinaryList ? 'Общие задачи' : 'Задачи'"
+      :description="isOrdinaryList
+        ? 'Задачи типа «Общая».'
+        : auth.role === 'engineer'
+          ? ''
+          : 'Задачи по заказам и отдельные задачи: исполнитель, срок и статус.'"
     >
       <template #actions>
+        <AppButton v-if="canManage" variant="primary" @click="openCreateTask">
+          <template #icon><AppIcon name="plus" class="size-4" /></template>
+          Создать задачу
+        </AppButton>
         <AppButton variant="secondary" :loading="loading" @click="load">
           <template #icon><AppIcon name="refresh" class="size-4" /></template>
           Обновить
@@ -470,7 +629,7 @@ onMounted(() => {
       <div v-else-if="tasks.length === 0" class="rounded-2xl border border-slate-200 bg-white px-5 py-8">
         <AppEmptyState
           title="Задачи не найдены"
-          description="Измените фильтры или создайте задачу в заказе."
+          description="Измените фильтры или создайте задачу."
         />
       </div>
 
@@ -487,7 +646,7 @@ onMounted(() => {
                 <AppBadge :tone="TASK_STATUS_META[task.status].tone">
                   {{ TASK_STATUS_META[task.status].label }}
                 </AppBadge>
-                <AppBadge v-if="auth.role === 'engineer' && !task.engineer_id && task.order_id" tone="info">
+                <AppBadge v-if="auth.role === 'engineer' && !task.engineer_id" tone="info">
                   Без исполнителя
                 </AppBadge>
               </div>
@@ -496,10 +655,22 @@ onMounted(() => {
                   Заказ: {{ shortId(task.order_id) }}
                 </template>
                 <template v-else>
-                  {{ task.client_name || 'Импортированная задача' }}
-                  <span v-if="task.external_number"> · №{{ task.external_number }}</span>
+                  {{
+                    task.task_type_id
+                      ? 'Без заказа'
+                      : task.client_name || 'Импортированная задача'
+                  }}
+                  <span v-if="!task.task_type_id && task.external_number">
+                    · №{{ task.external_number }}
+                  </span>
                 </template>
                 · создана {{ formatDate(task.created_at) }}
+              </p>
+              <p
+                v-if="task.client_comment"
+                class="mt-2 line-clamp-2 whitespace-pre-line text-xs text-slate-500"
+              >
+                Описание: {{ task.client_comment }}
               </p>
 
               <div class="mt-3 flex flex-wrap gap-2">
@@ -543,7 +714,7 @@ onMounted(() => {
                   {{ action.label }}
                 </AppButton>
                 <a-button
-                  v-if="canManage && task.order_id"
+                  v-if="canManage && canOpenTask(task)"
                   type="text"
                   danger
                   size="small"
@@ -560,7 +731,7 @@ onMounted(() => {
                 До {{ formatDate(task.due_date) }}
               </span>
               <div
-                v-if="canManage && task.order_id"
+                v-if="canManage && canOpenTask(task)"
                 class="flex items-center gap-2"
               >
                 <span class="text-xs text-slate-500">Инженер</span>
@@ -577,7 +748,7 @@ onMounted(() => {
                 Инженер: {{ shortId(task.engineer_id) }}
               </span>
               <span
-                v-if="!task.order_id"
+                v-if="isImportedTask(task)"
                 class="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600"
               >
                 Только просмотр
@@ -591,7 +762,7 @@ onMounted(() => {
                 Открыть заказ
               </AppButton>
               <AppButton
-                v-if="task.order_id && (canManage || task.engineer_id === auth.user?.id)"
+                v-if="canOpenTask(task) && canViewTask(task)"
                 size="sm"
                 variant="primary"
                 @click="openTask(task)"
@@ -686,5 +857,69 @@ onMounted(() => {
         </AppButton>
       </template>
     </a-modal>
+
+    <AppModal
+      v-if="showCreateTask"
+      wide
+      title="Создать задачу"
+      description="Выберите заказ или создайте задачу без заказа."
+      @close="showCreateTask = false"
+    >
+      <div v-if="createTaskLoading" class="py-8 text-center text-sm text-slate-500">
+        Загрузка…
+      </div>
+      <div v-else class="space-y-4">
+        <div
+          v-if="createOrders.length === 0"
+          class="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800"
+        >
+          <p>
+            Открытых заказов нет. Задача будет создана без заказа.
+          </p>
+          <AppButton
+            class="mt-2"
+            size="sm"
+            variant="secondary"
+            @click="openNewOrder"
+          >
+            Создать заказ
+          </AppButton>
+        </div>
+        <a-checkbox v-model:checked="createWithoutOrder">
+          Без заказа (отдельная задача)
+        </a-checkbox>
+        <AppSelect
+          v-if="!createWithoutOrder"
+          v-model="createOrderId"
+          label="Заказ"
+          :options="createOrderOptions"
+          placeholder="Выберите заказ"
+        />
+        <p v-if="!createWithoutOrder && createOrders.length === 0" class="text-sm text-slate-500">
+          Нет заказов, в которые можно добавить задачу.
+        </p>
+        <AppSelect
+          v-if="createWithoutOrder || selectedCreateOrder"
+          v-model="createTaskTypeId"
+          label="Тип задачи"
+          :options="createTaskTypeOptions"
+          placeholder="Выберите тип задачи"
+        />
+        <p v-if="createWithoutOrder" class="text-xs text-slate-500">
+          Задача будет создана без привязки к заказу.
+        </p>
+        <p v-if="createTaskError" class="text-sm text-red-600">{{ createTaskError }}</p>
+        <CartridgeTaskForm
+          v-if="canShowCreateTaskForm"
+          :key="`${createWithoutOrder ? 'standalone' : selectedCreateOrder?.id || ''}-${createTaskTypeId}`"
+          :client-id="createWithoutOrder ? '' : selectedCreateOrder?.client?.id || ''"
+          :task-type-id="createTaskTypeId"
+          :engineers="engineers"
+          submit-label="Создать задачу"
+          @saved="saveCreatedTask"
+          @cancel="showCreateTask = false"
+        />
+      </div>
+    </AppModal>
   </div>
 </template>

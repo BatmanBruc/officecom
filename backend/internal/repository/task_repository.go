@@ -63,6 +63,18 @@ func (r *taskRepository) Update(ctx context.Context, task *domain.Task) error {
 	}))
 }
 
+func (r *taskRepository) AssignEngineerByOrder(
+	ctx context.Context,
+	orderID, engineerID uuid.UUID,
+) error {
+	err := r.db.WithContext(ctx).
+		Model(&domain.Task{}).
+		Where("order_id = ?", orderID).
+		Update("engineer_id", engineerID).
+		Error
+	return wrapError("assign order engineer to tasks", err)
+}
+
 func (r *taskRepository) FindByID(ctx context.Context, id uuid.UUID) (*domain.Task, error) {
 	var task domain.Task
 	err := r.taskWithDetails(r.db.WithContext(ctx)).
@@ -86,8 +98,11 @@ func (r *taskRepository) List(
 		if filter.VisibleToEngineer != nil {
 			query = query.Where(`(tasks.engineer_id = ? OR (tasks.engineer_id IS NULL
 				AND COALESCE(tasks.external_id, '') = ''
-				AND EXISTS (SELECT 1 FROM orders pool_order WHERE pool_order.id = tasks.order_id
-				AND pool_order.status = ? AND COALESCE(pool_order.external_id, '') = '')))`,
+				AND (
+					(tasks.order_id IS NULL AND tasks.task_type_id IS NOT NULL)
+					OR EXISTS (SELECT 1 FROM orders pool_order WHERE pool_order.id = tasks.order_id
+						AND pool_order.status = ? AND COALESCE(pool_order.external_id, '') = '')
+				)))`,
 				*filter.VisibleToEngineer, domain.OrderStatusFormed)
 		}
 		if filter.EngineerID != nil {
@@ -95,6 +110,12 @@ func (r *taskRepository) List(
 		}
 		if filter.Status != nil {
 			query = query.Where("tasks.status = ?", *filter.Status)
+		}
+		if code := strings.TrimSpace(filter.TaskTypeCode); code != "" {
+			query = query.Where(
+				"EXISTS (SELECT 1 FROM task_types tt WHERE tt.id = tasks.task_type_id AND tt.code = ?)",
+				code,
+			)
 		}
 		if filter.HasEquipment {
 			query = query.Where("EXISTS (SELECT 1 FROM task_equipment te WHERE te.task_id = tasks.id)")

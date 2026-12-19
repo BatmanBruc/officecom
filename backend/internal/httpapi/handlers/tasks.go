@@ -20,6 +20,7 @@ import (
 type TaskManagementService interface {
 	Claim(ctx context.Context, actorID uuid.UUID, role domain.Role, taskID uuid.UUID) (*domain.Task, error)
 	Create(ctx context.Context, input service.CreateTaskInput) (*domain.Task, error)
+	CreateStandaloneTask(ctx context.Context, input service.CreateStandaloneTaskInput) (*domain.Task, error)
 	List(ctx context.Context, actorID uuid.UUID, role domain.Role, filter repository.TaskFilter) ([]domain.Task, int64, error)
 	Get(ctx context.Context, actorID uuid.UUID, role domain.Role, taskID uuid.UUID) (*domain.Task, error)
 	Update(ctx context.Context, input service.UpdateTaskInput) (*domain.Task, error)
@@ -53,6 +54,16 @@ type taskProductSelectionRequest struct {
 }
 
 type createTaskRequest struct {
+	TaskTypeID        uuid.UUID                     `json:"task_type_id"`
+	EngineerID        *uuid.UUID                    `json:"engineer_id"`
+	EquipmentIDs      []uint64                      `json:"equipment_ids"`
+	ServiceSelections []taskServiceSelectionRequest `json:"service_selections"`
+	ProductSelections []taskProductSelectionRequest `json:"product_selections"`
+	Comment           string                        `json:"comment"`
+	DueDate           *time.Time                    `json:"due_date"`
+}
+
+type createStandaloneTaskRequest struct {
 	TaskTypeID        uuid.UUID                     `json:"task_type_id"`
 	EngineerID        *uuid.UUID                    `json:"engineer_id"`
 	EquipmentIDs      []uint64                      `json:"equipment_ids"`
@@ -111,6 +122,50 @@ func (h *TaskHandler) Create(c *gin.Context) {
 	response.JSON(c, http.StatusCreated, taskForRole(task, claims.Role))
 }
 
+// CreateStandalone — POST /tasks.
+func (h *TaskHandler) CreateStandalone(c *gin.Context) {
+	claims, ok := middleware.CurrentClaims(c)
+	if !ok {
+		response.Error(c, http.StatusUnauthorized, "unauthorized", "Требуется авторизация")
+		return
+	}
+	var request createStandaloneTaskRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "Некорректный JSON запроса")
+		return
+	}
+	services := make([]service.TaskServiceSelection, 0, len(request.ServiceSelections))
+	for _, item := range request.ServiceSelections {
+		services = append(services, service.TaskServiceSelection{
+			TaskTypeServiceID: item.TaskTypeServiceID,
+			ServiceID:         item.ServiceID,
+		})
+	}
+	products := make([]service.TaskProductSelection, 0, len(request.ProductSelections))
+	for _, item := range request.ProductSelections {
+		products = append(products, service.TaskProductSelection{
+			TaskTypeProductID: item.TaskTypeProductID,
+			ProductID:         item.ProductID,
+		})
+	}
+	task, err := h.tasks.CreateStandaloneTask(c.Request.Context(), service.CreateStandaloneTaskInput{
+		ActorID:           claims.UserID,
+		ActorRole:         claims.Role,
+		TaskTypeID:        request.TaskTypeID,
+		EngineerID:        request.EngineerID,
+		EquipmentIDs:      request.EquipmentIDs,
+		ServiceSelections: services,
+		ProductSelections: products,
+		Comment:           request.Comment,
+		DueDate:           request.DueDate,
+	})
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	response.JSON(c, http.StatusCreated, taskForRole(task, claims.Role))
+}
+
 // List — GET /tasks.
 func (h *TaskHandler) List(c *gin.Context) {
 	claims, ok := middleware.CurrentClaims(c)
@@ -124,6 +179,7 @@ func (h *TaskHandler) List(c *gin.Context) {
 	}
 	filter := repository.TaskFilter{
 		Search:       strings.TrimSpace(c.Query("search")),
+		TaskTypeCode: strings.TrimSpace(c.Query("task_type_code")),
 		HasEquipment: c.Query("has_equipment") == "true",
 		Page:         page,
 	}

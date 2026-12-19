@@ -36,7 +36,7 @@ internal/
 `repository` реализован: интерфейсы и GORM-адаптеры для `users`, `services`,
 `orders`, `order_items`, `order_status_histories`, `notifications`,
 `refresh_tokens`, `password_reset_tokens`; для join-таблицы
-`engineer_competencies` — отдельный `CompetencyRepository`. В `service` реализован `OrderService`; остальные
+`engineer_task_type_competencies` — отдельный `CompetencyRepository`. В `service` реализован `OrderService`; остальные
 сервисы появятся по мере подключения обработчиков. HTTP-слой не должен
 работать с GORM напрямую.
 
@@ -62,7 +62,7 @@ repos.Notifications.CountUnread(ctx, userID)
   прочитанными.
 - `RefreshTokenRepository` — поиск активного токена, отзыв, очистка истёкших.
 - `UserRepository` — CRUD пользователей; `CompetencyRepository` отдельно управляет
-  join-таблицей `engineer_competencies`, проверяя существование услуг и заменяя
+  join-таблицей `engineer_task_type_competencies`, проверяя существование типов задач и заменяя
   набор компетенций в транзакции.
 
 ## Catalog service
@@ -196,11 +196,11 @@ auth/ролевыми middleware и возвращают `501 not_implemented`.
   не выдаётся;
 - список пользователей (`GET /users`): менеджер видит клиентов, менеджеров и
   инженеров (кроме администраторов), администратор — всех; фильтры по роли,
-  активности, поиску и услуге;
+  активности, поиску и типу задачи;
 - изменение сотрудника (`PATCH /users/:id`): имя, контакты, роль, активность;
   администраторов менять нельзя, при деактивации/смене роли отзываются сессии;
 - компетенции инженера (`PUT /users/:id/competencies`): полная замена набора
-  услуг, только для роли `engineer`; пустой список очищает набор;
+  типов задач, только для роли `engineer`; пустой список очищает набор;
 - вход и выдача access + refresh;
 - refresh с ротацией refresh-токена;
 - logout с отзывом токена;
@@ -305,7 +305,7 @@ go run ./cmd/create-admin \
 Таблицы:
 
 - `users` — клиенты, инженеры, менеджеры, администраторы;
-- `engineer_competencies` — many-to-many компетенций;
+- `engineer_task_type_competencies` — many-to-many компетенций инженеров по типам задач;
 - `services` — каталог услуг; произвольные опции услуги хранятся в
   `services.options` (JSONB), отдельной таблицы моделей нет;
 - `orders` — шапка заказа-корзины: клиент, инженер, получение, оплата, статус;

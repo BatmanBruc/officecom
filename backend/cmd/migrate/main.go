@@ -44,6 +44,6 @@ func run() error {
 		return err
 	}
 
-	log.Info("database migrated", "tables", "users, services, engineer_competencies, products, actions, equipment_types, equipment_type_fields, equipment_field_options, equipment, client_equipment, tasks, orders, order_items, order_equipments, order_status_histories, notifications, password_reset_tokens, refresh_tokens")
+	log.Info("database migrated", "tables", "users, services, engineer_task_type_competencies, products, actions, equipment_types, equipment_type_fields, equipment_field_options, equipment, client_equipment, tasks, orders, order_items, order_equipments, order_status_histories, notifications, password_reset_tokens, refresh_tokens")
 	return nil
 }

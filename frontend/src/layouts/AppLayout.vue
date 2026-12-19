@@ -28,10 +28,11 @@ const navItems = computed<NavItem[]>(() => {
       return [
         { label: 'Заказы', to: '/orders', icon: 'orders' },
         { label: 'Задачи', to: '/tasks', icon: 'orders' },
+        { label: 'Общие задачи', to: '/tasks?type=ordinary', icon: 'orders' },
         { label: 'Каталог', to: '/catalog', icon: 'catalog' },
         { label: 'Оборудование', to: '/equipment', icon: 'catalog' },
         { label: 'Склад', to: '/warehouse', icon: 'catalog' },
-        { label: 'Типы оборудования', to: '/equipment-types', icon: 'catalog' },
+        { label: 'Типы оборудования и товаров', to: '/equipment-types', icon: 'catalog' },
         { label: 'Товары', to: '/products', icon: 'catalog' },
         { label: 'Команда', to: '/team', icon: 'team' },
         { label: 'Пользователи', to: '/users', icon: 'user' },
@@ -39,6 +40,7 @@ const navItems = computed<NavItem[]>(() => {
     case 'engineer':
       return [
         { label: 'Задачи', to: '/tasks', icon: 'orders' },
+        { label: 'Общие задачи', to: '/tasks?type=ordinary', icon: 'orders' },
         { label: 'Заказы', to: '/orders', icon: 'orders' },
         { label: 'Оборудование', to: '/equipment', icon: 'catalog' },
         { label: 'Склад', to: '/warehouse', icon: 'catalog' },
@@ -48,10 +50,11 @@ const navItems = computed<NavItem[]>(() => {
       return [
         { label: 'Заказы', to: '/orders', icon: 'orders' },
         { label: 'Задачи', to: '/tasks', icon: 'orders' },
+        { label: 'Общие задачи', to: '/tasks?type=ordinary', icon: 'orders' },
         { label: 'Каталог', to: '/catalog', icon: 'catalog' },
         { label: 'Оборудование', to: '/equipment', icon: 'catalog' },
         { label: 'Склад', to: '/warehouse', icon: 'catalog' },
-        { label: 'Типы оборудования', to: '/equipment-types', icon: 'catalog' },
+        { label: 'Типы оборудования и товаров', to: '/equipment-types', icon: 'catalog' },
         { label: 'Товары', to: '/products', icon: 'catalog' },
         { label: 'Команда', to: '/team', icon: 'team' },
         { label: 'Пользователи', to: '/users', icon: 'shield' },
@@ -74,6 +77,12 @@ const mobileItems = computed<NavItem[]>(() => [
 function isActive(item: NavItem): boolean {
   if (item.to === '/orders') {
     return route.path === '/orders' || (route.path.startsWith('/orders/') && route.path !== '/orders/new')
+  }
+  if (item.to === '/tasks?type=ordinary') {
+    return route.path === '/tasks' && String(route.query.type ?? '') === 'ordinary'
+  }
+  if (item.to === '/tasks') {
+    return route.path.startsWith('/tasks') && String(route.query.type ?? '') !== 'ordinary'
   }
   return route.path === item.to || route.path.startsWith(`${item.to}/`)
 }

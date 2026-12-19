@@ -69,7 +69,7 @@ type updateUserRequest struct {
 }
 
 type updateCompetenciesRequest struct {
-	ServiceIDs []uuid.UUID `json:"service_ids"`
+	TaskTypeIDs []uuid.UUID `json:"task_type_ids"`
 }
 
 // CreateUser — создание клиента, менеджера или инженера.
@@ -136,14 +136,14 @@ func (h *UserManagementHandler) ListUsers(c *gin.Context) {
 		role = &parsed
 	}
 
-	var serviceID *uuid.UUID
-	if raw := strings.TrimSpace(c.Query("service_id")); raw != "" {
+	var taskTypeID *uuid.UUID
+	if raw := strings.TrimSpace(c.Query("task_type_id")); raw != "" {
 		parsed, err := uuid.Parse(raw)
 		if err != nil {
-			response.Error(c, http.StatusBadRequest, "invalid_request", "Некорректный service_id")
+			response.Error(c, http.StatusBadRequest, "invalid_request", "Некорректный task_type_id")
 			return
 		}
-		serviceID = &parsed
+		taskTypeID = &parsed
 	}
 
 	var isActive *bool
@@ -177,12 +177,12 @@ func (h *UserManagementHandler) ListUsers(c *gin.Context) {
 	}
 
 	users, total, err := h.users.ListUsers(c.Request.Context(), service.ListUsersInput{
-		ActorID:   claims.UserID,
-		ActorRole: claims.Role,
-		Role:      role,
-		ServiceID: serviceID,
-		IsActive:  isActive,
-		Search:    c.Query("search"),
+		ActorID:    claims.UserID,
+		ActorRole:  claims.Role,
+		Role:       role,
+		TaskTypeID: taskTypeID,
+		IsActive:   isActive,
+		Search:     c.Query("search"),
 		Page: repository.Page{
 			Offset: (page - 1) * limit,
 			Limit:  limit,
@@ -249,7 +249,7 @@ func (h *UserManagementHandler) UpdateUser(c *gin.Context) {
 	response.JSON(c, http.StatusOK, user)
 }
 
-// UpdateCompetencies — замена набора услуг инженера.
+// UpdateCompetencies — замена набора типов задач инженера.
 func (h *UserManagementHandler) UpdateCompetencies(c *gin.Context) {
 	if h.users == nil {
 		response.Error(c, http.StatusServiceUnavailable, "not_configured", "Сервис пользователей недоступен")
@@ -273,16 +273,16 @@ func (h *UserManagementHandler) UpdateCompetencies(c *gin.Context) {
 		response.Error(c, http.StatusBadRequest, "invalid_request", "Некорректный JSON")
 		return
 	}
-	if request.ServiceIDs == nil {
-		response.Error(c, http.StatusUnprocessableEntity, "validation_error", "service_ids обязателен; для очистки передайте []")
+	if request.TaskTypeIDs == nil {
+		response.Error(c, http.StatusUnprocessableEntity, "validation_error", "task_type_ids обязателен; для очистки передайте []")
 		return
 	}
 
 	user, err := h.users.UpdateCompetencies(c.Request.Context(), service.UpdateCompetenciesInput{
-		ActorID:    claims.UserID,
-		ActorRole:  claims.Role,
-		UserID:     userID,
-		ServiceIDs: request.ServiceIDs,
+		ActorID:     claims.UserID,
+		ActorRole:   claims.Role,
+		UserID:      userID,
+		TaskTypeIDs: request.TaskTypeIDs,
 	})
 	if err != nil {
 		writeServiceError(c, err)

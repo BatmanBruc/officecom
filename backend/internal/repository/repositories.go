@@ -22,7 +22,6 @@ type Repositories struct {
 	Tasks               TaskRepository
 	TaskEvents          TaskEventRepository
 	TaskTypes           TaskTypeRepository
-	ProductTypes        ProductTypeRepository
 }
 
 // New создаёт набор GORM-репозиториев.
@@ -46,6 +45,5 @@ func New(db *gorm.DB) *Repositories {
 		Tasks:               newTaskRepository(db),
 		TaskEvents:          newTaskEventRepository(db),
 		TaskTypes:           newTaskTypeRepository(db),
-		ProductTypes:        newProductTypeRepository(db),
 	}
 }

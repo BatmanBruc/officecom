@@ -22,7 +22,7 @@ export interface User {
   phone?: string
   is_active: boolean
   created_at: string
-  competencies?: Service[]
+  competencies?: TaskType[]
 }
 
 export interface AuthSession {
@@ -228,6 +228,8 @@ export interface OrderTask {
   due_date?: string | null
   completed_at?: string | null
   work_started_at?: string | null
+  work_stopped_at?: string | null
+  work_paused_seconds?: number
   refill_started_at?: string | null
   refill_finished_at?: string | null
   equipment: TaskEquipment[]
@@ -279,8 +281,10 @@ export interface Order {
   equipment: OrderEquipment[]
 
   client?: OrderParticipant | null
+  engineer_id?: string | null
   engineer?: OrderParticipant | null
   manager?: OrderParticipant | null
+  purchased_equipment?: ClientEquipment[]
 
   contact_name: string
   contact_phone: string
@@ -499,12 +503,7 @@ export interface ClientEquipment {
   updated_at: string
 }
 
-export interface ProductType {
-  id: number
-  code: string
-  name: string
-  created_at: string
-}
+export type ProductType = EquipmentType
 
 export interface TaskTypeEquipment {
   id: string
@@ -588,6 +587,7 @@ export interface Product {
   price: number
   manufacturer: string | null
   vendor: string | null
+  attributes: Record<string, unknown>
   product_type_id?: number | null
   product_type?: ProductType | null
   created_at: string

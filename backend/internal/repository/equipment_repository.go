@@ -18,7 +18,20 @@ func newEquipmentTypeRepository(db *gorm.DB) *equipmentTypeRepository {
 }
 
 func (r *equipmentTypeRepository) CreateType(ctx context.Context, equipmentType *domain.EquipmentType) error {
-	return wrapError("create equipment type", r.db.WithContext(ctx).Create(equipmentType).Error)
+	return wrapError("create equipment type", r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(equipmentType).Error; err != nil {
+			return err
+		}
+		return tx.Exec(
+			`INSERT INTO task_type_products (
+				id, task_type_id, product_type_id, quantity, required, sort_order
+			)
+			SELECT gen_random_uuid(), tt.id, ?, 1, false, ?
+			FROM task_types tt
+			ON CONFLICT (task_type_id, product_type_id) DO NOTHING`,
+			equipmentType.ID, equipmentType.ID,
+		).Error
+	}))
 }
 
 func (r *equipmentTypeRepository) ListTypes(ctx context.Context) ([]domain.EquipmentType, error) {

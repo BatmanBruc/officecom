@@ -17,6 +17,7 @@ import { servicesApi } from '@/api/services'
 import { tasksApi } from '@/api/tasks'
 import { taskTypesApi } from '@/api/taskTypes'
 import { usersApi } from '@/api/users'
+import { useAutoRefresh } from '@/composables/autoRefresh'
 import { useBarcodeContext } from '@/composables/barcodeContext'
 import CartridgeTaskForm from '@/components/domain/CartridgeTaskForm.vue'
 import DetailRow from '@/components/domain/DetailRow.vue'
@@ -40,6 +41,7 @@ import {
 } from '@/constants/orders'
 import { useAuthStore } from '@/stores/auth'
 import type {
+  ClientEquipment,
   Order,
   EquipmentItem,
   OrderItem,
@@ -55,6 +57,7 @@ import type {
   User,
 } from '@/types'
 import { errorText } from '@/utils/errors'
+import { printBarcodeLabel } from '@/utils/barcode'
 import { formatDate, formatDateTime, formatPersonName, formatPrice, shortId } from '@/utils/format'
 
 const props = defineProps<{ id: string }>()
@@ -70,10 +73,16 @@ const engineers = ref<User[]>([])
 const loading = ref(true)
 const actionLoading = ref(false)
 const error = ref('')
+const purchasedEquipment = ref<ClientEquipment[]>([])
+const showPurchasedEquipmentModal = ref(false)
 
 const showEditOrderModal = ref(false)
 const editOrderSaving = ref(false)
 const editOrderError = ref('')
+const showOrderEngineerModal = ref(false)
+const selectedOrderEngineerId = ref('')
+const orderEngineerSaving = ref(false)
+const orderEngineerError = ref('')
 const editOrderForm = ref<EditOrderForm>({
   clientId: '',
   contactName: '',
@@ -128,6 +137,12 @@ const taskStatusError = ref('')
 
 const showTaskModal = ref(false)
 const taskTypes = ref<TaskType[]>([])
+const defaultTaskTypeId = computed(
+  () =>
+    taskTypes.value.find((type) => type.code === 'cartridge_work')?.id ??
+    taskTypes.value[0]?.id ??
+    '',
+)
 const selectedTaskTypeId = ref('')
 const taskAdding = ref(false)
 const taskError = ref('')
@@ -346,15 +361,25 @@ interface EditOrderForm {
 const canAddProducts = computed(
   () => canManage.value && order.value?.status !== 'completed',
 )
-async function load(): Promise<void> {
-  loading.value = true
-  error.value = ''
+async function load(silent = false): Promise<void> {
+  if (!silent) {
+    loading.value = true
+    error.value = ''
+  }
   try {
-    order.value = await ordersApi.get(props.id)
+    const loaded = await ordersApi.get(props.id)
+    order.value = loaded
+    error.value = ''
+    if (detailsTask.value) {
+      const updated = loaded.tasks?.find((task) => task.id === detailsTask.value?.id)
+      if (updated) detailsTask.value = updated
+    }
   } catch (e) {
-    error.value = errorText(e, 'Не удалось загрузить заказ')
+    if (!silent) {
+      error.value = errorText(e, 'Не удалось загрузить заказ')
+    }
   } finally {
-    loading.value = false
+    if (!silent) loading.value = false
   }
 }
 
@@ -383,6 +408,12 @@ const productOptions = computed(() =>
     label: `${product.name} · ${formatPrice(product.price)}`,
   })),
 )
+const orderEngineerOptions = computed(() =>
+  engineers.value.map((engineer) => ({
+    value: engineer.id,
+    label: formatPersonName(engineer),
+  })),
+)
 
 const equipmentSaleOptions = computed(() =>
   saleEquipment.value.map((item) => ({
@@ -398,6 +429,33 @@ async function loadProducts(): Promise<void> {
     products.value = data.items
   } catch {
     products.value = []
+  }
+}
+
+function openOrderEngineerModal(): void {
+  if (!order.value) return
+  selectedOrderEngineerId.value = order.value.engineer_id ?? ''
+  orderEngineerError.value = ''
+  showOrderEngineerModal.value = true
+}
+
+async function saveOrderEngineer(): Promise<void> {
+  if (!order.value || !selectedOrderEngineerId.value) {
+    orderEngineerError.value = 'Выберите инженера'
+    return
+  }
+  orderEngineerSaving.value = true
+  orderEngineerError.value = ''
+  try {
+    order.value = await ordersApi.assign(order.value.id, {
+      engineer_id: selectedOrderEngineerId.value,
+    })
+    showOrderEngineerModal.value = false
+    message.success('Ответственный за заказ назначен')
+  } catch (caught) {
+    orderEngineerError.value = errorText(caught, 'Не удалось назначить ответственного')
+  } finally {
+    orderEngineerSaving.value = false
   }
 }
 
@@ -492,15 +550,11 @@ async function saveOrderEdit(): Promise<void> {
 }
 
 function openTaskModal(): void {
-  if (!order.value?.client) {
-    message.error('Для задачи нужен клиент заказа')
-    return
-  }
   if (!canManage.value) {
     message.error('Добавлять задачи может менеджер или администратор')
     return
   }
-  selectedTaskTypeId.value = taskTypes.value[0]?.id ?? ''
+  selectedTaskTypeId.value = defaultTaskTypeId.value
   taskError.value = ''
   showTaskModal.value = true
   if (taskTypes.value.length === 0) void loadTaskTypes()
@@ -1061,6 +1115,33 @@ onMounted(async () => {
   void loadTaskTypes()
 })
 
+const hasOpenOrderDialog = computed(() =>
+  Boolean(
+    loading.value ||
+      actionLoading.value ||
+      showEditOrderModal.value ||
+      showOrderEngineerModal.value ||
+      showPurchasedEquipmentModal.value ||
+      showProductModal.value ||
+      showEquipmentModal.value ||
+      showReturnModal.value ||
+      showTaskDetailsModal.value ||
+      showTaskReturnModal.value ||
+      showTaskStatusModal.value ||
+      showTaskModal.value ||
+      showEditTaskModal.value ||
+      showItemsEditor.value ||
+      showStatusModal.value ||
+      completingItem.value ||
+      priceItem.value,
+  ),
+)
+
+useAutoRefresh(() => load(true), {
+  interval: 3000,
+  enabled: () => !hasOpenOrderDialog.value,
+})
+
 watch(
   () => route.query.task,
   (next) => {
@@ -1180,9 +1261,32 @@ async function saveItemCompletion(): Promise<void> {
   }
 }
 
-function confirmPayment(): void {
-  if (!order.value) return
-  void runAction(() => ordersApi.confirmPayment(order.value!.id))
+async function confirmPayment(): Promise<void> {
+  const current = order.value
+  if (!current) return
+  actionLoading.value = true
+  error.value = ''
+  try {
+    const updated = await ordersApi.confirmPayment(current.id)
+    order.value = updated
+    if (updated.purchased_equipment?.length) {
+      purchasedEquipment.value = updated.purchased_equipment
+      showPurchasedEquipmentModal.value = true
+      message.success(`Создано единиц оборудования: ${updated.purchased_equipment.length}`)
+    } else {
+      message.success('Оплата подтверждена')
+    }
+  } catch (caught) {
+    error.value = errorText(caught, 'Не удалось подтвердить оплату')
+  } finally {
+    actionLoading.value = false
+  }
+}
+
+function printPurchasedBarcode(item: ClientEquipment): void {
+  if (!printBarcodeLabel(item.barcode, item.name)) {
+    message.error('Разрешите всплывающие окна для печати штрихкода')
+  }
 }
 
 const orderDeleting = ref(false)
@@ -1421,6 +1525,25 @@ async function saveItems(): Promise<void> {
       <p v-if="error" class="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-700">
         {{ error }}
       </p>
+
+      <section class="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3">
+        <div>
+          <p class="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+            Ответственный за заказ
+          </p>
+          <p class="mt-0.5 text-sm font-medium text-slate-800">
+            {{ order.engineer ? formatPersonName(order.engineer) : 'Не назначен' }}
+          </p>
+        </div>
+        <AppButton
+          v-if="canManage && order.status !== 'completed'"
+          size="sm"
+          variant="secondary"
+          @click="openOrderEngineerModal"
+        >
+          {{ order.engineer ? 'Изменить' : 'Назначить' }}
+        </AppButton>
+      </section>
 
       <OrderSketchCard
         :order="order"
@@ -1772,6 +1895,58 @@ async function saveItems(): Promise<void> {
     </AppModal>
 
     <AppModal
+      v-if="showOrderEngineerModal"
+      title="Ответственный за заказ"
+      description="Инженер будет назначен на все задачи этого заказа."
+      @close="showOrderEngineerModal = false"
+    >
+      <AppSelect
+        v-model="selectedOrderEngineerId"
+        label="Инженер"
+        :options="orderEngineerOptions"
+        placeholder="Выберите инженера"
+      />
+      <p v-if="orderEngineerError" class="mt-3 text-sm text-red-600">{{ orderEngineerError }}</p>
+      <template #footer>
+        <AppButton variant="secondary" @click="showOrderEngineerModal = false">Отмена</AppButton>
+        <AppButton
+          :loading="orderEngineerSaving"
+          :disabled="!selectedOrderEngineerId"
+          @click="saveOrderEngineer"
+        >
+          Сохранить
+        </AppButton>
+      </template>
+    </AppModal>
+
+    <AppModal
+      v-if="showPurchasedEquipmentModal"
+      title="Оборудование клиента"
+      description="Купленные картриджи добавлены в оборудование клиента. Штрихкоды можно распечатать."
+      @close="showPurchasedEquipmentModal = false"
+    >
+      <div class="space-y-2">
+        <div
+          v-for="item in purchasedEquipment"
+          :key="item.id"
+          class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 p-3"
+        >
+          <div class="min-w-0">
+            <p class="text-sm font-medium text-slate-900">{{ item.name }}</p>
+            <p class="mt-0.5 font-mono text-xs text-slate-500">{{ item.barcode }}</p>
+          </div>
+          <AppButton size="sm" variant="secondary" @click="printPurchasedBarcode(item)">
+            <template #icon><AppIcon name="printer" class="size-4" /></template>
+            Печать
+          </AppButton>
+        </div>
+      </div>
+      <template #footer>
+        <AppButton @click="showPurchasedEquipmentModal = false">Готово</AppButton>
+      </template>
+    </AppModal>
+
+    <AppModal
       v-if="showStatusModal && order"
       title="Статус заказа"
       description="Выберите новый статус и при необходимости добавьте комментарий."
@@ -1992,10 +2167,7 @@ async function saveItems(): Promise<void> {
       :mask-closable="false"
       @cancel="showTaskModal = false"
     >
-      <div v-if="!order?.client" class="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
-        Для задачи нужен клиент заказа.
-      </div>
-      <div v-else class="space-y-4">
+      <div class="space-y-4">
         <AppSelect
           v-model="selectedTaskTypeId"
           label="Тип задачи"
@@ -2004,6 +2176,7 @@ async function saveItems(): Promise<void> {
         />
         <CartridgeTaskForm
           v-if="selectedTaskTypeId"
+          :key="selectedTaskTypeId"
           :client-id="order?.client?.id || ''"
           :task-type-id="selectedTaskTypeId"
           :engineers="engineers"
@@ -2242,7 +2415,9 @@ async function saveItems(): Promise<void> {
 
         <div v-if="detailsTask.client_comment || detailsTask.work_done || detailsTask.postpone_reason" class="space-y-2">
           <div v-if="detailsTask.client_comment">
-            <h3 class="text-sm font-semibold text-slate-900">Комментарий</h3>
+            <h3 class="text-sm font-semibold text-slate-900">
+              {{ detailsTask.task_type_name === 'Общая' ? 'Описание задачи' : 'Комментарий' }}
+            </h3>
             <p class="mt-1 whitespace-pre-line rounded-xl border border-slate-200 bg-slate-50/60 p-3 text-sm text-slate-700">
               {{ detailsTask.client_comment }}
             </p>

@@ -16,6 +16,7 @@ type Product struct {
 	Price        float64 `gorm:"type:numeric(12,2);not null;default:0" json:"price"`
 	Manufacturer string  `gorm:"size:200;index" json:"manufacturer"`
 	Vendor       string  `gorm:"size:200;index" json:"vendor"`
+	Attributes   JSONB   `gorm:"type:jsonb;not null;default:'{}'" json:"attributes"`
 
 	ProductTypeID *uint64      `gorm:"index" json:"product_type_id,omitempty"`
 	ProductType   *ProductType `gorm:"foreignKey:ProductTypeID;constraint:OnUpdate:CASCADE,OnDelete:SET NULL;" json:"product_type,omitempty"`

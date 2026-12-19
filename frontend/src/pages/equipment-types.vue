@@ -5,7 +5,7 @@ definePage({
     layout: 'app',
     requiresAuth: true,
     roles: ['manager', 'admin'],
-    title: 'Типы оборудования',
+    title: 'Типы оборудования и товаров',
   },
 })
 
@@ -222,8 +222,8 @@ function fieldParentLabel(type: EquipmentType, field: EquipmentTypeField): strin
 <template>
   <div>
     <PageHeader
-      title="Типы оборудования"
-      description="Схема полей для каждого типа оборудования."
+      title="Типы оборудования и товаров"
+      description="Единый справочник типов и их полей для оборудования и товаров."
     >
       <template #actions>
         <AppButton @click="openCreate">

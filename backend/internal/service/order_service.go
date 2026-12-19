@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -131,15 +132,18 @@ type ListOrdersInput struct {
 
 // OrderService — бизнес-логика заказов.
 type OrderService struct {
-	orders       repository.OrderRepository
-	users        repository.UserRepository
-	services     repository.ServiceRepository
-	products     repository.ProductRepository
-	equipment    repository.EquipmentRepository
-	clientItems  repository.ClientEquipmentRepository
-	competencies repository.CompetencyRepository
-	returns      repository.ReturnRepository
-	taskManager  *TaskManagement
+	orders         repository.OrderRepository
+	users          repository.UserRepository
+	services       repository.ServiceRepository
+	products       repository.ProductRepository
+	equipment      repository.EquipmentRepository
+	equipmentTypes repository.EquipmentTypeRepository
+	clientItems    repository.ClientEquipmentRepository
+	competencies   repository.CompetencyRepository
+	returns        repository.ReturnRepository
+	tasks          repository.TaskRepository
+	taskManager    *TaskManagement
+	barcodes       *BarcodeService
 }
 
 // NewOrderService создаёт сервис заказов.
@@ -178,9 +182,29 @@ func (s *OrderService) WithEquipment(
 	return s
 }
 
+// WithEquipmentTypes подключает справочник типов оборудования.
+func (s *OrderService) WithEquipmentTypes(
+	equipmentTypes repository.EquipmentTypeRepository,
+) *OrderService {
+	s.equipmentTypes = equipmentTypes
+	return s
+}
+
+// WithBarcodes подключает генератор штрихкодов для купленных картриджей.
+func (s *OrderService) WithBarcodes(barcodes *BarcodeService) *OrderService {
+	s.barcodes = barcodes
+	return s
+}
+
 // WithReturns подключает отдельную сущность возвратов.
 func (s *OrderService) WithReturns(returns repository.ReturnRepository) *OrderService {
 	s.returns = returns
+	return s
+}
+
+// WithTasks подключает репозиторий задач для назначения ответственного за заказ.
+func (s *OrderService) WithTasks(tasks repository.TaskRepository) *OrderService {
+	s.tasks = tasks
 	return s
 }
 
@@ -268,7 +292,7 @@ func (s *OrderService) Create(ctx context.Context, input CreateOrderInput) (*dom
 		}
 		order.Items = []domain.OrderItem{}
 		order.Currency = currency
-	} else {
+	} else if len(input.Items) > 0 {
 		var err error
 		items, _, currency, err = s.buildItems(ctx, order.ID, input.Items)
 		if err != nil {
@@ -276,6 +300,11 @@ func (s *OrderService) Create(ctx context.Context, input CreateOrderInput) (*dom
 		}
 		order.Items = items
 		order.Currency = currency
+	} else if len(input.Products) > 0 {
+		order.Items = []domain.OrderItem{}
+		order.Currency = currency
+	} else {
+		return nil, invalid("заказ должен содержать услугу, задачу или товар")
 	}
 
 	equipment, err := buildEquipment(input.Equipment)
@@ -321,12 +350,19 @@ func (s *OrderService) Create(ctx context.Context, input CreateOrderInput) (*dom
 			}
 		}
 	}
+	if order.EngineerID != nil {
+		for index := range order.Tasks {
+			if order.Tasks[index].EngineerID == nil {
+				order.Tasks[index].EngineerID = order.EngineerID
+			}
+		}
+	}
 
 	if order.EngineerID != nil {
 		if input.ActorRole == domain.RoleClient {
 			return nil, fmt.Errorf("%w: клиент не может назначать инженера", ErrForbidden)
 		}
-		if err := s.ensureCompetent(ctx, *order.EngineerID, items); err != nil {
+		if err := s.ensureCompetent(ctx, *order.EngineerID, order.Tasks); err != nil {
 			return nil, err
 		}
 	}
@@ -337,10 +373,17 @@ func (s *OrderService) Create(ctx context.Context, input CreateOrderInput) (*dom
 	}
 	order.PublicToken = token
 
+	initialStatus := domain.OrderStatusFormed
+	initialComment := "Заказ создан и оформлен"
+	if len(order.Tasks) == 0 && len(order.Items) == 0 && len(order.Products) > 0 {
+		initialStatus = domain.OrderStatusReady
+		initialComment = "Заказ создан и готов: только товары"
+	}
+	order.Status = initialStatus
 	order.StatusHistory = []domain.OrderStatusHistory{{
 		OrderID:     order.ID,
-		Status:      domain.OrderStatusFormed,
-		Comment:     "Заказ создан и оформлен",
+		Status:      initialStatus,
+		Comment:     initialComment,
 		ChangedByID: &input.ActorID,
 	}}
 
@@ -588,7 +631,7 @@ func (s *OrderService) Get(ctx context.Context, actorID uuid.UUID, role domain.R
 			return order, nil
 		}
 		if order.Status == domain.OrderStatusNew {
-			if err := s.ensureCompetent(ctx, actorID, order.Items); err != nil {
+			if err := s.ensureCompetent(ctx, actorID, order.Tasks); err != nil {
 				return nil, err
 			}
 			return order, nil
@@ -801,11 +844,16 @@ func (s *OrderService) Assign(
 	if engineer.Role != domain.RoleEngineer || !engineer.IsActive {
 		return nil, invalid("пользователь не является активным инженером")
 	}
-	if err := s.ensureCompetent(ctx, engineerID, order.Items); err != nil {
+	if err := s.ensureCompetent(ctx, engineerID, order.Tasks); err != nil {
 		return nil, err
 	}
 
 	order.EngineerID = &engineerID
+	if s.tasks != nil {
+		if err := s.tasks.AssignEngineerByOrder(ctx, order.ID, engineerID); err != nil {
+			return nil, mapRepositoryError(err)
+		}
+	}
 	history := s.history(
 		order.ID,
 		actorID,
@@ -847,7 +895,8 @@ func (s *OrderService) ConfirmPayment(
 	if !allWorkResolved(order) {
 		return nil, conflict("нельзя подтвердить оплату: не все задачи выполнены")
 	}
-	if err := s.assignSoldEquipment(ctx, order, order.Products); err != nil {
+	purchasedEquipment, err := s.assignSoldEquipment(ctx, order, order.Products)
+	if err != nil {
 		return nil, err
 	}
 
@@ -868,7 +917,12 @@ func (s *OrderService) ConfirmPayment(
 	if err := s.orders.UpdateWithHistory(ctx, order, history); err != nil {
 		return nil, mapRepositoryError(err)
 	}
-	return s.findOrder(ctx, order.ID)
+	created, err := s.findOrder(ctx, order.ID)
+	if err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	created.PurchasedEquipment = purchasedEquipment
+	return created, nil
 }
 
 // Delete удаляет заказ вместе с задачами, товарами, возвратами и историей.
@@ -1137,30 +1191,38 @@ func (s *OrderService) assignSoldEquipment(
 	ctx context.Context,
 	order *domain.Order,
 	products []domain.OrderProduct,
-) error {
+) ([]domain.ClientEquipment, error) {
 	if len(products) == 0 {
-		return nil
+		return nil, nil
 	}
 	if order.ClientID == nil {
-		return invalid("для продажи оборудования выберите клиента")
+		return nil, invalid("для продажи оборудования выберите клиента")
 	}
 	if s.clientItems == nil {
-		return fmt.Errorf("client equipment repository is not configured")
+		return nil, fmt.Errorf("client equipment repository is not configured")
 	}
+	assigned := make([]domain.ClientEquipment, 0)
 	for index := range products {
 		if products[index].EquipmentID == nil {
+			if products[index].ProductID != nil {
+				units, err := s.assignCartridgeProduct(ctx, order, products[index])
+				if err != nil {
+					return nil, err
+				}
+				assigned = append(assigned, units...)
+			}
 			continue
 		}
 		equipment, err := s.equipmentForSale(ctx, *products[index].EquipmentID)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		links, _, err := s.clientItems.List(ctx, repository.ClientEquipmentFilter{
 			EquipmentID: products[index].EquipmentID,
 			Page:        repository.Page{Limit: 1},
 		})
 		if err != nil {
-			return mapRepositoryError(err)
+			return nil, mapRepositoryError(err)
 		}
 		if len(links) > 0 {
 			link := links[0]
@@ -1168,11 +1230,12 @@ func (s *OrderService) assignSoldEquipment(
 			link.ClientName = ""
 			link.ClientPhone = ""
 			if err := s.clientItems.Update(ctx, &link); err != nil {
-				return mapRepositoryError(err)
+				return nil, mapRepositoryError(err)
 			}
+			assigned = append(assigned, link)
 		} else {
 			if equipment.Barcode == nil || strings.TrimSpace(*equipment.Barcode) == "" {
-				return invalid("у оборудования нет штрихкода для привязки к клиенту")
+				return nil, invalid("у оборудования нет штрихкода для привязки к клиенту")
 			}
 			link := &domain.ClientEquipment{
 				Name:        equipment.Name,
@@ -1181,15 +1244,90 @@ func (s *OrderService) assignSoldEquipment(
 				ClientID:    order.ClientID,
 			}
 			if err := s.clientItems.Create(ctx, link); err != nil {
-				return mapRepositoryError(err)
+				return nil, mapRepositoryError(err)
 			}
+			assigned = append(assigned, *link)
 		}
 		equipment.OwnerType = domain.EquipmentOwnerClient
 		if err := s.equipment.Update(ctx, equipment); err != nil {
-			return mapRepositoryError(err)
+			return nil, mapRepositoryError(err)
 		}
 	}
-	return nil
+	return assigned, nil
+}
+
+// assignCartridgeProduct создаёт единицы оборудования для купленных картриджей.
+func (s *OrderService) assignCartridgeProduct(
+	ctx context.Context,
+	order *domain.Order,
+	product domain.OrderProduct,
+) ([]domain.ClientEquipment, error) {
+	if product.ProductID == nil {
+		return nil, nil
+	}
+	if s.products == nil || s.equipment == nil || s.clientItems == nil {
+		return nil, fmt.Errorf("product equipment dependencies are not configured")
+	}
+	catalogProduct, err := s.products.FindByID(ctx, *product.ProductID)
+	if err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	if catalogProduct.ProductType == nil || catalogProduct.ProductType.Code != "cartridge" {
+		return nil, nil
+	}
+	if s.equipmentTypes == nil || s.barcodes == nil {
+		return nil, fmt.Errorf("cartridge equipment dependencies are not configured")
+	}
+	equipmentType, err := s.equipmentTypes.FindTypeByCode(ctx, "cartridge")
+	if err != nil {
+		return nil, mapRepositoryError(err)
+	}
+
+	attributes := make(map[string]any)
+	if catalogProduct.Manufacturer != "" {
+		attributes["manufacturer"] = catalogProduct.Manufacturer
+	}
+	if catalogProduct.Vendor != "" {
+		attributes["vendor"] = catalogProduct.Vendor
+	}
+	rawAttributes, err := json.Marshal(attributes)
+	if err != nil {
+		return nil, err
+	}
+
+	quantity := product.Quantity
+	if quantity < 1 {
+		quantity = 1
+	}
+	createdLinks := make([]domain.ClientEquipment, 0, quantity)
+	for index := 0; index < quantity; index++ {
+		barcode, _, err := s.barcodes.Generate(ctx, "cartridge")
+		if err != nil {
+			return nil, err
+		}
+		equipment := &domain.Equipment{
+			TypeID:     equipmentType.ID,
+			Name:       catalogProduct.Name,
+			Barcode:    &barcode,
+			OwnerType:  domain.EquipmentOwnerClient,
+			SalePrice:  0,
+			Attributes: domain.JSONB(rawAttributes),
+		}
+		if err := s.equipment.Create(ctx, equipment); err != nil {
+			return nil, mapRepositoryError(err)
+		}
+		link := &domain.ClientEquipment{
+			Name:        catalogProduct.Name,
+			Barcode:     barcode,
+			EquipmentID: equipment.ID,
+			ClientID:    order.ClientID,
+		}
+		if err := s.clientItems.Create(ctx, link); err != nil {
+			return nil, mapRepositoryError(err)
+		}
+		createdLinks = append(createdLinks, *link)
+	}
+	return createdLinks, nil
 }
 
 func (s *OrderService) buildItems(
@@ -1359,18 +1497,24 @@ func buildSelectedOptions(
 	return selected, unitPrice, nil
 }
 
-func (s *OrderService) ensureCompetent(ctx context.Context, engineerID uuid.UUID, items []domain.OrderItem) error {
-	serviceIDs, err := s.competencies.ListServiceIDs(ctx, engineerID)
+func (s *OrderService) ensureCompetent(ctx context.Context, engineerID uuid.UUID, tasks []domain.Task) error {
+	taskTypeIDs, err := s.competencies.ListTaskTypeIDs(ctx, engineerID)
 	if err != nil {
 		return mapRepositoryError(err)
 	}
-	allowed := make(map[uuid.UUID]struct{}, len(serviceIDs))
-	for _, serviceID := range serviceIDs {
-		allowed[serviceID] = struct{}{}
+	if len(taskTypeIDs) == 0 {
+		return nil
 	}
-	for _, item := range items {
-		if _, ok := allowed[item.ServiceID]; !ok {
-			return fmt.Errorf("%w: инженер не компетентен по услуге из заказа", ErrForbidden)
+	allowed := make(map[uuid.UUID]struct{}, len(taskTypeIDs))
+	for _, taskTypeID := range taskTypeIDs {
+		allowed[taskTypeID] = struct{}{}
+	}
+	for _, task := range tasks {
+		if task.TaskTypeID == nil {
+			continue
+		}
+		if _, ok := allowed[*task.TaskTypeID]; !ok {
+			return fmt.Errorf("%w: инженер не компетентен по типу задачи из заказа", ErrForbidden)
 		}
 	}
 	return nil

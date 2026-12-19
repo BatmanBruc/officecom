@@ -90,14 +90,16 @@ type Task struct {
 
 	Status TaskStatus `gorm:"type:text;not null;default:'created'" json:"status"`
 
-	ClientComment    string     `gorm:"type:text;not null;default:''" json:"client_comment"`
-	WorkDone         string     `gorm:"type:text;not null;default:''" json:"work_done"`
-	PostponeReason   string     `gorm:"column:postpone_reason;type:text;not null;default:''" json:"postpone_reason"`
-	DueDate          *time.Time `json:"due_date,omitempty"`
-	CompletedAt      *time.Time `json:"completed_at,omitempty"`
-	WorkStartedAt    *time.Time `json:"work_started_at,omitempty"`
-	RefillStartedAt  *time.Time `json:"refill_started_at,omitempty"`
-	RefillFinishedAt *time.Time `json:"refill_finished_at,omitempty"`
+	ClientComment     string     `gorm:"type:text;not null;default:''" json:"client_comment"`
+	WorkDone          string     `gorm:"type:text;not null;default:''" json:"work_done"`
+	PostponeReason    string     `gorm:"column:postpone_reason;type:text;not null;default:''" json:"postpone_reason"`
+	DueDate           *time.Time `json:"due_date,omitempty"`
+	CompletedAt       *time.Time `json:"completed_at,omitempty"`
+	WorkStartedAt     *time.Time `json:"work_started_at,omitempty"`
+	WorkStoppedAt     *time.Time `json:"work_stopped_at,omitempty"`
+	WorkPausedSeconds int        `gorm:"not null;default:0" json:"work_paused_seconds,omitempty"`
+	RefillStartedAt   *time.Time `json:"refill_started_at,omitempty"`
+	RefillFinishedAt  *time.Time `json:"refill_finished_at,omitempty"`
 
 	Equipment []TaskEquipment   `gorm:"foreignKey:TaskID" json:"equipment"`
 	Services  []TaskServiceItem `gorm:"foreignKey:TaskID" json:"services"`

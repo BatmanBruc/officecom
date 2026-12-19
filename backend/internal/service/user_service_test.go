@@ -677,22 +677,22 @@ func TestUpdateEngineerCompetencies(t *testing.T) {
 		t.Fatalf("create engineer: %v", err)
 	}
 
-	serviceA, serviceB := uuid.New(), uuid.New()
+	taskTypeA, taskTypeB := uuid.New(), uuid.New()
 	if _, err := env.svc.UpdateCompetencies(context.Background(), service.UpdateCompetenciesInput{
-		ActorID:    uuid.New(),
-		ActorRole:  domain.RoleManager,
-		UserID:     engineer.ID,
-		ServiceIDs: []uuid.UUID{serviceA, serviceB, serviceA},
+		ActorID:     uuid.New(),
+		ActorRole:   domain.RoleManager,
+		UserID:      engineer.ID,
+		TaskTypeIDs: []uuid.UUID{taskTypeA, taskTypeB, taskTypeA},
 	}); err != nil {
 		t.Fatalf("update competencies: %v", err)
 	}
 
-	ids, err := env.competencies.ListServiceIDs(context.Background(), engineer.ID)
+	ids, err := env.competencies.ListTaskTypeIDs(context.Background(), engineer.ID)
 	if err != nil {
 		t.Fatalf("list competencies: %v", err)
 	}
 	if len(ids) != 2 {
-		t.Fatalf("competencies = %v, want 2 unique services", ids)
+		t.Fatalf("competencies = %v, want 2 unique task types", ids)
 	}
 
 	if _, err := env.svc.UpdateCompetencies(context.Background(), service.UpdateCompetenciesInput{
@@ -702,7 +702,7 @@ func TestUpdateEngineerCompetencies(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("clear competencies: %v", err)
 	}
-	ids, err = env.competencies.ListServiceIDs(context.Background(), engineer.ID)
+	ids, err = env.competencies.ListTaskTypeIDs(context.Background(), engineer.ID)
 	if err != nil {
 		t.Fatalf("list cleared competencies: %v", err)
 	}

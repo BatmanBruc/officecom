@@ -48,15 +48,18 @@ func (s *TaskManagement) Scan(ctx context.Context, input ScanTaskInput) (*TaskSc
 	if err := scanTaskAccess(task, input.ActorID, input.ActorRole); err != nil {
 		return nil, err
 	}
-	if task.OrderID == nil || task.ExternalID != "" {
+	if task.OrderID == nil && !isEditableStandaloneTask(task) {
 		return nil, conflict("импортированная задача доступна только для просмотра")
 	}
 
-	order, err := s.orders.FindByID(ctx, *task.OrderID)
-	if err != nil {
-		return nil, mapRepositoryError(err)
+	var order *domain.Order
+	if task.OrderID != nil {
+		order, err = s.orders.FindByID(ctx, *task.OrderID)
+		if err != nil {
+			return nil, mapRepositoryError(err)
+		}
 	}
-	if order.Status == domain.OrderStatusCompleted {
+	if order != nil && order.Status == domain.OrderStatusCompleted {
 		if !hasOpenTaskReturn(task) ||
 			(task.Status != domain.TaskStatusReturned && task.Status != domain.TaskStatusInProgress) {
 			return nil, conflict("нельзя изменять задачу завершённого заказа")

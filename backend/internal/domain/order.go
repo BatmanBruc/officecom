@@ -49,6 +49,8 @@ type Order struct {
 
 	// Products — товары, добавленные в заказ отдельно от задач.
 	Products []OrderProduct `gorm:"foreignKey:OrderID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;" json:"products"`
+	// PurchasedEquipment — созданное/привязанное оборудование при подтверждении оплаты.
+	PurchasedEquipment []ClientEquipment `gorm:"-" json:"purchased_equipment,omitempty"`
 	// Returns — отдельные возвраты по заказу (задач и товаров).
 	Returns []OrderReturn `gorm:"foreignKey:OrderID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;" json:"returns,omitempty"`
 

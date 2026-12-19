@@ -21,7 +21,9 @@ import AppBadge from '@/components/ui/AppBadge.vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import AppModal from '@/components/ui/AppModal.vue'
+import AppTextarea from '@/components/ui/AppTextarea.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
+import { useAutoRefresh } from '@/composables/autoRefresh'
 import { useBarcodeContext } from '@/composables/barcodeContext'
 import { TASK_STATUS_META } from '@/constants/orders'
 import { useAuthStore } from '@/stores/auth'
@@ -32,6 +34,7 @@ import type {
   TaskProductItem,
   TaskType,
   TaskTypeProduct,
+  TaskStatus,
 } from '@/types'
 import { errorText } from '@/utils/errors'
 import { formatDateTime, formatPersonName, shortId } from '@/utils/format'
@@ -42,6 +45,7 @@ const auth = useAuthStore()
 const taskId = computed(() => String((route.params as { id?: string }).id ?? ''))
 const task = ref<OrderTask | null>(null)
 const taskType = ref<TaskType | null>(null)
+const isOrdinaryTask = computed(() => taskType.value?.code === 'ordinary')
 const history = ref<TaskHistoryItem[]>([])
 const productCatalog = ref<Product[]>([])
 const catalogLoaded = ref(false)
@@ -51,6 +55,21 @@ const pickerGroup = ref<TaskTypeProduct | null>(null)
 const selectedProductId = ref('')
 const pickerError = ref('')
 let catalogPromise: Promise<Product[]> | null = null
+const showDescriptionModal = ref(false)
+const descriptionDraft = ref('')
+const descriptionSaving = ref(false)
+const descriptionError = ref('')
+const showServicesModal = ref(false)
+const selectedServiceIds = ref<string[]>([])
+const servicesSaving = ref(false)
+const servicesError = ref('')
+const showOrdinaryStatusModal = ref(false)
+const ordinaryStatusTarget = ref<TaskStatus | null>(null)
+const ordinaryStatusReason = ref('')
+const ordinaryStatusWorkDone = ref('')
+const ordinaryStatusSaving = ref(false)
+const ordinaryStatusError = ref('')
+const ordinaryActionSaving = ref(false)
 const loading = ref(false)
 const error = ref('')
 const scanning = ref(false)
@@ -58,7 +77,14 @@ const now = ref(Date.now())
 let clock: number | undefined
 
 const isEngineer = computed(() => auth.role === 'engineer')
-const isImported = computed(() => Boolean(task.value && !task.value.order_id))
+const isImported = computed(
+  () =>
+    Boolean(
+      task.value &&
+        !task.value.order_id &&
+        (Boolean(task.value.external_id) || !task.value.task_type_id),
+    ),
+)
 const isOrderCompleted = computed(() => task.value?.order_status === 'completed')
 const hasOpenReturn = computed(() =>
   (task.value?.returns ?? []).some((item) => !item.final),
@@ -76,10 +102,23 @@ const refillRunning = computed(
 const workSeconds = computed(() => {
   const current = task.value
   if (!current?.work_started_at) return 0
-  return elapsedSeconds(
-    current.work_started_at,
-    current.status === 'done' ? current.completed_at : null,
+  const end =
+    current.status === 'done'
+      ? current.completed_at
+      : current.status === 'postponed'
+        ? current.work_stopped_at
+        : null
+  return Math.max(
+    0,
+    elapsedSeconds(current.work_started_at, end) - (current.work_paused_seconds ?? 0),
   )
+})
+const workTimerLabel = computed(() => {
+  const current = task.value
+  if (!current?.work_started_at) return 'не запущен'
+  if (current.status === 'done') return 'завершён'
+  if (current.status === 'postponed') return 'на паузе'
+  return workRunning.value ? 'идёт' : 'не запущен'
 })
 const refillSeconds = computed(() => {
   const current = task.value
@@ -113,6 +152,86 @@ const canStartTask = computed(() => {
   const current = task.value
   if (!current) return false
   return isEngineer.value || Boolean(current.engineer_id)
+})
+const ORDINARY_TASK_TRANSITIONS: Record<TaskStatus, TaskStatus[]> = {
+  created: ['in_progress', 'postponed'],
+  postponed: ['in_progress'],
+  in_progress: ['postponed', 'done'],
+  done: [],
+  refused: [],
+  returned: ['in_progress'],
+}
+interface OrdinaryStatusAction {
+  status: TaskStatus
+  label: string
+}
+const ordinaryStatusActions = computed<OrdinaryStatusAction[]>(() => {
+  const current = task.value
+  if (!current || !isOrdinaryTask.value || !canRunActions.value) return []
+  const transitions = ORDINARY_TASK_TRANSITIONS[current.status] ?? []
+  if (isEngineer.value && current.engineer_id !== auth.user?.id) {
+    if (
+      !current.engineer_id &&
+      (!current.order_id || current.order_status === 'formed') &&
+      transitions.includes('in_progress')
+    ) {
+      return [{ status: 'in_progress', label: 'Взять в работу' }]
+    }
+    return []
+  }
+  const targets = transitions
+    .filter((target) => {
+      if (target === 'in_progress' && !current.engineer_id) return false
+      return true
+    })
+    .sort((left, right) => Number(left === 'postponed') - Number(right === 'postponed'))
+  return targets.map((target) => ({
+      status: target,
+      label:
+        target === 'in_progress'
+          ? current.status === 'returned'
+            ? 'Вернуть в работу'
+            : 'Взять в работу'
+          : target === 'postponed'
+            ? 'Отложить'
+            : target === 'done'
+              ? 'Закончить'
+              : TASK_STATUS_META[target].label,
+    }))
+})
+const canEditDescription = computed(
+  () =>
+    Boolean(task.value) &&
+    isOrdinaryTask.value &&
+    canRunActions.value &&
+    !(isEngineer.value && !task.value?.engineer_id),
+)
+const ordinaryServiceOptions = computed(() =>
+  (taskType.value?.services ?? [])
+    .filter((item) => Boolean(item.group_id))
+    .map((item) => ({
+      value: item.id,
+      label: item.service?.name ?? 'Услуга',
+    })),
+)
+const canEditOrdinaryServices = computed(() => {
+  const current = task.value
+  if (!current || !isOrdinaryTask.value || isImported.value || !canRunActions.value) {
+    return false
+  }
+  if (current.status === 'done' || current.status === 'returned') return false
+  return !isEngineer.value || current.engineer_id === auth.user?.id
+})
+const ordinaryStatusTitle = computed(() => {
+  if (ordinaryStatusTarget.value === 'postponed') return 'Отложить задачу'
+  if (ordinaryStatusTarget.value === 'done') return 'Выполнить задачу'
+  return 'Статус задачи'
+})
+const ordinaryStatusCanSubmit = computed(() => {
+  if (ordinaryStatusTarget.value === 'done') {
+    return ordinaryStatusWorkDone.value.trim().length > 0
+  }
+  return ordinaryStatusReason.value.trim().length > 0
 })
 const equipmentBarcode = computed(
   () =>
@@ -154,9 +273,14 @@ const hasRefillService = computed(() =>
   ),
 )
 const tonerGroup = computed(() => productGroups.value.find((group) => isTonerGroup(group)))
-const canToggleComponents = computed(
-  () => canRunActions.value && task.value?.status === 'in_progress',
-)
+const canToggleComponents = computed(() => {
+  const status = task.value?.status
+  if (!canRunActions.value || !status) return false
+  if (isOrdinaryTask.value) {
+    return status === 'created' || status === 'postponed' || status === 'in_progress'
+  }
+  return status === 'in_progress'
+})
 const refillAction = computed<{ label: string } | null>(() => {
   if (
     !canRunActions.value ||
@@ -276,19 +400,23 @@ function formatDuration(totalSeconds: number): string {
     .join(':')
 }
 
-async function load(): Promise<void> {
-  loading.value = true
-  error.value = ''
+async function load(silent = false): Promise<void> {
+  if (!silent) {
+    loading.value = true
+    error.value = ''
+  }
   try {
     const loaded = await tasksApi.get(taskId.value)
     task.value = loaded
-    taskType.value = null
-    history.value = []
-    if (loaded.task_type_id) {
-      try {
-        taskType.value = await taskTypesApi.get(loaded.task_type_id)
-      } catch {
-        taskType.value = null
+    error.value = ''
+    if (!silent || !taskType.value || taskType.value.id !== loaded.task_type_id) {
+      taskType.value = null
+      if (loaded.task_type_id) {
+        try {
+          taskType.value = await taskTypesApi.get(loaded.task_type_id)
+        } catch {
+          taskType.value = null
+        }
       }
     }
     if (taskType.value?.products.some((group) => group.product_type?.code !== 'cartridge')) {
@@ -297,13 +425,15 @@ async function load(): Promise<void> {
     try {
       history.value = await tasksApi.events(loaded.id)
     } catch {
-      history.value = []
+      if (!silent) history.value = []
     }
   } catch (caught) {
-    task.value = null
-    error.value = errorText(caught, 'Не удалось загрузить задачу')
+    if (!silent) {
+      task.value = null
+      error.value = errorText(caught, 'Не удалось загрузить задачу')
+    }
   } finally {
-    loading.value = false
+    if (!silent) loading.value = false
   }
 }
 
@@ -393,6 +523,134 @@ async function removeGroupProduct(group: TaskTypeProduct): Promise<void> {
   }
 }
 
+function openDescriptionModal(): void {
+  descriptionDraft.value = task.value?.client_comment ?? ''
+  descriptionError.value = ''
+  showDescriptionModal.value = true
+}
+
+async function saveDescription(): Promise<void> {
+  const current = task.value
+  if (!current) return
+  const description = descriptionDraft.value.trim()
+  if (!description) {
+    descriptionError.value = 'Укажите описание задачи'
+    return
+  }
+  descriptionSaving.value = true
+  descriptionError.value = ''
+  try {
+    task.value = await tasksApi.update(current.id, { comment: description })
+    showDescriptionModal.value = false
+    message.success('Описание задачи сохранено')
+  } catch (caught) {
+    descriptionError.value = errorText(caught, 'Не удалось сохранить описание')
+  } finally {
+    descriptionSaving.value = false
+  }
+}
+
+function openServicesModal(): void {
+  selectedServiceIds.value = (task.value?.services ?? [])
+    .map((item) => item.task_type_service_id)
+    .filter((id): id is string => Boolean(id))
+  servicesError.value = ''
+  showServicesModal.value = true
+}
+
+async function saveServices(): Promise<void> {
+  const current = task.value
+  if (!current) return
+  const templates = taskType.value?.services ?? []
+  const services: { task_type_service_id: string; service_id: string }[] = []
+  for (const serviceId of selectedServiceIds.value) {
+    const template = templates.find((item) => item.id === serviceId)
+    if (!template) {
+      servicesError.value = 'Выбрана недоступная услуга'
+      return
+    }
+    services.push({ task_type_service_id: template.id, service_id: template.service_id })
+  }
+  servicesSaving.value = true
+  servicesError.value = ''
+  try {
+    task.value = await tasksApi.updateComposition(current.id, { services })
+    showServicesModal.value = false
+    await loadHistory()
+    message.success('Услуги задачи сохранены')
+  } catch (caught) {
+    servicesError.value = errorText(caught, 'Не удалось сохранить услуги')
+  } finally {
+    servicesSaving.value = false
+  }
+}
+
+async function handleOrdinaryStatusAction(target: TaskStatus): Promise<void> {
+  const current = task.value
+  if (!current || ordinaryActionSaving.value) return
+  if (target === 'in_progress') {
+    ordinaryActionSaving.value = true
+    try {
+      const updated =
+        isEngineer.value && !current.engineer_id
+          ? await tasksApi.claim(current.id)
+          : await tasksApi.update(current.id, { status: target })
+      task.value = updated
+      message.success(
+        current.status === 'returned' ? 'Задача возвращена в работу' : 'Задача взята в работу',
+      )
+      await loadHistory()
+    } catch (caught) {
+      message.error(errorText(caught, 'Не удалось изменить статус задачи'))
+    } finally {
+      ordinaryActionSaving.value = false
+    }
+    return
+  }
+  ordinaryStatusTarget.value = target
+  ordinaryStatusReason.value = ''
+  ordinaryStatusWorkDone.value = ''
+  ordinaryStatusError.value = ''
+  showOrdinaryStatusModal.value = true
+}
+
+async function submitOrdinaryStatus(): Promise<void> {
+  const current = task.value
+  const target = ordinaryStatusTarget.value
+  if (!current || !target) return
+  const reason = ordinaryStatusReason.value.trim()
+  const workDone = ordinaryStatusWorkDone.value.trim()
+  if (target === 'postponed' && !reason) {
+    ordinaryStatusError.value = 'Укажите причину, по которой задача отложена'
+    return
+  }
+  if (target === 'done' && !workDone) {
+    ordinaryStatusError.value = 'Опишите, что сделано по задаче'
+    return
+  }
+  ordinaryStatusSaving.value = true
+  ordinaryStatusError.value = ''
+  try {
+    const updated = await tasksApi.update(current.id, {
+      status: target,
+      ...(target === 'postponed' ? { postpone_reason: reason } : {}),
+      ...(target === 'done' ? { work_done: workDone } : {}),
+    })
+    task.value = updated
+    showOrdinaryStatusModal.value = false
+    message.success(`Статус задачи: ${TASK_STATUS_META[target].label}`)
+    if (target === 'done') {
+      closeTaskPage()
+      return
+    }
+    await loadHistory()
+  } catch (caught) {
+    ordinaryStatusError.value = errorText(caught, 'Не удалось изменить статус задачи')
+  } finally {
+    ordinaryStatusSaving.value = false
+  }
+}
+
 async function loadHistory(): Promise<void> {
   try {
     history.value = await tasksApi.events(taskId.value)
@@ -414,9 +672,9 @@ useBarcodeContext({
   id: 'task-detail.scan',
   routes: ['task-detail'],
   priority: 100,
-  isActive: () => isEngineer.value && !scanning.value,
+  isActive: () => isEngineer.value && !isOrdinaryTask.value && !scanning.value,
   handle: (code) => {
-    if (!isEngineer.value) return false
+    if (!isEngineer.value || isOrdinaryTask.value) return false
     void processScan(code)
     return true
   },
@@ -427,6 +685,26 @@ onMounted(() => {
     now.value = Date.now()
   }, 1000)
   void load()
+})
+
+const hasOpenTaskDialog = computed(() =>
+  Boolean(
+    loading.value ||
+      scanning.value ||
+      showProductPicker.value ||
+      showDescriptionModal.value ||
+      showServicesModal.value ||
+      showOrdinaryStatusModal.value ||
+      descriptionSaving.value ||
+      servicesSaving.value ||
+      ordinaryStatusSaving.value ||
+      ordinaryActionSaving.value,
+  ),
+)
+
+useAutoRefresh(() => load(true), {
+  interval: 3000,
+  enabled: () => !hasOpenTaskDialog.value,
 })
 
 onUnmounted(() => {
@@ -508,6 +786,42 @@ watch(taskId, (value) => {
             </dd>
             <dd v-else class="mt-0.5 text-slate-400">—</dd>
           </div>
+          <div v-if="task.services.length || isOrdinaryTask" class="sm:col-span-2 lg:col-span-4">
+            <dt class="flex flex-wrap items-center gap-2 text-slate-400">
+              <span>Услуги</span>
+              <AppButton
+                v-if="canEditOrdinaryServices"
+                size="sm"
+                variant="ghost"
+                @click="openServicesModal"
+              >
+                {{ task.services.length ? 'Изменить' : 'Добавить' }}
+              </AppButton>
+            </dt>
+            <dd v-if="task.services.length" class="mt-0.5 flex flex-wrap gap-1.5">
+              <AppBadge v-for="service in task.services" :key="service.id" tone="info">
+                {{ service.service_name }}
+                <template v-if="service.quantity > 1"> × {{ service.quantity }}</template>
+              </AppBadge>
+            </dd>
+            <dd v-else class="mt-0.5 text-slate-400">—</dd>
+          </div>
+          <div v-if="isOrdinaryTask" class="sm:col-span-2 lg:col-span-4">
+            <dt class="flex flex-wrap items-center gap-2 text-slate-400">
+              <span>Описание задачи</span>
+              <AppButton
+                v-if="canEditDescription"
+                size="sm"
+                variant="ghost"
+                @click="openDescriptionModal"
+              >
+                Изменить
+              </AppButton>
+            </dt>
+            <dd class="mt-0.5 whitespace-pre-line text-slate-800">
+              {{ task.client_comment || 'Описание не указано.' }}
+            </dd>
+          </div>
           <div v-if="task.work_done" class="sm:col-span-2 lg:col-span-4">
             <dt class="text-slate-400">Что сделано</dt>
             <dd class="mt-0.5 text-slate-800">{{ task.work_done }}</dd>
@@ -515,7 +829,7 @@ watch(taskId, (value) => {
         </dl>
       </section>
 
-      <div class="grid gap-3 sm:grid-cols-2">
+      <div class="grid gap-3" :class="isOrdinaryTask ? '' : 'sm:grid-cols-2'">
         <section class="rounded-2xl border border-slate-200 bg-white p-4">
           <div class="flex items-center justify-between gap-2 text-sm">
             <span class="flex items-center gap-2 text-slate-500">
@@ -524,18 +838,24 @@ watch(taskId, (value) => {
             </span>
             <span
               class="text-xs font-medium"
-              :class="workRunning ? 'text-emerald-600' : 'text-slate-400'"
+              :class="
+                workRunning
+                  ? 'text-emerald-600'
+                  : task.status === 'postponed' && task.work_started_at
+                    ? 'text-amber-600'
+                    : 'text-slate-400'
+              "
             >
-              {{ workRunning ? 'идёт' : task.status === 'done' ? 'завершён' : 'не запущен' }}
+              {{ workTimerLabel }}
             </span>
           </div>
           <p class="mt-2 font-mono text-3xl font-semibold tabular-nums text-slate-900">
             {{ formatDuration(workSeconds) }}
           </p>
           <AppButton
-            v-if="workAction"
+            v-if="!isOrdinaryTask && workAction"
             class="mt-3"
-            size="sm"
+            size="lg"
             variant="secondary"
             block
             :disabled="scanning || workAction.disabled"
@@ -543,9 +863,29 @@ watch(taskId, (value) => {
           >
             {{ workAction.label }}
           </AppButton>
+          <div
+            v-if="isOrdinaryTask && ordinaryStatusActions.length"
+            class="mt-3 flex flex-col gap-2"
+          >
+            <AppButton
+              v-for="action in ordinaryStatusActions"
+              :key="action.status"
+              size="lg"
+              :variant="action.status === 'postponed' ? 'secondary' : 'primary'"
+              block
+              :loading="ordinaryActionSaving && action.status === 'in_progress'"
+              :disabled="ordinaryActionSaving"
+              @click="handleOrdinaryStatusAction(action.status)"
+            >
+              {{ action.label }}
+            </AppButton>
+          </div>
         </section>
 
-        <section class="rounded-2xl border border-slate-200 bg-white p-4">
+        <section
+          v-if="!isOrdinaryTask"
+          class="rounded-2xl border border-slate-200 bg-white p-4"
+        >
           <div class="flex items-center justify-between gap-2 text-sm">
             <span class="flex items-center gap-2 text-slate-500">
               <AppIcon name="clock" class="size-4" />
@@ -570,7 +910,7 @@ watch(taskId, (value) => {
           <AppButton
             v-if="refillAction"
             class="mt-3"
-            size="sm"
+            size="lg"
             variant="secondary"
             block
             :disabled="scanning"
@@ -601,9 +941,14 @@ watch(taskId, (value) => {
           </p>
         </section>
 
-        <section class="rounded-2xl border border-slate-200 bg-white p-5">
+        <section
+          v-if="productGroups.length || task.products.length"
+          class="rounded-2xl border border-slate-200 bg-white p-5"
+        >
           <div class="flex items-center justify-between gap-3">
-            <h3 class="text-sm font-semibold text-slate-900">Комплектующие</h3>
+            <h3 class="text-sm font-semibold text-slate-900">
+              {{ isOrdinaryTask ? 'Товары' : 'Комплектующие' }}
+            </h3>
             <span class="text-xs text-slate-400">
               {{
                 productGroups.length
@@ -719,6 +1064,98 @@ watch(taskId, (value) => {
           @click="installSelectedProduct"
         >
           Установить
+        </AppButton>
+      </template>
+    </AppModal>
+
+    <AppModal
+      v-if="showDescriptionModal"
+      title="Описание задачи"
+      description="Что нужно сделать по этой задаче."
+      @close="showDescriptionModal = false"
+    >
+      <div class="space-y-3">
+        <AppTextarea
+          v-model="descriptionDraft"
+          label="Описание"
+          :rows="6"
+          :maxlength="2000"
+          placeholder="Опишите задачу"
+        />
+        <p v-if="descriptionError" class="text-sm text-red-600">{{ descriptionError }}</p>
+      </div>
+      <template #footer>
+        <AppButton variant="secondary" @click="showDescriptionModal = false">Отмена</AppButton>
+        <AppButton :loading="descriptionSaving" @click="saveDescription">Сохранить</AppButton>
+      </template>
+    </AppModal>
+
+    <AppModal
+      v-if="showServicesModal"
+      title="Услуги задачи"
+      description="Выберите услуги, которые относятся к этой задаче."
+      @close="showServicesModal = false"
+    >
+      <div v-if="ordinaryServiceOptions.length" class="space-y-3">
+        <label class="block text-sm font-medium text-slate-700">Услуги</label>
+        <a-select
+          v-model:value="selectedServiceIds"
+          :options="ordinaryServiceOptions"
+          mode="multiple"
+          size="large"
+          allow-clear
+          placeholder="Выберите услуги"
+          class="w-full"
+        />
+      </div>
+      <p v-else class="text-sm text-slate-500">
+        В типе задачи пока нет доступных услуг.
+      </p>
+      <p v-if="servicesError" class="mt-3 text-sm text-red-600">{{ servicesError }}</p>
+      <template #footer>
+        <AppButton variant="secondary" @click="showServicesModal = false">Отмена</AppButton>
+        <AppButton
+          :loading="servicesSaving"
+          :disabled="ordinaryServiceOptions.length === 0 || servicesSaving"
+          @click="saveServices"
+        >
+          Сохранить
+        </AppButton>
+      </template>
+    </AppModal>
+
+    <AppModal
+      v-if="showOrdinaryStatusModal && ordinaryStatusTarget"
+      :title="ordinaryStatusTitle"
+      @close="showOrdinaryStatusModal = false"
+    >
+      <div class="space-y-3">
+        <AppTextarea
+          v-if="ordinaryStatusTarget === 'postponed'"
+          v-model="ordinaryStatusReason"
+          label="Причина откладывания"
+          :rows="3"
+          :maxlength="2000"
+          placeholder="Укажите причину"
+        />
+        <AppTextarea
+          v-else-if="ordinaryStatusTarget === 'done'"
+          v-model="ordinaryStatusWorkDone"
+          label="Что сделано"
+          :rows="4"
+          :maxlength="2000"
+          placeholder="Опишите результат работы"
+        />
+        <p v-if="ordinaryStatusError" class="text-sm text-red-600">{{ ordinaryStatusError }}</p>
+      </div>
+      <template #footer>
+        <AppButton variant="secondary" @click="showOrdinaryStatusModal = false">Отмена</AppButton>
+        <AppButton
+          :loading="ordinaryStatusSaving"
+          :disabled="!ordinaryStatusCanSubmit || ordinaryStatusSaving"
+          @click="submitOrdinaryStatus"
+        >
+          Сохранить
         </AppButton>
       </template>
     </AppModal>

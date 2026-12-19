@@ -47,7 +47,7 @@ func run() error {
 
 	repos := repository.New(db)
 	catalogService := service.NewCatalogService(repos.Services)
-	productService := service.NewProductService(repos.Products)
+	productService := service.NewProductService(repos.Products, repos.EquipmentTypes)
 	actionService := service.NewActionService(repos.Actions)
 	equipmentService := service.NewEquipmentService(repos.EquipmentTypes, repos.Equipment).
 		WithClientEquipment(repos.ClientEquipment)
@@ -70,9 +70,7 @@ func run() error {
 		repos.TaskTypes,
 		repos.Services,
 		repos.EquipmentTypes,
-		repos.ProductTypes,
 	)
-	productTypeService := service.NewProductTypeService(repos.ProductTypes)
 	barcodeService := service.NewBarcodeService(db)
 	orderService := service.NewOrderService(
 		repos.Orders,
@@ -82,7 +80,10 @@ func run() error {
 		taskService,
 	).WithProducts(repos.Products).
 		WithEquipment(repos.Equipment, repos.ClientEquipment).
-		WithReturns(repos.Returns)
+		WithEquipmentTypes(repos.EquipmentTypes).
+		WithBarcodes(barcodeService).
+		WithReturns(repos.Returns).
+		WithTasks(repos.Tasks)
 	tokens := auth.NewManager(cfg.JWTSecret, cfg.AccessTokenTTL)
 	userService := service.NewUserService(
 		tokens,
@@ -120,7 +121,6 @@ func run() error {
 			ClientEquipment: clientEquipmentService,
 			Tasks:           taskService,
 			TaskTypes:       taskTypeService,
-			ProductTypes:    productTypeService,
 			Barcodes:        barcodeService,
 		}),
 		ReadHeaderTimeout: 10 * time.Second,

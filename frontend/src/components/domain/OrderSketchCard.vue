@@ -45,6 +45,7 @@ interface SketchTaskRow {
   title: string
   serviceNames: string[]
   equipmentNames: string[]
+  description: string
   engineerName: string
   price: number
   status?: TaskStatus
@@ -140,6 +141,7 @@ const taskRows = computed<SketchTaskRow[]>(() =>
       equipmentNames: taskEquipment
         .map((equipment) => equipment.equipment_name || equipment.equipment_barcode)
         .filter(Boolean),
+      description: task.client_comment ?? '',
       engineerName: task.engineer
         ? formatPersonName(task.engineer)
         : 'Не назначен',
@@ -372,6 +374,12 @@ const labelClass =
                       <dd class="inline">{{ row.engineerName }}</dd>
                     </div>
                   </dl>
+                  <p
+                    v-if="row.description"
+                    class="mt-2 line-clamp-2 whitespace-pre-line text-xs text-slate-600"
+                  >
+                    Описание: {{ row.description }}
+                  </p>
                 </div>
                 <div class="shrink-0 text-right">
                   <p class="text-[10px] uppercase tracking-wide text-slate-400">Цена</p>

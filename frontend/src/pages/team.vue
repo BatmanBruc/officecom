@@ -6,7 +6,7 @@ definePage({
 
 import { computed, onMounted, reactive, ref } from 'vue'
 
-import { servicesApi } from '@/api/services'
+import { taskTypesApi } from '@/api/taskTypes'
 import { usersApi } from '@/api/users'
 import AppBadge from '@/components/ui/AppBadge.vue'
 import AppButton from '@/components/ui/AppButton.vue'
@@ -16,12 +16,12 @@ import AppIcon from '@/components/ui/AppIcon.vue'
 import AppInput from '@/components/ui/AppInput.vue'
 import AppModal from '@/components/ui/AppModal.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
-import type { Service, User } from '@/types'
+import type { TaskType, User } from '@/types'
 import { errorText } from '@/utils/errors'
-import { formatPersonName, formatPrice, personInitials } from '@/utils/format'
+import { formatPersonName, personInitials } from '@/utils/format'
 
 const engineers = ref<User[]>([])
-const services = ref<Service[]>([])
+const taskTypes = ref<TaskType[]>([])
 const loading = ref(false)
 const saving = ref(false)
 const error = ref('')
@@ -29,7 +29,7 @@ const error = ref('')
 const showCreate = ref(false)
 const showCompetencies = ref(false)
 const selected = ref<User | null>(null)
-const selectedServiceIds = ref<string[]>([])
+const selectedTaskTypeIds = ref<string[]>([])
 
 const createForm = reactive({
   last_name: '',
@@ -40,18 +40,18 @@ const createForm = reactive({
   password: '',
 })
 
-const serviceNames = computed(() => new Map(services.value.map((item) => [item.id, item.name])))
+const taskTypeNames = computed(() => new Map(taskTypes.value.map((item) => [item.id, item.name])))
 
 async function load(): Promise<void> {
   loading.value = true
   error.value = ''
   try {
-    const [page, serviceList] = await Promise.all([
+    const [page, taskTypeList] = await Promise.all([
       usersApi.list({ role: 'engineer', limit: 100 }),
-      servicesApi.list({ includeInactive: true, limit: 100 }),
+      taskTypesApi.list(true),
     ])
     engineers.value = page.items
-    services.value = serviceList
+    taskTypes.value = taskTypeList
   } catch (e) {
     error.value = errorText(e, 'Не удалось загрузить команду')
   } finally {
@@ -89,16 +89,16 @@ async function submitCreate(): Promise<void> {
 function openCompetencies(engineer: User): void {
   error.value = ''
   selected.value = engineer
-  selectedServiceIds.value = engineer.competencies?.map((service) => service.id) ?? []
+  selectedTaskTypeIds.value = engineer.competencies?.map((taskType) => taskType.id) ?? []
   showCompetencies.value = true
 }
 
-function toggleService(serviceID: string, event: { target?: { checked?: boolean } }): void {
+function toggleTaskType(taskTypeID: string, event: { target?: { checked?: boolean } }): void {
   const checked = Boolean(event.target?.checked)
-  if (checked && !selectedServiceIds.value.includes(serviceID)) {
-    selectedServiceIds.value = [...selectedServiceIds.value, serviceID]
+  if (checked && !selectedTaskTypeIds.value.includes(taskTypeID)) {
+    selectedTaskTypeIds.value = [...selectedTaskTypeIds.value, taskTypeID]
   } else if (!checked) {
-    selectedServiceIds.value = selectedServiceIds.value.filter((id) => id !== serviceID)
+    selectedTaskTypeIds.value = selectedTaskTypeIds.value.filter((id) => id !== taskTypeID)
   }
 }
 
@@ -107,7 +107,7 @@ async function submitCompetencies(): Promise<void> {
   saving.value = true
   error.value = ''
   try {
-    await usersApi.setCompetencies(selected.value.id, selectedServiceIds.value)
+    await usersApi.setCompetencies(selected.value.id, selectedTaskTypeIds.value)
     showCompetencies.value = false
     await load()
   } catch (e) {
@@ -119,7 +119,7 @@ async function submitCompetencies(): Promise<void> {
 
 function competencyNames(engineer: User): string[] {
   return (engineer.competencies ?? []).map(
-    (service) => serviceNames.value.get(service.id) ?? service.name,
+    (taskType) => taskTypeNames.value.get(taskType.id) ?? taskType.name,
   )
 }
 </script>
@@ -128,7 +128,7 @@ function competencyNames(engineer: User): string[] {
   <div>
     <PageHeader
       title="Команда"
-      description="Инженеры компании и их компетенции: какие услуги они могут выполнять."
+      description="Инженеры компании и их компетенции: какие типы задач они могут выполнять."
     >
       <template #actions>
         <AppButton @click="openCreate">
@@ -154,7 +154,7 @@ function competencyNames(engineer: User): string[] {
       <AppEmptyState
         v-else-if="engineers.length === 0"
         title="Инженеров пока нет"
-        description="Добавьте инженера и отметьте услуги, которые он выполняет."
+        description="Добавьте инженера и отметьте типы задач, которые он выполняет."
       >
         <template #icon>
           <AppIcon name="team" class="size-6" />
@@ -193,7 +193,7 @@ function competencyNames(engineer: User): string[] {
                 </AppBadge>
               </div>
               <p v-else class="mt-2 text-xs text-slate-500">
-                Компетенции не назначены — инженер не сможет брать заказы.
+                Компетенции не назначены.
               </p>
             </div>
 
@@ -245,30 +245,29 @@ function competencyNames(engineer: User): string[] {
       @close="showCompetencies = false"
     >
       <p class="mb-4 text-xs leading-relaxed text-slate-500">
-        Отметьте услуги, которые инженер умеет выполнять. Без компетенций он не сможет
-        взять заказ.
+        Отметьте типы задач, которые инженер умеет выполнять.
       </p>
 
-      <div v-if="services.length === 0" class="rounded-xl border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500">
-        В каталоге пока нет услуг. Сначала создайте услугу.
+      <div v-if="taskTypes.length === 0" class="rounded-xl border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500">
+        В справочнике пока нет типов задач. Сначала создайте тип задачи.
       </div>
 
       <div v-else class="grid gap-2 sm:grid-cols-2">
         <div
-          v-for="service in services"
-          :key="service.id"
+          v-for="taskType in taskTypes"
+          :key="taskType.id"
           class="flex cursor-pointer items-start gap-2.5 rounded-xl border border-slate-200 p-3 transition hover:border-brand-300 hover:bg-brand-50/30"
         >
           <a-checkbox
-            :checked="selectedServiceIds.includes(service.id)"
+            :checked="selectedTaskTypeIds.includes(taskType.id)"
             class="mt-0.5"
-            @change="toggleService(service.id, $event)"
+            @change="toggleTaskType(taskType.id, $event)"
           />
           <span class="min-w-0">
-            <span class="block text-sm font-medium text-slate-800">{{ service.name }}</span>
+            <span class="block text-sm font-medium text-slate-800">{{ taskType.name }}</span>
             <span class="mt-0.5 block text-xs text-slate-500">
-              {{ formatPrice(service.base_price, service.currency) }}
-              <template v-if="!service.is_active"> · неактивна</template>
+              {{ taskType.description || 'Без описания' }}
+              <template v-if="!taskType.is_active"> · неактивен</template>
             </span>
           </span>
         </div>
@@ -280,7 +279,7 @@ function competencyNames(engineer: User): string[] {
 
       <template #footer>
         <AppButton variant="secondary" @click="showCompetencies = false">Отмена</AppButton>
-        <AppButton :loading="saving" :disabled="services.length === 0" @click="submitCompetencies">
+        <AppButton :loading="saving" :disabled="taskTypes.length === 0" @click="submitCompetencies">
           Сохранить
         </AppButton>
       </template>

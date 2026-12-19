@@ -28,7 +28,11 @@ router.beforeEach((to) => {
 })
 
 router.afterEach((to) => {
-  document.title = to.meta.title ? `${to.meta.title} — OfficeCom` : 'OfficeCom'
+  const title =
+    to.name === 'tasks' && to.query.type === 'ordinary'
+      ? 'Общие задачи'
+      : to.meta.title
+  document.title = title ? `${title} — OfficeCom` : 'OfficeCom'
 })
 
 if (import.meta.hot) {

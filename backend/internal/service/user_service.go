@@ -60,11 +60,11 @@ type ListUsersInput struct {
 	ActorID   uuid.UUID
 	ActorRole domain.Role
 
-	Role      *domain.Role
-	ServiceID *uuid.UUID
-	IsActive  *bool
-	Search    string
-	Page      repository.Page
+	Role       *domain.Role
+	TaskTypeID *uuid.UUID
+	IsActive   *bool
+	Search     string
+	Page       repository.Page
 }
 
 // UpdateUserInput — изменение сотрудника администратором.
@@ -82,12 +82,12 @@ type UpdateUserInput struct {
 	IsActive   *bool
 }
 
-// UpdateCompetenciesInput — замена набора услуг инженера.
+// UpdateCompetenciesInput — замена набора типов задач инженера.
 type UpdateCompetenciesInput struct {
-	ActorID    uuid.UUID
-	ActorRole  domain.Role
-	UserID     uuid.UUID
-	ServiceIDs []uuid.UUID
+	ActorID     uuid.UUID
+	ActorRole   domain.Role
+	UserID      uuid.UUID
+	TaskTypeIDs []uuid.UUID
 }
 
 // UserService — регистрация, вход, сессии и пароли.
@@ -273,10 +273,10 @@ func (s *UserService) ListUsers(
 	}
 
 	filter := repository.UserFilter{
-		ServiceID: input.ServiceID,
-		IsActive:  input.IsActive,
-		Search:    input.Search,
-		Page:      input.Page,
+		TaskTypeID: input.TaskTypeID,
+		IsActive:   input.IsActive,
+		Search:     input.Search,
+		Page:       input.Page,
 	}
 
 	switch input.ActorRole {
@@ -414,9 +414,9 @@ func (s *UserService) UpdateUser(
 	return user, nil
 }
 
-// UpdateCompetencies заменяет набор услуг, которые инженер умеет выполнять.
+// UpdateCompetencies заменяет набор типов задач, которые инженер умеет выполнять.
 //
-// Компетенция — это связь «инженер ↔ услуга»; отдельного уровня или
+// Компетенция — это связь «инженер ↔ тип задачи»; отдельного уровня или
 // сертификата в текущей модели нет. Пустой список очищает компетенции.
 func (s *UserService) UpdateCompetencies(
 	ctx context.Context,
@@ -434,9 +434,9 @@ func (s *UserService) UpdateCompetencies(
 		return nil, invalid("компетенции задаются только инженеру")
 	}
 
-	if err := s.competencies.Replace(ctx, input.UserID, input.ServiceIDs); err != nil {
+	if err := s.competencies.Replace(ctx, input.UserID, input.TaskTypeIDs); err != nil {
 		if errors.Is(err, repository.ErrInvalidReference) {
-			return nil, invalid("одна или несколько услуг не найдены")
+			return nil, invalid("один или несколько типов задач не найдены")
 		}
 		return nil, mapRepositoryError(err)
 	}

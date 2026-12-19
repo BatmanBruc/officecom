@@ -14,31 +14,11 @@ import (
 
 var taskTypeCodePattern = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 
-// ProductTypeManagement — чтение групп товаров.
-type ProductTypeManagement struct {
-	types repository.ProductTypeRepository
-}
-
-// NewProductTypeService создаёт сервис групп товаров.
-func NewProductTypeService(types repository.ProductTypeRepository) *ProductTypeManagement {
-	return &ProductTypeManagement{types: types}
-}
-
-// List возвращает группы товаров.
-func (s *ProductTypeManagement) List(ctx context.Context) ([]domain.ProductType, error) {
-	items, err := s.types.List(ctx)
-	if err != nil {
-		return nil, mapRepositoryError(err)
-	}
-	return items, nil
-}
-
 // TaskTypeManagement — управление шаблонами задач.
 type TaskTypeManagement struct {
-	types        repository.TaskTypeRepository
-	services     repository.ServiceRepository
-	equipment    repository.EquipmentTypeRepository
-	productTypes repository.ProductTypeRepository
+	types     repository.TaskTypeRepository
+	services  repository.ServiceRepository
+	equipment repository.EquipmentTypeRepository
 }
 
 // NewTaskTypeService создаёт сервис типов задач.
@@ -46,11 +26,8 @@ func NewTaskTypeService(
 	types repository.TaskTypeRepository,
 	services repository.ServiceRepository,
 	equipment repository.EquipmentTypeRepository,
-	productTypes repository.ProductTypeRepository,
 ) *TaskTypeManagement {
-	return &TaskTypeManagement{
-		types: types, services: services, equipment: equipment, productTypes: productTypes,
-	}
+	return &TaskTypeManagement{types: types, services: services, equipment: equipment}
 }
 
 // List возвращает типы задач.
@@ -231,7 +208,7 @@ func (s *TaskTypeManagement) prepare(ctx context.Context, input *domain.TaskType
 			return invalid("группа товаров указана дважды")
 		}
 		productSeen[item.ProductTypeID] = struct{}{}
-		if _, err := s.productTypes.FindByID(ctx, item.ProductTypeID); err != nil {
+		if _, err := s.equipment.FindTypeByID(ctx, item.ProductTypeID); err != nil {
 			return mapRepositoryError(err)
 		}
 	}

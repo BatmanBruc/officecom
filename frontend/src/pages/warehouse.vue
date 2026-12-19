@@ -9,16 +9,19 @@ definePage({
   },
 })
 
+import { message } from 'antdv-next'
 import { onMounted, ref } from 'vue'
 
 import { clientEquipmentApi } from '@/api/clientEquipment'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppCard from '@/components/ui/AppCard.vue'
 import AppEmptyState from '@/components/ui/AppEmptyState.vue'
+import AppIcon from '@/components/ui/AppIcon.vue'
 import AppInput from '@/components/ui/AppInput.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import type { ClientEquipment } from '@/types'
 import { apiErrorText, showApiError } from '@/utils/errors'
+import { printBarcodeLabel } from '@/utils/barcode'
 import { formatDate, formatPersonName } from '@/utils/format'
 
 const items = ref<ClientEquipment[]>([])
@@ -73,6 +76,12 @@ function attributes(item: ClientEquipment): { key: string; value: string }[] {
 function onPageChange(next: number): void {
   page.value = next
   void load()
+}
+
+function printBarcode(item: ClientEquipment): void {
+  if (!printBarcodeLabel(item.barcode, item.name)) {
+    message.error('Разрешите всплывающие окна для печати штрихкода')
+  }
 }
 </script>
 
@@ -148,6 +157,17 @@ function onPageChange(next: number): void {
               <dd class="text-right text-slate-500">{{ formatDate(item.created_at) }}</dd>
             </div>
           </dl>
+
+          <div class="mt-4 flex items-center justify-between gap-3 border-t border-slate-100 pt-3">
+            <div class="min-w-0">
+              <p class="text-xs text-slate-500">Штрихкод</p>
+              <p class="mt-0.5 font-mono text-sm text-slate-900">{{ item.barcode }}</p>
+            </div>
+            <AppButton size="sm" variant="secondary" @click="printBarcode(item)">
+              <template #icon><AppIcon name="printer" class="size-4" /></template>
+              Печать
+            </AppButton>
+          </div>
 
           <div v-if="attributes(item).length" class="mt-4 flex flex-wrap gap-1.5 border-t border-slate-100 pt-3">
             <span

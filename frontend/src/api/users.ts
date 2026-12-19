@@ -5,7 +5,7 @@ export interface UserListParams {
   role?: Role
   is_active?: boolean
   search?: string
-  service_id?: string
+  task_type_id?: string
   page?: number
   limit?: number
 }
@@ -46,9 +46,9 @@ export const usersApi = {
     return data
   },
 
-  async setCompetencies(id: string, serviceIds: string[]): Promise<User> {
+  async setCompetencies(id: string, taskTypeIds: string[]): Promise<User> {
     const { data } = await http.put<User>(`/users/${id}/competencies`, {
-      service_ids: serviceIds,
+      task_type_ids: taskTypeIds,
     })
     return data
   },

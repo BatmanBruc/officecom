@@ -31,7 +31,6 @@ type Dependencies struct {
 	ClientEquipment handlers.ClientEquipmentService
 	Tasks           handlers.TaskManagementService
 	TaskTypes       handlers.TaskTypeManagementService
-	ProductTypes    handlers.ProductTypeService
 	Barcodes        handlers.BarcodeService
 }
 
@@ -140,11 +139,15 @@ func New(
 
 	listProductsHandler := gin.HandlerFunc(handlers.NotImplemented)
 	getProductHandler := gin.HandlerFunc(handlers.NotImplemented)
+	createProductHandler := gin.HandlerFunc(handlers.NotImplemented)
+	updateProductHandler := gin.HandlerFunc(handlers.NotImplemented)
 	generateBarcodeHandler := gin.HandlerFunc(handlers.NotImplemented)
 	if deps.Products != nil {
 		productHandler := handlers.NewProductHandler(deps.Products)
 		listProductsHandler = productHandler.List
 		getProductHandler = productHandler.Get
+		createProductHandler = productHandler.Create
+		updateProductHandler = productHandler.Update
 	}
 	if deps.Barcodes != nil {
 		generateBarcodeHandler = handlers.NewBarcodeHandler(deps.Barcodes).Generate
@@ -198,6 +201,7 @@ func New(
 	}
 
 	createTaskHandler := gin.HandlerFunc(handlers.NotImplemented)
+	createStandaloneTaskHandler := gin.HandlerFunc(handlers.NotImplemented)
 	listTasksHandler := gin.HandlerFunc(handlers.NotImplemented)
 	getTaskHandler := gin.HandlerFunc(handlers.NotImplemented)
 	claimTaskHandler := gin.HandlerFunc(handlers.NotImplemented)
@@ -212,6 +216,7 @@ func New(
 	if deps.Tasks != nil {
 		taskHandler := handlers.NewTaskHandler(deps.Tasks)
 		createTaskHandler = taskHandler.Create
+		createStandaloneTaskHandler = taskHandler.CreateStandalone
 		listTasksHandler = taskHandler.List
 		getTaskHandler = taskHandler.Get
 		claimTaskHandler = taskHandler.Claim
@@ -236,12 +241,6 @@ func New(
 		createTaskTypeHandler = taskTypeHandler.Create
 		updateTaskTypeHandler = taskTypeHandler.Update
 	}
-	listProductTypesHandler := gin.HandlerFunc(handlers.NotImplemented)
-	if deps.ProductTypes != nil {
-		productTypeHandler := handlers.NewProductTypeHandler(deps.ProductTypes)
-		listProductTypesHandler = productTypeHandler.List
-	}
-
 	registerHandler := gin.HandlerFunc(handlers.NotImplemented)
 	loginHandler := gin.HandlerFunc(handlers.NotImplemented)
 	refreshHandler := gin.HandlerFunc(handlers.NotImplemented)
@@ -296,6 +295,11 @@ func New(
 				listProductsHandler,
 			)
 			protected.POST(
+				"/products",
+				middleware.RequireManager(),
+				createProductHandler,
+			)
+			protected.POST(
 				"/barcodes/generate",
 				middleware.RequireRole(domain.RoleEngineer, domain.RoleManager, domain.RoleAdmin),
 				generateBarcodeHandler,
@@ -304,6 +308,11 @@ func New(
 				"/products/:productID",
 				middleware.RequireRole(domain.RoleEngineer, domain.RoleManager, domain.RoleAdmin),
 				getProductHandler,
+			)
+			protected.PATCH(
+				"/products/:productID",
+				middleware.RequireManager(),
+				updateProductHandler,
 			)
 			protected.GET(
 				"/actions",
@@ -382,6 +391,11 @@ func New(
 				middleware.RequireRole(domain.RoleEngineer, domain.RoleManager, domain.RoleAdmin),
 				listTasksHandler,
 			)
+			protected.POST(
+				"/tasks",
+				middleware.RequireManager(),
+				createStandaloneTaskHandler,
+			)
 			protected.GET(
 				"/tasks/:taskID",
 				middleware.RequireRole(domain.RoleEngineer, domain.RoleManager, domain.RoleAdmin),
@@ -449,8 +463,6 @@ func New(
 				middleware.RequireManager(),
 				updateTaskTypeHandler,
 			)
-			protected.GET("/product-types", listProductTypesHandler)
-
 			protected.GET("/notifications", handlers.ListNotifications)
 			protected.GET("/notifications/unread-count", handlers.UnreadNotificationsCount)
 			protected.PATCH("/notifications/:notificationID/read", handlers.MarkNotificationRead)

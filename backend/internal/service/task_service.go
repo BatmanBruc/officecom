@@ -40,6 +40,19 @@ type CreateTaskInput struct {
 	DueDate           *time.Time
 }
 
+// CreateStandaloneTaskInput — отдельная задача без заказа.
+type CreateStandaloneTaskInput struct {
+	ActorID           uuid.UUID
+	ActorRole         domain.Role
+	TaskTypeID        uuid.UUID
+	EngineerID        *uuid.UUID
+	EquipmentIDs      []uint64
+	ServiceSelections []TaskServiceSelection
+	ProductSelections []TaskProductSelection
+	Comment           string
+	DueDate           *time.Time
+}
+
 // UpdateTaskInput — изменение статуса и исполнителя задачи.
 type UpdateTaskInput struct {
 	ActorID   uuid.UUID
@@ -158,6 +171,60 @@ func (s *TaskManagement) Create(ctx context.Context, input CreateTaskInput) (*do
 	return s.tasks.FindByID(ctx, task.ID)
 }
 
+// CreateStandaloneTask создаёт задачу без заказа по шаблону типа задачи.
+func (s *TaskManagement) CreateStandaloneTask(
+	ctx context.Context,
+	input CreateStandaloneTaskInput,
+) (*domain.Task, error) {
+	if input.ActorRole != domain.RoleManager && input.ActorRole != domain.RoleAdmin {
+		return nil, fmt.Errorf("%w: создавать задачи может менеджер или администратор", ErrForbidden)
+	}
+	comment := strings.TrimSpace(input.Comment)
+	if len(comment) > maxCommentLength {
+		return nil, invalid("описание задачи слишком длинное")
+	}
+	taskType, err := s.taskTypes.FindByID(ctx, input.TaskTypeID)
+	if err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	if !taskType.IsActive {
+		return nil, invalid("тип задачи недоступен")
+	}
+	if input.EngineerID != nil {
+		if err := s.ensureEngineer(ctx, *input.EngineerID); err != nil {
+			return nil, err
+		}
+	}
+	equipment, err := s.buildEquipment(ctx, &domain.Order{}, taskType, input.EquipmentIDs)
+	if err != nil {
+		return nil, err
+	}
+	services, err := s.buildServices(taskType, input.ServiceSelections)
+	if err != nil {
+		return nil, err
+	}
+	products, err := s.buildProducts(ctx, taskType, input.ProductSelections)
+	if err != nil {
+		return nil, err
+	}
+	task := &domain.Task{
+		ID:            uuid.New(),
+		TaskTypeID:    &taskType.ID,
+		TaskTypeName:  taskType.Name,
+		EngineerID:    input.EngineerID,
+		Status:        domain.TaskStatusCreated,
+		Equipment:     equipment,
+		Services:      services,
+		Products:      products,
+		ClientComment: comment,
+		DueDate:       input.DueDate,
+	}
+	if err := s.tasks.Create(ctx, task); err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	return s.tasks.FindByID(ctx, task.ID)
+}
+
 // Build validates a task against its template and builds it without saving.
 func (s *TaskManagement) Build(
 	ctx context.Context,
@@ -167,7 +234,7 @@ func (s *TaskManagement) Build(
 	if input.ActorRole != domain.RoleManager && input.ActorRole != domain.RoleAdmin {
 		return nil, fmt.Errorf("%w: создавать задачи может менеджер или администратор", ErrForbidden)
 	}
-	if order.Status == domain.OrderStatusCompleted {
+	if order != nil && order.Status == domain.OrderStatusCompleted {
 		return nil, conflict("нельзя добавлять задачи в завершённый заказ")
 	}
 	taskType, err := s.taskTypes.FindByID(ctx, input.TaskTypeID)
@@ -246,8 +313,14 @@ func (s *TaskManagement) Get(
 		return nil, mapRepositoryError(err)
 	}
 	if err := ensureTaskAccess(task, actorID, role); err != nil {
-		if role != domain.RoleEngineer || task.EngineerID != nil || task.OrderID == nil || task.ExternalID != "" {
+		if role != domain.RoleEngineer || task.EngineerID != nil || task.ExternalID != "" {
 			return nil, err
+		}
+		if task.OrderID == nil {
+			if !isEditableStandaloneTask(task) {
+				return nil, err
+			}
+			return task, nil
 		}
 		order, orderErr := s.orders.FindByID(ctx, *task.OrderID)
 		if orderErr != nil {
@@ -292,10 +365,10 @@ func (s *TaskManagement) Update(ctx context.Context, input UpdateTaskInput) (*do
 		}
 	}
 	// Импортированные задачи живут без заказа и доступны только для просмотра.
-	if order == nil {
+	if order == nil && !isEditableStandaloneTask(task) {
 		return nil, conflict("импортированная задача доступна только для просмотра")
 	}
-	if order.Status == domain.OrderStatusCompleted {
+	if order != nil && order.Status == domain.OrderStatusCompleted {
 		hasOpenReturn := hasOpenTaskReturn(task)
 		statusChangeAllowed := input.Status != nil &&
 			(*input.Status == domain.TaskStatusReturned || hasOpenReturn)
@@ -371,7 +444,7 @@ func (s *TaskManagement) Update(ctx context.Context, input UpdateTaskInput) (*do
 		}
 		task.Status = domain.TaskStatusCreated
 	}
-	if task.Status == domain.TaskStatusInProgress &&
+	if task.Status == domain.TaskStatusInProgress && order != nil &&
 		order.Status != domain.OrderStatusFormed &&
 		!(oldStatus == domain.TaskStatusReturned &&
 			(order.Status == domain.OrderStatusReady || order.Status == domain.OrderStatusCompleted)) {
@@ -448,6 +521,24 @@ func (s *TaskManagement) Update(ctx context.Context, input UpdateTaskInput) (*do
 	}
 
 	now := time.Now().UTC()
+	if oldStatus != domain.TaskStatusPostponed && task.Status == domain.TaskStatusPostponed {
+		if task.WorkStartedAt != nil && task.WorkStoppedAt == nil {
+			task.WorkStoppedAt = &now
+		}
+		if task.RefillStartedAt != nil && task.RefillFinishedAt == nil {
+			task.RefillFinishedAt = &now
+		}
+	}
+	if oldStatus == domain.TaskStatusPostponed && task.Status == domain.TaskStatusInProgress &&
+		task.WorkStoppedAt != nil {
+		if task.WorkStartedAt != nil {
+			paused := now.Sub(*task.WorkStoppedAt)
+			if paused > 0 {
+				task.WorkPausedSeconds += int(paused.Seconds())
+			}
+		}
+		task.WorkStoppedAt = nil
+	}
 	if task.Status == domain.TaskStatusInProgress && task.WorkStartedAt == nil {
 		task.WorkStartedAt = &now
 	}
@@ -459,6 +550,7 @@ func (s *TaskManagement) Update(ctx context.Context, input UpdateTaskInput) (*do
 		if task.WorkStartedAt == nil {
 			task.WorkStartedAt = &now
 		}
+		task.WorkStoppedAt = nil
 		if task.RefillStartedAt != nil && task.RefillFinishedAt == nil {
 			task.RefillFinishedAt = &now
 		}
@@ -628,10 +720,10 @@ func (s *TaskManagement) UpdateComposition(
 			return nil, mapRepositoryError(err)
 		}
 	}
-	if order == nil {
+	if order == nil && !isEditableStandaloneTask(task) {
 		return nil, conflict("импортированная задача доступна только для просмотра")
 	}
-	if order.Status == domain.OrderStatusCompleted && !hasOpenTaskReturn(task) {
+	if order != nil && order.Status == domain.OrderStatusCompleted && !hasOpenTaskReturn(task) {
 		return nil, conflict("нельзя изменять задачу завершённого заказа")
 	}
 	if task.Status == domain.TaskStatusDone || task.Status == domain.TaskStatusReturned {
@@ -770,10 +862,10 @@ func (s *TaskManagement) ChangeService(
 			return nil, mapRepositoryError(err)
 		}
 	}
-	if order == nil {
+	if order == nil && !isEditableStandaloneTask(task) {
 		return nil, conflict("импортированная задача доступна только для просмотра")
 	}
-	if order.Status == domain.OrderStatusCompleted && !hasOpenTaskReturn(task) {
+	if order != nil && order.Status == domain.OrderStatusCompleted && !hasOpenTaskReturn(task) {
 		return nil, conflict("нельзя менять услугу в задаче завершённого заказа")
 	}
 	if task.Status == domain.TaskStatusDone || task.Status == domain.TaskStatusReturned {
@@ -920,7 +1012,7 @@ func (s *TaskManagement) Delete(
 		}
 	}
 	// Импортированные задачи приходят из внешней системы — их не удаляем.
-	if order == nil {
+	if order == nil && !isEditableStandaloneTask(task) {
 		return conflict("импортированная задача доступна только для просмотра")
 	}
 	if err := s.tasks.Delete(ctx, taskID); err != nil {
@@ -1170,6 +1262,10 @@ func hasOpenTaskReturn(task *domain.Task) bool {
 		return false
 	}
 	return !task.Returns[0].Final
+}
+
+func isEditableStandaloneTask(task *domain.Task) bool {
+	return task != nil && task.OrderID == nil && task.ExternalID == "" && task.TaskTypeID != nil
 }
 
 func ensureTaskAccess(task *domain.Task, actorID uuid.UUID, role domain.Role) error {

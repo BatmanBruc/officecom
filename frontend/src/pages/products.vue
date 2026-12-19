@@ -9,20 +9,27 @@ definePage({
   },
 })
 
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 
 import { productsApi } from '@/api/products'
+import ProductFormModal from '@/components/domain/ProductFormModal.vue'
+import AppButton from '@/components/ui/AppButton.vue'
 import AppCard from '@/components/ui/AppCard.vue'
 import AppEmptyState from '@/components/ui/AppEmptyState.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import AppInput from '@/components/ui/AppInput.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
+import { useAuthStore } from '@/stores/auth'
 import type { Product } from '@/types'
 import { apiErrorText, showApiError } from '@/utils/errors'
 import { formatPrice } from '@/utils/format'
 
 const router = useRouter()
+const auth = useAuthStore()
+const canManageProducts = computed(
+  () => auth.role === 'manager' || auth.role === 'admin',
+)
 const search = ref('')
 const items = ref<Product[]>([])
 const total = ref(0)
@@ -30,6 +37,7 @@ const page = ref(1)
 const limit = 20
 const loading = ref(false)
 const error = ref('')
+const showCreate = ref(false)
 
 async function load(): Promise<void> {
   loading.value = true
@@ -76,6 +84,12 @@ function onPageChange(next: number): void {
 function openProduct(product: Product): void {
   void router.push(`/products/${product.id}`)
 }
+
+function onProductSaved(): void {
+  showCreate.value = false
+  page.value = 1
+  void load()
+}
 </script>
 
 <template>
@@ -85,6 +99,13 @@ function openProduct(product: Product): void {
       description="Поиск по названию, штрихкоду, производителю и вендору."
     >
       <template #actions>
+        <AppButton v-if="canManageProducts" variant="secondary" to="/equipment-types">
+          Типы и поля
+        </AppButton>
+        <AppButton v-if="canManageProducts" @click="showCreate = true">
+          <template #icon><AppIcon name="plus" class="size-4" /></template>
+          Добавить товар
+        </AppButton>
         <a-button @click="load">
           <template #icon><AppIcon name="catalog" class="size-4" /></template>
           Обновить
@@ -140,7 +161,7 @@ function openProduct(product: Product): void {
         >
           <p class="truncate text-base font-semibold text-slate-900">{{ item.name }}</p>
           <span class="mt-2 inline-flex rounded-md bg-slate-100 px-2 py-1 text-xs font-medium text-slate-600">
-            {{ item.product_type?.name || 'Без группы' }}
+            {{ item.product_type?.name || 'Без типа' }}
           </span>
 
           <div class="mt-4 flex items-center justify-between gap-3 border-t border-slate-100 pt-4">
@@ -168,5 +189,7 @@ function openProduct(product: Product): void {
         />
       </div>
     </div>
+
+    <ProductFormModal v-if="showCreate" @close="showCreate = false" @saved="onProductSaved" />
   </div>
 </template>

@@ -159,7 +159,7 @@ func (s *OrderService) Update(ctx context.Context, input UpdateOrderInput) (*dom
 			return nil, err
 		}
 		if order.EngineerID != nil {
-			if err := s.ensureCompetent(ctx, *order.EngineerID, items); err != nil {
+			if err := s.ensureCompetent(ctx, *order.EngineerID, order.Tasks); err != nil {
 				return nil, err
 			}
 		}

@@ -13,6 +13,7 @@ export interface TaskListParams {
   limit?: number
   search?: string
   status?: TaskStatus
+  task_type_code?: string
   order_id?: string
   engineer_id?: string
   has_equipment?: boolean
@@ -31,6 +32,25 @@ export const tasksApi = {
 
   async create(orderId: string, payload: OrderTaskPayload): Promise<OrderTask> {
     const { data } = await http.post<OrderTask>(`/orders/${orderId}/tasks`, payload)
+    return data
+  },
+
+  async createStandalone(payload: {
+    task_type_id: string
+    engineer_id?: string
+    equipment_ids?: number[]
+    service_selections?: {
+      task_type_service_id: string
+      service_id: string
+    }[]
+    product_selections?: {
+      task_type_product_id: string
+      product_id: string
+    }[]
+    comment?: string
+    due_date?: string | null
+  }): Promise<OrderTask> {
+    const { data } = await http.post<OrderTask>('/tasks', payload)
     return data
   },
 

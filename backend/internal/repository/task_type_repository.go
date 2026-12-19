@@ -118,27 +118,3 @@ func replaceTaskTypeChildren(tx *gorm.DB, taskType *domain.TaskType) error {
 	}
 	return nil
 }
-
-type productTypeRepository struct {
-	db *gorm.DB
-}
-
-func newProductTypeRepository(db *gorm.DB) *productTypeRepository {
-	return &productTypeRepository{db: db}
-}
-
-func (r *productTypeRepository) List(ctx context.Context) ([]domain.ProductType, error) {
-	var types []domain.ProductType
-	if err := r.db.WithContext(ctx).Order("name ASC").Find(&types).Error; err != nil {
-		return nil, wrapError("list product types", err)
-	}
-	return types, nil
-}
-
-func (r *productTypeRepository) FindByID(ctx context.Context, id uint64) (*domain.ProductType, error) {
-	var item domain.ProductType
-	if err := r.db.WithContext(ctx).First(&item, id).Error; err != nil {
-		return nil, wrapError("find product type", err)
-	}
-	return &item, nil
-}

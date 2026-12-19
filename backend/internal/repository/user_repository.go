@@ -60,10 +60,10 @@ func (r *userRepository) List(ctx context.Context, filter UserFilter) ([]domain.
 		if filter.ExcludeAdmins {
 			query = query.Where("role <> ?", domain.RoleAdmin)
 		}
-		if filter.ServiceID != nil {
+		if filter.TaskTypeID != nil {
 			query = query.Joins(
-				"JOIN engineer_competencies ON engineer_competencies.user_id = users.id AND engineer_competencies.service_id = ?",
-				*filter.ServiceID,
+				"JOIN engineer_task_type_competencies ON engineer_task_type_competencies.user_id = users.id AND engineer_task_type_competencies.task_type_id = ?",
+				*filter.TaskTypeID,
 			)
 		}
 		if filter.IsActive != nil {

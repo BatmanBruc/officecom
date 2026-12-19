@@ -108,27 +108,3 @@ func (h *TaskTypeHandler) Update(c *gin.Context) {
 	}
 	response.JSON(c, http.StatusOK, item)
 }
-
-// ProductTypeHandler — список групп товаров.
-type ProductTypeHandler struct {
-	types ProductTypeService
-}
-
-// ProductTypeService — чтение групп товаров.
-type ProductTypeService interface {
-	List(ctx context.Context) ([]domain.ProductType, error)
-}
-
-// NewProductTypeHandler создаёт обработчик.
-func NewProductTypeHandler(types ProductTypeService) *ProductTypeHandler {
-	return &ProductTypeHandler{types: types}
-}
-
-func (h *ProductTypeHandler) List(c *gin.Context) {
-	items, err := h.types.List(c.Request.Context())
-	if err != nil {
-		writeServiceError(c, err)
-		return
-	}
-	response.JSON(c, http.StatusOK, gin.H{"items": items})
-}

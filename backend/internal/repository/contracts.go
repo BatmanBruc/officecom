@@ -18,7 +18,7 @@ type Page struct {
 // UserFilter — фильтр списка пользователей.
 type UserFilter struct {
 	Role                *domain.Role
-	ServiceID           *uuid.UUID
+	TaskTypeID          *uuid.UUID
 	IsActive            *bool
 	ExcludeAdmins       bool
 	Search              string
@@ -81,6 +81,7 @@ type TaskFilter struct {
 	OrderID           *uuid.UUID
 	EngineerID        *uuid.UUID
 	Status            *domain.TaskStatus
+	TaskTypeCode      string
 	Search            string
 	HasEquipment      bool
 	Page              Page
@@ -141,6 +142,7 @@ type TaskRepository interface {
 	ListServiceHistory(ctx context.Context, taskID uuid.UUID) ([]domain.TaskServiceHistory, error)
 	AddStatusHistory(ctx context.Context, history *domain.TaskStatusHistory) error
 	ListStatusHistory(ctx context.Context, taskID uuid.UUID) ([]domain.TaskStatusHistory, error)
+	AssignEngineerByOrder(ctx context.Context, orderID, engineerID uuid.UUID) error
 	Delete(ctx context.Context, id uuid.UUID) error
 }
 
@@ -158,12 +160,6 @@ type TaskTypeRepository interface {
 	List(ctx context.Context, activeOnly bool) ([]domain.TaskType, error)
 }
 
-// ProductTypeRepository — доступ к группам товаров.
-type ProductTypeRepository interface {
-	List(ctx context.Context) ([]domain.ProductType, error)
-	FindByID(ctx context.Context, id uint64) (*domain.ProductType, error)
-}
-
 // UserRepository — доступ к пользователям.
 type UserRepository interface {
 	Create(ctx context.Context, user *domain.User) error
@@ -175,8 +171,8 @@ type UserRepository interface {
 
 // CompetencyRepository — доступ к join-таблице компетенций инженеров.
 type CompetencyRepository interface {
-	Replace(ctx context.Context, userID uuid.UUID, serviceIDs []uuid.UUID) error
-	ListServiceIDs(ctx context.Context, userID uuid.UUID) ([]uuid.UUID, error)
+	Replace(ctx context.Context, userID uuid.UUID, taskTypeIDs []uuid.UUID) error
+	ListTaskTypeIDs(ctx context.Context, userID uuid.UUID) ([]uuid.UUID, error)
 }
 
 // ServiceRepository — доступ к каталогу услуг.

@@ -10,8 +10,10 @@ import (
 	"github.com/google/uuid"
 
 	"officecom/backend/internal/domain"
+	"officecom/backend/internal/httpapi/middleware"
 	"officecom/backend/internal/httpapi/response"
 	"officecom/backend/internal/repository"
+	"officecom/backend/internal/service"
 )
 
 type productResponse struct {
@@ -21,6 +23,7 @@ type productResponse struct {
 	Price         float64             `json:"price"`
 	Manufacturer  string              `json:"manufacturer"`
 	Vendor        string              `json:"vendor"`
+	Attributes    domain.JSONB        `json:"attributes"`
 	ProductTypeID *uint64             `json:"product_type_id,omitempty"`
 	ProductType   *domain.ProductType `json:"product_type,omitempty"`
 	CreatedAt     time.Time           `json:"created_at"`
@@ -35,6 +38,7 @@ func newProductResponse(product domain.Product) productResponse {
 		Price:         product.Price,
 		Manufacturer:  product.Manufacturer,
 		Vendor:        product.Vendor,
+		Attributes:    product.Attributes,
 		ProductTypeID: product.ProductTypeID,
 		ProductType:   product.ProductType,
 		CreatedAt:     product.CreatedAt,
@@ -49,6 +53,8 @@ type ProductService interface {
 		filter repository.ProductFilter,
 	) ([]domain.Product, int64, error)
 	GetProduct(ctx context.Context, id uuid.UUID) (*domain.Product, error)
+	CreateProduct(ctx context.Context, input service.CreateProductInput) (*domain.Product, error)
+	UpdateProduct(ctx context.Context, input service.UpdateProductInput) (*domain.Product, error)
 }
 
 // ProductHandler — HTTP-обработчики комплектующих.
@@ -59,6 +65,26 @@ type ProductHandler struct {
 // NewProductHandler создаёт обработчик комплектующих.
 func NewProductHandler(productService ProductService) *ProductHandler {
 	return &ProductHandler{service: productService}
+}
+
+type createProductRequest struct {
+	Barcode       string         `json:"barcode"`
+	Name          string         `json:"name"`
+	Price         float64        `json:"price"`
+	Manufacturer  string         `json:"manufacturer"`
+	Vendor        string         `json:"vendor"`
+	ProductTypeID *uint64        `json:"product_type_id"`
+	Attributes    map[string]any `json:"attributes"`
+}
+
+type updateProductRequest struct {
+	Barcode       *string         `json:"barcode"`
+	Name          *string         `json:"name"`
+	Price         *float64        `json:"price"`
+	Manufacturer  *string         `json:"manufacturer"`
+	Vendor        *string         `json:"vendor"`
+	ProductTypeID *uint64         `json:"product_type_id"`
+	Attributes    *map[string]any `json:"attributes"`
 }
 
 // List возвращает комплектующие.
@@ -98,6 +124,69 @@ func (h *ProductHandler) Get(c *gin.Context) {
 	}
 
 	product, err := h.service.GetProduct(c.Request.Context(), productID)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	response.JSON(c, http.StatusOK, newProductResponse(*product))
+}
+
+// Create добавляет товар в справочник.
+func (h *ProductHandler) Create(c *gin.Context) {
+	claims, ok := middleware.CurrentClaims(c)
+	if !ok {
+		response.Error(c, http.StatusUnauthorized, "unauthorized", "Требуется авторизация")
+		return
+	}
+	var request createProductRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "Некорректный JSON")
+		return
+	}
+	product, err := h.service.CreateProduct(c.Request.Context(), service.CreateProductInput{
+		ActorRole:     claims.Role,
+		Barcode:       request.Barcode,
+		Name:          request.Name,
+		Price:         request.Price,
+		Manufacturer:  request.Manufacturer,
+		Vendor:        request.Vendor,
+		ProductTypeID: request.ProductTypeID,
+		Attributes:    request.Attributes,
+	})
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	response.JSON(c, http.StatusCreated, newProductResponse(*product))
+}
+
+// Update изменяет товар в справочнике.
+func (h *ProductHandler) Update(c *gin.Context) {
+	claims, ok := middleware.CurrentClaims(c)
+	if !ok {
+		response.Error(c, http.StatusUnauthorized, "unauthorized", "Требуется авторизация")
+		return
+	}
+	productID, ok := parseUUIDParam(c, "productID")
+	if !ok {
+		return
+	}
+	var request updateProductRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "Некорректный JSON")
+		return
+	}
+	product, err := h.service.UpdateProduct(c.Request.Context(), service.UpdateProductInput{
+		ActorRole:     claims.Role,
+		ProductID:     productID,
+		Barcode:       request.Barcode,
+		Name:          request.Name,
+		Price:         request.Price,
+		Manufacturer:  request.Manufacturer,
+		Vendor:        request.Vendor,
+		ProductTypeID: request.ProductTypeID,
+		Attributes:    request.Attributes,
+	})
 	if err != nil {
 		writeServiceError(c, err)
 		return

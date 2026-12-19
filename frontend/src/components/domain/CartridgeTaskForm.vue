@@ -28,6 +28,7 @@ const props = defineProps<{
   taskTypeId: string
   initialTask?: OrderTaskPayload
   engineers?: User[]
+  defaultEngineerId?: string
   lockEquipment?: boolean
   submitLabel?: string
 }>()
@@ -52,6 +53,11 @@ const auth = useAuthStore()
 const loading = ref(false)
 const error = ref('')
 const taskType = ref<TaskType | null>(null)
+const requiresEquipment = computed(() => Boolean(taskType.value?.equipment.length))
+const equipmentRequired = computed(() =>
+  (taskType.value?.equipment ?? []).some((item) => item.min_quantity > 0),
+)
+const isOrdinary = computed(() => taskType.value?.code === 'ordinary')
 const equipmentType = ref<EquipmentType | null>(null)
 const equipment = ref<ClientEquipment[]>([])
 const equipmentCache = ref(new Map<number, ClientEquipment>())
@@ -59,10 +65,10 @@ const equipmentSearchLoading = ref(false)
 const products = ref<Product[]>([])
 const equipmentToAdd = ref<string | undefined>()
 const selectedEquipmentIds = ref<string[]>([])
-const selectedServices = reactive<Record<string, string>>({})
+const selectedServices = reactive<Record<string, string[]>>({})
 const selectedProducts = reactive<Record<string, string>>({})
 const comment = ref('')
-const engineerId = ref(props.initialTask?.engineer_id ?? '')
+const engineerId = ref(props.initialTask?.engineer_id ?? props.defaultEngineerId ?? '')
 const engineerOptions = computed(() => [
   { value: '', label: 'Не назначен' },
   ...(props.engineers ?? []).map((engineer) => ({
@@ -78,9 +84,21 @@ const newAttributes = reactive<Record<string, unknown>>({})
 const newError = ref('')
 const newSaving = ref(false)
 const newBarcodeValid = ref(true)
+const newEquipmentTypeId = ref('')
 
 const requiredEquipmentTypeId = computed(
   () => taskType.value?.equipment[0]?.equipment_type_id ?? null,
+)
+const allowedEquipmentTypeIds = computed(
+  () => new Set((taskType.value?.equipment ?? []).map((item) => item.equipment_type_id)),
+)
+const allowedEquipmentTypes = computed(() =>
+  (taskType.value?.equipment ?? [])
+    .map((item) => ({
+      id: item.equipment_type_id,
+      name: item.equipment_type?.name || 'Оборудование',
+    }))
+    .sort((left, right) => left.id - right.id),
 )
 
 const equipmentFields = computed(() =>
@@ -98,7 +116,12 @@ const equipmentOptions = computed(() => {
     }
   }
   return items
-    .filter((item) => !requiredEquipmentTypeId.value || item.equipment?.type_id === requiredEquipmentTypeId.value)
+    .filter(
+      (item) =>
+        allowedEquipmentTypeIds.value.size === 0 ||
+        (item.equipment?.type_id != null &&
+          allowedEquipmentTypeIds.value.has(item.equipment.type_id)),
+    )
     .filter((item) => item.equipment?.owner_type !== 'company')
     .map((item) => ({
       value: String(item.id),
@@ -114,7 +137,9 @@ const selectedEquipment = computed(() =>
 
 const selectedServiceItems = computed(() => {
   if (!taskType.value) return []
-  return taskType.value.services.filter((item) => selectedServices[item.group_id ?? ''] === item.id)
+  return taskType.value.services.filter((item) =>
+    (selectedServices[item.group_id ?? ''] ?? []).includes(item.id),
+  )
 })
 
 const totalPerTask = computed(() => {
@@ -132,7 +157,9 @@ const totalPerTask = computed(() => {
   return serviceTotal + productTotal
 })
 
-const total = computed(() => totalPerTask.value * selectedEquipmentIds.value.length)
+const total = computed(() =>
+  isOrdinary.value ? totalPerTask.value : totalPerTask.value * selectedEquipmentIds.value.length,
+)
 
 function serviceOptions(groupId: string) {
   if (!taskType.value) return []
@@ -143,6 +170,10 @@ function serviceOptions(groupId: string) {
       value: item.id,
       label: `${item.service?.name ?? 'Услуга'}${item.is_default ? ' · по умолчанию' : ''}`,
     }))
+}
+
+function setSingleService(groupId: string, serviceId?: string): void {
+  selectedServices[groupId] = serviceId ? [serviceId] : []
 }
 
 function productsForGroup(productTypeId: number) {
@@ -156,6 +187,20 @@ const availableProductGroups = computed(() =>
     (group) => productsForGroup(group.product_type_id).length > 0,
   ),
 )
+
+watch(newEquipmentTypeId, async (value) => {
+  if (!value) {
+    equipmentType.value = null
+    return
+  }
+  if (equipmentType.value?.id === Number(value)) return
+  try {
+    equipmentType.value = await equipmentApi.getType(Number(value))
+  } catch (caught) {
+    equipmentType.value = null
+    newError.value = apiErrorText(caught, 'Не удалось загрузить тип оборудования')
+  }
+})
 
 function fieldValue(field: EquipmentTypeField): string {
   const value = newAttributes[field.field_key]
@@ -180,6 +225,9 @@ function openAddEquipment(barcode = ''): void {
   newName.value = ''
   newBarcode.value = barcode
   newBarcodeValid.value = true
+  if (!newEquipmentTypeId.value && requiredEquipmentTypeId.value) {
+    newEquipmentTypeId.value = String(requiredEquipmentTypeId.value)
+  }
   for (const key of Object.keys(newAttributes)) delete newAttributes[key]
   newError.value = ''
   showAddEquipment.value = true
@@ -199,7 +247,7 @@ async function searchEquipment(query: string): Promise<void> {
     equipmentSearchLoading.value = true
     try {
       const page = await clientEquipmentApi.list({
-        client_id: props.clientId,
+        ...(props.clientId ? { client_id: props.clientId } : {}),
         search: value,
         limit: 5,
       })
@@ -241,8 +289,13 @@ function removeEquipment(id: string): void {
 
 async function attachEquipment(): Promise<void> {
   newError.value = ''
-  if (!requiredEquipmentTypeId.value) {
+  const equipmentTypeID = Number(newEquipmentTypeId.value)
+  if (!equipmentTypeID) {
     newError.value = 'У типа задачи не задан тип оборудования'
+    return
+  }
+  if (!props.clientId) {
+    newError.value = 'Сначала выберите клиента'
     return
   }
   if (!newBarcode.value.trim()) {
@@ -264,9 +317,10 @@ async function attachEquipment(): Promise<void> {
       return
     }
     const createdEquipment = await equipmentApi.create({
-      type_id: requiredEquipmentTypeId.value,
+      type_id: equipmentTypeID,
       ...(name ? { name } : {}),
       barcode,
+      owner_type: 'client',
       attributes,
     })
     const created = await clientEquipmentApi.create({
@@ -289,16 +343,12 @@ async function attachEquipment(): Promise<void> {
 }
 
 async function load(): Promise<void> {
-  if (!props.clientId) {
-    error.value = 'Сначала выберите клиента'
-    return
-  }
   if (!props.taskTypeId) {
     error.value = 'Сначала выберите тип задачи'
     return
   }
-  loading.value = true
   error.value = ''
+  loading.value = true
   try {
     const type = await taskTypesApi.get(props.taskTypeId)
     taskType.value = type
@@ -308,13 +358,16 @@ async function load(): Promise<void> {
       productsApi.list({ limit: 100 }),
     ])
     equipmentType.value = typeDetails
+    newEquipmentTypeId.value = equipmentTypeID ? String(equipmentTypeID) : ''
     products.value = productPage.items
     for (const group of type.service_groups) {
       const options = serviceOptions(group.id)
       const defaultOption = type.services.find(
         (item) => item.group_id === group.id && item.is_default,
       )
-      selectedServices[group.id] = defaultOption?.id ?? options[0]?.value ?? ''
+      const fallback = group.min_select > 0 ? (options[0]?.value ?? '') : ''
+      const selected = defaultOption?.id ?? fallback
+      selectedServices[group.id] = selected ? [selected] : []
     }
     if (props.initialTask) {
       selectedEquipmentIds.value = props.initialTask.equipment_ids.map(String)
@@ -328,12 +381,16 @@ async function load(): Promise<void> {
       equipmentCache.value = next
       comment.value = props.initialTask.comment ?? ''
       for (const group of type.service_groups) {
-        const selected = props.initialTask.service_selections.find((selection) => {
-          const template = type.services.find((item) => item.id === selection.task_type_service_id)
-          return template?.group_id === group.id
-        })
-        if (selected) {
-          selectedServices[group.id] = selected.task_type_service_id
+        const selected = props.initialTask.service_selections
+          .filter((selection) => {
+            const template = type.services.find(
+              (item) => item.id === selection.task_type_service_id,
+            )
+            return template?.group_id === group.id
+          })
+          .map((selection) => selection.task_type_service_id)
+        if (selected.length > 0) {
+          selectedServices[group.id] = selected
         }
       }
       for (const selection of props.initialTask.product_selections) {
@@ -350,6 +407,7 @@ async function load(): Promise<void> {
 onMounted(load)
 
 async function selectScannedCartridge(code: string): Promise<void> {
+  if (!requiresEquipment.value) return
   const cached = equipmentCache.value.get(
     [...equipmentCache.value.values()].find(
       (item) => item.barcode === code || item.equipment?.barcode === code,
@@ -450,12 +508,15 @@ useBarcodeContext({
   routes: ['order-new'],
   priority: 100,
   handle: (code) => {
+    if (!taskType.value) return false
     if (code.startsWith('20')) {
+      if (taskType.value.products.length === 0) return false
       if (auth.role !== 'engineer') return false
       void addProductToTask(code)
       return true
     }
     if (!code.startsWith('24')) return false
+    if (!requiresEquipment.value) return false
     void selectScannedCartridge(code)
     return true
   },
@@ -463,15 +524,33 @@ useBarcodeContext({
 
 function save(): void {
   if (!taskType.value) return
-  if (selectedEquipmentIds.value.length === 0) {
-    error.value = 'Добавьте хотя бы один картридж'
+  if (equipmentRequired.value && selectedEquipmentIds.value.length === 0) {
+    error.value = isOrdinary.value ? 'Добавьте оборудование' : 'Добавьте хотя бы один картридж'
     return
   }
   for (const group of taskType.value.service_groups) {
-    if (group.min_select > 0 && !selectedServices[group.id]) {
-      error.value = `Выберите услугу: ${group.name}`
+    const selectedCount = selectedServices[group.id]?.length ?? 0
+    if (selectedCount < group.min_select) {
+      error.value =
+        group.min_select === 1
+          ? `Выберите услугу: ${group.name}`
+          : `Выберите не менее ${group.min_select} услуг: ${group.name}`
       return
     }
+    if (selectedCount > group.max_select) {
+      error.value = `Можно выбрать не более ${group.max_select} услуг: ${group.name}`
+      return
+    }
+  }
+  for (const group of taskType.value.products) {
+    if (group.required && !selectedProducts[group.id]) {
+      error.value = `Выберите товар: ${group.product_type?.name ?? 'Товар'}`
+      return
+    }
+  }
+  if (isOrdinary.value && !comment.value.trim()) {
+    error.value = 'Укажите описание задачи'
+    return
   }
   const serviceSelections = selectedServiceItems.value.map((item) => ({
     task_type_service_id: item.id,
@@ -490,22 +569,43 @@ function save(): void {
       return product?.name ?? group.product_type?.name ?? 'Товар'
     })
   const serviceNames = selectedServiceItems.value.map((item) => item.service?.name ?? 'Услуга')
-  const tasks = selectedEquipment.value.map((item) => ({
-    payload: {
-      task_type_id: taskType.value!.id,
-      ...(engineerId.value ? { engineer_id: engineerId.value } : {}),
-      equipment_ids: [item.id],
-      service_selections: serviceSelections,
-      product_selections: productSelections,
-      ...(comment.value.trim() ? { comment: comment.value.trim() } : {}),
-    },
-    label: `${taskType.value!.name}: ${item.name} · ${serviceNames.join(', ')}`,
-    total: totalPerTask.value,
-    equipmentName: item.equipment?.name || item.name,
-    equipmentId: item.equipment_id,
-    serviceNames,
-    productNames,
-  }))
+  const basePayload: Omit<OrderTaskPayload, 'equipment_ids'> = {
+    task_type_id: taskType.value.id,
+    ...(engineerId.value ? { engineer_id: engineerId.value } : {}),
+    service_selections: serviceSelections,
+    product_selections: productSelections,
+    ...(comment.value.trim() ? { comment: comment.value.trim() } : {}),
+  }
+  const equipmentNames = selectedEquipment.value
+    .map((item) => item.equipment?.name || item.name)
+    .filter(Boolean)
+  const tasks = isOrdinary.value
+    ? [
+        {
+          payload: {
+            ...basePayload,
+            equipment_ids: selectedEquipment.value.map((item) => item.id),
+          },
+          label: `${taskType.value.name}${comment.value.trim() ? `: ${comment.value.trim()}` : ''}`,
+          total: totalPerTask.value,
+          equipmentName: equipmentNames.join(', '),
+          equipmentId: selectedEquipment.value[0]?.equipment_id ?? 0,
+          serviceNames,
+          productNames,
+        },
+      ]
+    : selectedEquipment.value.map((item) => ({
+        payload: {
+          ...basePayload,
+          equipment_ids: [item.id],
+        },
+        label: `${taskType.value!.name}: ${item.name} · ${serviceNames.join(', ')}`,
+        total: totalPerTask.value,
+        equipmentName: item.equipment?.name || item.name,
+        equipmentId: item.equipment_id,
+        serviceNames,
+        productNames,
+      }))
   emit('saved', { tasks, total: total.value })
 }
 </script>
@@ -515,34 +615,40 @@ function save(): void {
     <a-spin v-if="loading" class="block w-full py-8 text-center" />
 
     <template v-else-if="taskType">
-      <EntitySelect
-        v-if="!lockEquipment"
-        v-model="equipmentToAdd"
-        label="Картридж клиента"
-        :options="equipmentOptions"
-        :loading="equipmentSearchLoading"
-        remote
-        placeholder="Начните вводить название или штрихкод"
-        empty-text="Введите название или штрихкод"
-        create-label="Добавить картридж"
-        @search="searchEquipment"
-        @create="openAddEquipment"
-      />
+      <template v-if="requiresEquipment">
+        <EntitySelect
+          v-if="!lockEquipment"
+          v-model="equipmentToAdd"
+          :label="isOrdinary ? 'Оборудование' : 'Картридж клиента'"
+          :options="equipmentOptions"
+          :loading="equipmentSearchLoading"
+          remote
+          placeholder="Начните вводить название или штрихкод"
+          :empty-text="
+            isOrdinary
+              ? 'Введите название или штрихкод оборудования'
+              : 'Введите название или штрихкод'
+          "
+          :create-label="isOrdinary ? 'Добавить оборудование' : 'Добавить картридж'"
+          @search="searchEquipment"
+          @create="openAddEquipment"
+        />
 
-      <div v-if="selectedEquipment.length" class="flex flex-wrap gap-2">
-        <a-tag
-          v-for="item in selectedEquipment"
-          :key="item.id"
-          :closable="!lockEquipment"
-          color="blue"
-          @close="removeEquipment(String(item.id))"
-        >
-          {{ item.equipment?.name || item.name }}
-        </a-tag>
-      </div>
-      <p v-else class="text-xs text-slate-400">
-        Картриджи пока не добавлены
-      </p>
+        <div v-if="selectedEquipment.length" class="flex flex-wrap gap-2">
+          <a-tag
+            v-for="item in selectedEquipment"
+            :key="item.id"
+            :closable="!lockEquipment"
+            color="blue"
+            @close="removeEquipment(String(item.id))"
+          >
+            {{ item.equipment?.name || item.name }}
+          </a-tag>
+        </div>
+        <p v-else class="text-xs text-slate-400">
+          {{ isOrdinary ? 'Оборудование пока не добавлено' : 'Картриджи пока не добавлены' }}
+        </p>
+      </template>
 
       <a-form-item
         v-for="group in taskType.service_groups"
@@ -550,11 +656,44 @@ function save(): void {
         :label="group.name === 'Что делаем с картриджем' ? 'Услуга' : group.name"
       >
         <a-select
+          v-if="group.max_select > 1"
           v-model:value="selectedServices[group.id]"
           :options="serviceOptions(group.id)"
+          mode="multiple"
           size="large"
+          :allow-clear="group.min_select === 0"
+          placeholder="Выберите услуги"
+        />
+        <a-select
+          v-else
+          :value="selectedServices[group.id]?.[0]"
+          :options="serviceOptions(group.id)"
+          size="large"
+          :allow-clear="group.min_select === 0"
+          :placeholder="group.min_select === 0 ? 'Не выбрано' : undefined"
+          @update:value="(value: string | undefined) => setSingleService(group.id, value)"
         />
       </a-form-item>
+
+      <div v-if="availableProductGroups.length" class="space-y-3 border-t border-slate-100 pt-4">
+        <p class="text-sm font-semibold text-slate-900">Товары</p>
+        <a-form-item
+          v-for="group in availableProductGroups"
+          :key="group.id"
+          :label="group.product_type?.name || 'Товар'"
+        >
+          <a-select
+            v-model:value="selectedProducts[group.id]"
+            :options="productsForGroup(group.product_type_id)"
+            allow-clear
+            show-search
+            option-filter-prop="label"
+            size="large"
+            placeholder="Не выбран"
+            class="w-full"
+          />
+        </a-form-item>
+      </div>
 
       <AppSelect
         v-if="engineers?.length"
@@ -564,13 +703,21 @@ function save(): void {
         placeholder="Не назначен"
       />
 
-      <a-form-item label="Комментарий">
-        <a-textarea v-model:value="comment" :rows="3" placeholder="Например: не печатает" />
+      <a-form-item :label="isOrdinary ? 'Описание задачи' : 'Комментарий'">
+        <a-textarea
+          v-model:value="comment"
+          :rows="isOrdinary ? 5 : 3"
+          :placeholder="isOrdinary ? 'Опишите, что нужно сделать' : 'Например: не печатает'"
+        />
       </a-form-item>
 
       <div class="flex justify-end gap-2 border-t border-slate-100 pt-4">
         <a-button @click="emit('cancel')">Отмена</a-button>
-        <a-button type="primary" :disabled="selectedEquipment.length === 0" @click="save">
+        <a-button
+          type="primary"
+          :disabled="equipmentRequired && selectedEquipment.length === 0"
+          @click="save"
+        >
           {{ submitLabel || 'Добавить задачи' }}
         </a-button>
       </div>
@@ -586,6 +733,18 @@ function save(): void {
     @cancel="showAddEquipment = false"
   >
     <a-form layout="vertical">
+      <AppSelect
+        v-if="allowedEquipmentTypes.length > 1"
+        v-model="newEquipmentTypeId"
+        label="Тип оборудования"
+        :options="
+          allowedEquipmentTypes.map((item) => ({
+            value: String(item.id),
+            label: item.name,
+          }))
+        "
+        placeholder="Выберите тип"
+      />
       <p class="mb-4 text-sm text-slate-500">
         Поля из типа «{{ equipmentType?.name || 'Картридж' }}». Обязателен только штрихкод.
       </p>

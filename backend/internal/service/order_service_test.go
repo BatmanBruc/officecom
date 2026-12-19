@@ -297,10 +297,10 @@ func (r *fakeUserRepo) List(_ context.Context, filter repository.UserFilter) ([]
 				continue
 			}
 		}
-		if filter.ServiceID != nil {
+		if filter.TaskTypeID != nil {
 			found := false
 			for _, competency := range user.Competencies {
-				if competency.ID == *filter.ServiceID {
+				if competency.ID == *filter.TaskTypeID {
 					found = true
 					break
 				}
@@ -413,27 +413,27 @@ func (r *fakeServiceRepo) List(_ context.Context, filter repository.ServiceFilte
 }
 
 type fakeCompetencyRepo struct {
-	services map[uuid.UUID]map[uuid.UUID]struct{}
+	taskTypes map[uuid.UUID]map[uuid.UUID]struct{}
 }
 
 func newFakeCompetencyRepo() *fakeCompetencyRepo {
-	return &fakeCompetencyRepo{services: make(map[uuid.UUID]map[uuid.UUID]struct{})}
+	return &fakeCompetencyRepo{taskTypes: make(map[uuid.UUID]map[uuid.UUID]struct{})}
 }
 
-func (r *fakeCompetencyRepo) Replace(_ context.Context, userID uuid.UUID, serviceIDs []uuid.UUID) error {
-	next := make(map[uuid.UUID]struct{}, len(serviceIDs))
-	for _, serviceID := range serviceIDs {
-		next[serviceID] = struct{}{}
+func (r *fakeCompetencyRepo) Replace(_ context.Context, userID uuid.UUID, taskTypeIDs []uuid.UUID) error {
+	next := make(map[uuid.UUID]struct{}, len(taskTypeIDs))
+	for _, taskTypeID := range taskTypeIDs {
+		next[taskTypeID] = struct{}{}
 	}
-	r.services[userID] = next
+	r.taskTypes[userID] = next
 	return nil
 }
 
-func (r *fakeCompetencyRepo) ListServiceIDs(_ context.Context, userID uuid.UUID) ([]uuid.UUID, error) {
-	allowed := r.services[userID]
+func (r *fakeCompetencyRepo) ListTaskTypeIDs(_ context.Context, userID uuid.UUID) ([]uuid.UUID, error) {
+	allowed := r.taskTypes[userID]
 	result := make([]uuid.UUID, 0, len(allowed))
-	for serviceID := range allowed {
-		result = append(result, serviceID)
+	for taskTypeID := range allowed {
+		result = append(result, taskTypeID)
 	}
 	return result, nil
 }
