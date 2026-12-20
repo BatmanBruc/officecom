@@ -120,6 +120,7 @@ function onProductSaved(): void {
             v-model="search"
             type="search"
             label="Поиск"
+            data-barcode-field="true"
             placeholder="Например, Барабан или 2000000001029"
           />
         </div>

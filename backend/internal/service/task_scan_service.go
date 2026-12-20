@@ -221,7 +221,7 @@ func (s *TaskManagement) scanTaskProduct(
 	if err != nil {
 		return nil, err
 	}
-	if refillTemplate != nil && isTonerProduct(product, template) {
+	if taskType.Code != "ordinary" && refillTemplate != nil && isTonerProduct(product, template) {
 		return s.scanToner(ctx, task, taskType, refillTemplate, input)
 	}
 	return s.toggleTaskProduct(ctx, task, taskType, template, input, product)

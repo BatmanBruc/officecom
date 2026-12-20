@@ -283,6 +283,7 @@ const canToggleComponents = computed(() => {
 })
 const refillAction = computed<{ label: string } | null>(() => {
   if (
+    isOrdinaryTask.value ||
     !canRunActions.value ||
     task.value?.status !== 'in_progress' ||
     !hasRefillService.value ||
@@ -307,8 +308,20 @@ const productGroups = computed(() =>
     .filter((group) => group.product_type?.code !== 'cartridge')
     .sort((left, right) => left.sort_order - right.sort_order),
 )
-const filledSlotCount = computed(
-  () => productGroups.value.filter((group) => slotFilled(group)).length,
+const visibleProductGroups = computed(() => {
+  const groups = productGroups.value
+  if (!catalogLoaded.value) return groups
+  return groups.filter(
+    (group) =>
+      Boolean(productForGroup(group)) ||
+      productCatalog.value.some(
+        (product) => product.product_type_id === group.product_type_id && Boolean(product.barcode),
+      ),
+  )
+})
+const visibleProductGroupsCount = computed(() => visibleProductGroups.value.length)
+const filledVisibleSlotCount = computed(
+  () => visibleProductGroups.value.filter((group) => slotFilled(group)).length,
 )
 const pickerOptions = computed(() => {
   const typeID = pickerGroup.value?.product_type_id
@@ -942,27 +955,27 @@ watch(taskId, (value) => {
         </section>
 
         <section
-          v-if="productGroups.length || task.products.length"
+          v-if="isOrdinaryTask ? task.products.length > 0 : visibleProductGroups.length || task.products.length"
           class="rounded-2xl border border-slate-200 bg-white p-5"
         >
           <div class="flex items-center justify-between gap-3">
             <h3 class="text-sm font-semibold text-slate-900">
               {{ isOrdinaryTask ? 'Товары' : 'Комплектующие' }}
             </h3>
-            <span class="text-xs text-slate-400">
+            <span v-if="!isOrdinaryTask" class="text-xs text-slate-400">
               {{
-                productGroups.length
-                  ? `${filledSlotCount} / ${productGroups.length}`
+                visibleProductGroups.length
+                  ? `${filledVisibleSlotCount} / ${visibleProductGroupsCount}`
                   : task.products.length
               }}
             </span>
           </div>
           <div
-            v-if="productGroups.length"
+            v-if="!isOrdinaryTask && visibleProductGroups.length"
             class="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5"
           >
             <ComponentSlot
-              v-for="group in productGroups"
+              v-for="group in visibleProductGroups"
               :key="group.id"
               :code="group.product_type?.code"
               :label="groupLabel(group)"

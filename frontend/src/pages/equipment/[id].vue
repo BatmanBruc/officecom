@@ -91,7 +91,7 @@ function edit(): void {
 function printBarcode(): void {
   const code = equipment.value?.barcode
   if (!code) return
-  if (!printBarcodeLabel(code, equipment.value?.name ?? '')) {
+  if (!printBarcodeLabel(code)) {
     message.error('Разрешите всплывающие окна для печати штрихкода')
   }
 }

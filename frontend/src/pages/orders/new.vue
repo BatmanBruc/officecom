@@ -223,10 +223,12 @@ function taskEngineerName(task: TaskDraft): string {
 
 function taskTypeForEquipment(equipmentTypeId?: number): TaskType | undefined {
   if (equipmentTypeId) {
-    const matched = taskTypes.value.find((type) =>
+    const matched = taskTypes.value.filter((type) =>
       type.equipment.some((item) => item.equipment_type_id === equipmentTypeId),
     )
-    if (matched) return matched
+    const specialized = matched.find((type) => type.code !== 'ordinary')
+    if (specialized) return specialized
+    if (matched.length > 0) return matched[0]
   }
   return (
     taskTypes.value.find((type) => type.code === 'cartridge_work') ??

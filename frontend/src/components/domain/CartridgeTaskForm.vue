@@ -183,9 +183,11 @@ function productsForGroup(productTypeId: number) {
 }
 
 const availableProductGroups = computed(() =>
-  (taskType.value?.products ?? []).filter(
-    (group) => productsForGroup(group.product_type_id).length > 0,
-  ),
+  isOrdinary.value
+    ? []
+    : (taskType.value?.products ?? []).filter(
+        (group) => productsForGroup(group.product_type_id).length > 0,
+      ),
 )
 
 watch(newEquipmentTypeId, async (value) => {
@@ -510,8 +512,9 @@ useBarcodeContext({
   handle: (code) => {
     if (!taskType.value) return false
     if (code.startsWith('20')) {
-      if (taskType.value.products.length === 0) return false
-      if (auth.role !== 'engineer') return false
+    if (taskType.value.products.length === 0) return false
+    if (isOrdinary.value) return false
+    if (auth.role !== 'engineer') return false
       void addProductToTask(code)
       return true
     }
@@ -543,6 +546,7 @@ function save(): void {
     }
   }
   for (const group of taskType.value.products) {
+    if (isOrdinary.value) break
     if (group.required && !selectedProducts[group.id]) {
       error.value = `Выберите товар: ${group.product_type?.name ?? 'Товар'}`
       return

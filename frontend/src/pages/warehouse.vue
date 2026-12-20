@@ -79,7 +79,7 @@ function onPageChange(next: number): void {
 }
 
 function printBarcode(item: ClientEquipment): void {
-  if (!printBarcodeLabel(item.barcode, item.name)) {
+  if (!printBarcodeLabel(item.barcode)) {
     message.error('Разрешите всплывающие окна для печати штрихкода')
   }
 }

@@ -79,12 +79,9 @@ const showPurchasedEquipmentModal = ref(false)
 const showEditOrderModal = ref(false)
 const editOrderSaving = ref(false)
 const editOrderError = ref('')
-const showOrderEngineerModal = ref(false)
-const selectedOrderEngineerId = ref('')
-const orderEngineerSaving = ref(false)
-const orderEngineerError = ref('')
 const editOrderForm = ref<EditOrderForm>({
   clientId: '',
+  engineerId: '',
   contactName: '',
   contactPhone: '',
   fulfillment: 'pickup',
@@ -349,6 +346,7 @@ interface DisplayProduct {
 
 interface EditOrderForm {
   clientId: string
+  engineerId: string
   contactName: string
   contactPhone: string
   fulfillment: FulfillmentType
@@ -432,33 +430,6 @@ async function loadProducts(): Promise<void> {
   }
 }
 
-function openOrderEngineerModal(): void {
-  if (!order.value) return
-  selectedOrderEngineerId.value = order.value.engineer_id ?? ''
-  orderEngineerError.value = ''
-  showOrderEngineerModal.value = true
-}
-
-async function saveOrderEngineer(): Promise<void> {
-  if (!order.value || !selectedOrderEngineerId.value) {
-    orderEngineerError.value = 'Выберите инженера'
-    return
-  }
-  orderEngineerSaving.value = true
-  orderEngineerError.value = ''
-  try {
-    order.value = await ordersApi.assign(order.value.id, {
-      engineer_id: selectedOrderEngineerId.value,
-    })
-    showOrderEngineerModal.value = false
-    message.success('Ответственный за заказ назначен')
-  } catch (caught) {
-    orderEngineerError.value = errorText(caught, 'Не удалось назначить ответственного')
-  } finally {
-    orderEngineerSaving.value = false
-  }
-}
-
 async function loadTaskTypes(): Promise<void> {
   if (!canManage.value) return
   try {
@@ -497,6 +468,7 @@ function openEditOrder(): void {
   }
   editOrderForm.value = {
     clientId: order.value.client?.id ?? '',
+    engineerId: order.value.engineer_id ?? '',
     contactName: order.value.contact_name ?? '',
     contactPhone: order.value.contact_phone ?? '',
     fulfillment: order.value.fulfillment_type,
@@ -529,7 +501,8 @@ async function saveOrderEdit(): Promise<void> {
   editOrderSaving.value = true
   editOrderError.value = ''
   try {
-    order.value = await ordersApi.update(order.value.id, {
+    const previousEngineerId = order.value.engineer_id ?? ''
+    let updated = await ordersApi.update(order.value.id, {
       ...(form.clientId ? { client_id: form.clientId } : {}),
       contact_name: form.contactName.trim(),
       contact_phone: form.contactPhone.trim(),
@@ -540,6 +513,10 @@ async function saveOrderEdit(): Promise<void> {
       due_date: !form.isAsap && form.dueDate ? new Date(form.dueDate).toISOString() : null,
       clear_due_date: !form.isAsap && !form.dueDate,
     })
+    if (form.engineerId && form.engineerId !== previousEngineerId) {
+      updated = await ordersApi.assign(updated.id, { engineer_id: form.engineerId })
+    }
+    order.value = updated
     showEditOrderModal.value = false
     message.success('Заказ сохранён')
   } catch (caught) {
@@ -1120,7 +1097,6 @@ const hasOpenOrderDialog = computed(() =>
     loading.value ||
       actionLoading.value ||
       showEditOrderModal.value ||
-      showOrderEngineerModal.value ||
       showPurchasedEquipmentModal.value ||
       showProductModal.value ||
       showEquipmentModal.value ||
@@ -1284,7 +1260,7 @@ async function confirmPayment(): Promise<void> {
 }
 
 function printPurchasedBarcode(item: ClientEquipment): void {
-  if (!printBarcodeLabel(item.barcode, item.name)) {
+  if (!printBarcodeLabel(item.barcode)) {
     message.error('Разрешите всплывающие окна для печати штрихкода')
   }
 }
@@ -1525,25 +1501,6 @@ async function saveItems(): Promise<void> {
       <p v-if="error" class="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-700">
         {{ error }}
       </p>
-
-      <section class="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3">
-        <div>
-          <p class="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-            Ответственный за заказ
-          </p>
-          <p class="mt-0.5 text-sm font-medium text-slate-800">
-            {{ order.engineer ? formatPersonName(order.engineer) : 'Не назначен' }}
-          </p>
-        </div>
-        <AppButton
-          v-if="canManage && order.status !== 'completed'"
-          size="sm"
-          variant="secondary"
-          @click="openOrderEngineerModal"
-        >
-          {{ order.engineer ? 'Изменить' : 'Назначить' }}
-        </AppButton>
-      </section>
 
       <OrderSketchCard
         :order="order"
@@ -1821,7 +1778,7 @@ async function saveItems(): Promise<void> {
     <AppModal
       v-if="showEditOrderModal && order"
       title="Редактировать заказ"
-      description="Измените клиента, контакты, способ получения и дополнительные условия."
+      description="Измените клиента, ответственного, контакты, способ получения и дополнительные условия."
       @close="showEditOrderModal = false"
     >
       <div class="space-y-4">
@@ -1836,6 +1793,12 @@ async function saveItems(): Promise<void> {
             class="w-full"
           />
         </div>
+        <AppSelect
+          v-model="editOrderForm.engineerId"
+          label="Ответственный за заказ"
+          :options="orderEngineerOptions"
+          placeholder="Не назначен"
+        />
         <AppInput
           v-model="editOrderForm.contactName"
           label="Контактное лицо"
@@ -1895,34 +1858,9 @@ async function saveItems(): Promise<void> {
     </AppModal>
 
     <AppModal
-      v-if="showOrderEngineerModal"
-      title="Ответственный за заказ"
-      description="Инженер будет назначен на все задачи этого заказа."
-      @close="showOrderEngineerModal = false"
-    >
-      <AppSelect
-        v-model="selectedOrderEngineerId"
-        label="Инженер"
-        :options="orderEngineerOptions"
-        placeholder="Выберите инженера"
-      />
-      <p v-if="orderEngineerError" class="mt-3 text-sm text-red-600">{{ orderEngineerError }}</p>
-      <template #footer>
-        <AppButton variant="secondary" @click="showOrderEngineerModal = false">Отмена</AppButton>
-        <AppButton
-          :loading="orderEngineerSaving"
-          :disabled="!selectedOrderEngineerId"
-          @click="saveOrderEngineer"
-        >
-          Сохранить
-        </AppButton>
-      </template>
-    </AppModal>
-
-    <AppModal
       v-if="showPurchasedEquipmentModal"
       title="Оборудование клиента"
-      description="Купленные картриджи добавлены в оборудование клиента. Штрихкоды можно распечатать."
+      description="Купленные картриджи добавлены в оборудование клиента. QR-коды можно распечатать."
       @close="showPurchasedEquipmentModal = false"
     >
       <div class="space-y-2">
