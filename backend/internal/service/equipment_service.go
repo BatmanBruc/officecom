@@ -22,6 +22,15 @@ type CreateEquipmentTypeInput struct {
 	Code        string
 	Name        string
 	Description string
+	ExternalID  string
+}
+
+// UpdateEquipmentTypeInput — изменение типа оборудования.
+type UpdateEquipmentTypeInput struct {
+	ID          uint64
+	Name        string
+	Description string
+	ExternalID  string
 }
 
 // CreateEquipmentFieldInput — создание поля типа.
@@ -30,10 +39,20 @@ type CreateEquipmentFieldInput struct {
 	FieldKey         string
 	Label            string
 	DataType         string
+	Scope            string
+	OptionsKind      string
 	Required         bool
 	AllowCustom      bool
 	SortOrder        int
 	DependsOnFieldID *uint64
+}
+
+// UpdateEquipmentFieldInput — изменение назначения или активности поля.
+type UpdateEquipmentFieldInput struct {
+	FieldID     uint64
+	Scope       *string
+	OptionsKind *string
+	IsActive    *bool
 }
 
 // CreateEquipmentOptionInput — создание варианта поля.
@@ -71,6 +90,7 @@ type EquipmentService struct {
 	types           repository.EquipmentTypeRepository
 	equipment       repository.EquipmentRepository
 	clientEquipment repository.ClientEquipmentRepository
+	dictionaries    repository.DictionaryRepository
 }
 
 // NewEquipmentService создаёт сервис оборудования.
@@ -90,6 +110,14 @@ func (s *EquipmentService) WithClientEquipment(
 	return s
 }
 
+// WithDictionaries подключает справочники для полей типа.
+func (s *EquipmentService) WithDictionaries(
+	dictionaries repository.DictionaryRepository,
+) *EquipmentService {
+	s.dictionaries = dictionaries
+	return s
+}
+
 // CreateType создаёт тип оборудования.
 func (s *EquipmentService) CreateType(
 	ctx context.Context,
@@ -103,13 +131,43 @@ func (s *EquipmentService) CreateType(
 	if name == "" {
 		return nil, invalid("название типа обязательно")
 	}
+	externalID := strings.TrimSpace(input.ExternalID)
+	if len(externalID) > 200 {
+		return nil, invalid("внешний ID типа слишком длинный")
+	}
 
 	item := &domain.EquipmentType{
 		Code:        code,
 		Name:        name,
 		Description: strings.TrimSpace(input.Description),
+		ExternalID:  externalID,
 	}
 	if err := s.types.CreateType(ctx, item); err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	return s.types.FindTypeByID(ctx, item.ID)
+}
+
+// UpdateType изменяет название, описание и внешний ID типа.
+func (s *EquipmentService) UpdateType(
+	ctx context.Context,
+	input UpdateEquipmentTypeInput,
+) (*domain.EquipmentType, error) {
+	item, err := s.types.FindTypeByID(ctx, input.ID)
+	if err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	name := strings.TrimSpace(input.Name)
+	if name == "" {
+		return nil, invalid("название типа обязательно")
+	}
+	item.Name = name
+	item.Description = strings.TrimSpace(input.Description)
+	item.ExternalID = strings.TrimSpace(input.ExternalID)
+	if len(item.ExternalID) > 200 {
+		return nil, invalid("внешний ID типа слишком длинный")
+	}
+	if err := s.types.UpdateType(ctx, item); err != nil {
 		return nil, mapRepositoryError(err)
 	}
 	return s.types.FindTypeByID(ctx, item.ID)
@@ -155,6 +213,14 @@ func (s *EquipmentService) CreateField(
 	default:
 		return nil, invalid("data_type должен быть text, int, number, date или bool")
 	}
+	scope, err := normalizeEquipmentFieldScope(input.Scope)
+	if err != nil {
+		return nil, err
+	}
+	optionsKind, err := s.normalizeOptionsKind(ctx, input.OptionsKind)
+	if err != nil {
+		return nil, err
+	}
 	if input.DependsOnFieldID != nil {
 		parent, err := s.types.FindFieldByID(ctx, *input.DependsOnFieldID)
 		if err != nil {
@@ -163,6 +229,9 @@ func (s *EquipmentService) CreateField(
 		if parent.TypeID != input.TypeID {
 			return nil, invalid("зависимое поле должно принадлежать тому же типу")
 		}
+		if !equipmentFieldParentAllows(parent.Scope, scope) {
+			return nil, invalid("зависимое поле должно быть доступно в той же области применения")
+		}
 	}
 
 	field := &domain.EquipmentTypeField{
@@ -170,6 +239,8 @@ func (s *EquipmentService) CreateField(
 		FieldKey:         fieldKey,
 		Label:            label,
 		DataType:         input.DataType,
+		Scope:            scope,
+		OptionsKind:      optionsKind,
 		Required:         input.Required,
 		AllowCustom:      input.AllowCustom,
 		SortOrder:        input.SortOrder,
@@ -182,16 +253,128 @@ func (s *EquipmentService) CreateField(
 	return s.types.FindFieldByID(ctx, field.ID)
 }
 
+// UpdateField изменяет область применения или активность поля.
+func (s *EquipmentService) UpdateField(
+	ctx context.Context,
+	input UpdateEquipmentFieldInput,
+) (*domain.EquipmentTypeField, error) {
+	field, err := s.types.FindFieldByID(ctx, input.FieldID)
+	if err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	if input.Scope != nil {
+		scope, err := normalizeEquipmentFieldScope(*input.Scope)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.validateFieldScopeTransition(ctx, field, scope); err != nil {
+			return nil, err
+		}
+		field.Scope = scope
+	}
+	if input.OptionsKind != nil {
+		optionsKind, err := s.normalizeOptionsKind(ctx, *input.OptionsKind)
+		if err != nil {
+			return nil, err
+		}
+		field.OptionsKind = optionsKind
+	}
+	if input.IsActive != nil {
+		field.IsActive = *input.IsActive
+	}
+	if !field.Scope.Valid() {
+		field.Scope = domain.EquipmentFieldScopeBoth
+	}
+	if err := s.types.UpdateField(ctx, field); err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	return s.types.FindFieldByID(ctx, field.ID)
+}
+
+func (s *EquipmentService) normalizeOptionsKind(
+	ctx context.Context,
+	raw string,
+) (string, error) {
+	slug := strings.ToLower(strings.TrimSpace(raw))
+	if slug == "" {
+		return "", nil
+	}
+	if s.dictionaries == nil {
+		return "", invalid("справочники не настроены")
+	}
+	if _, err := s.dictionaries.FindKindBySlug(ctx, slug); err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return "", invalid("справочник %q не найден", slug)
+		}
+		return "", mapRepositoryError(err)
+	}
+	return slug, nil
+}
+
+func (s *EquipmentService) validateFieldScopeTransition(
+	ctx context.Context,
+	field *domain.EquipmentTypeField,
+	scope domain.EquipmentFieldScope,
+) error {
+	if field.DependsOnFieldID != nil {
+		parent, err := s.types.FindFieldByID(ctx, *field.DependsOnFieldID)
+		if err != nil {
+			return mapRepositoryError(err)
+		}
+		if !equipmentFieldParentAllows(parent.Scope, scope) {
+			return invalid("нельзя изменить область: родительское поле недоступно в этой области")
+		}
+	}
+	equipmentType, err := s.types.FindTypeByID(ctx, field.TypeID)
+	if err != nil {
+		return mapRepositoryError(err)
+	}
+	for _, child := range equipmentType.Fields {
+		if child.DependsOnFieldID == nil || *child.DependsOnFieldID != field.ID {
+			continue
+		}
+		if !equipmentFieldParentAllows(scope, child.Scope) {
+			return invalid("нельзя изменить область: от поля зависит %q", child.Label)
+		}
+	}
+	return nil
+}
+
+func normalizeEquipmentFieldScope(raw string) (domain.EquipmentFieldScope, error) {
+	scope := domain.EquipmentFieldScope(strings.ToLower(strings.TrimSpace(raw)))
+	if scope == "" {
+		scope = domain.EquipmentFieldScopeBoth
+	}
+	if !scope.Valid() {
+		return "", invalid("область применения поля должна быть equipment, product или both")
+	}
+	return scope, nil
+}
+
+func effectiveEquipmentFieldScope(scope domain.EquipmentFieldScope) domain.EquipmentFieldScope {
+	if scope.Valid() {
+		return scope
+	}
+	return domain.EquipmentFieldScopeBoth
+}
+
+func equipmentFieldParentAllows(
+	parent domain.EquipmentFieldScope,
+	child domain.EquipmentFieldScope,
+) bool {
+	return effectiveEquipmentFieldScope(parent).AppliesTo(effectiveEquipmentFieldScope(child))
+}
+
 // SetFieldActive мягко удаляет или восстанавливает поле.
 func (s *EquipmentService) SetFieldActive(
 	ctx context.Context,
 	fieldID uint64,
 	active bool,
 ) (*domain.EquipmentTypeField, error) {
-	if err := s.types.SetFieldActive(ctx, fieldID, active); err != nil {
-		return nil, mapRepositoryError(err)
-	}
-	return s.types.FindFieldByID(ctx, fieldID)
+	return s.UpdateField(ctx, UpdateEquipmentFieldInput{
+		FieldID:  fieldID,
+		IsActive: &active,
+	})
 }
 
 // CreateOption добавляет вариант значения поля.
@@ -276,7 +459,9 @@ func (s *EquipmentService) CreateEquipment(
 			return nil, mapRepositoryError(err)
 		}
 	}
-	attrs, err := s.validateAttributes(ctx, input.TypeID, input.Attributes)
+	attrs, err := s.validateAttributes(
+		ctx, input.TypeID, input.Attributes, nil, domain.EquipmentFieldScopeEquipment,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -378,11 +563,14 @@ func (s *EquipmentService) UpdateEquipment(
 		item.Name = fmt.Sprintf("%s#%d", equipmentType.Name, item.ID)
 	}
 
-	attrs := decodeAttributes(item.Attributes)
+	existingAttrs := decodeAttributes(item.Attributes)
+	attrs := existingAttrs
 	if input.Attributes != nil {
 		attrs = *input.Attributes
 	}
-	normalized, err := s.validateAttributes(ctx, typeID, attrs)
+	normalized, err := s.validateAttributes(
+		ctx, typeID, attrs, existingAttrs, domain.EquipmentFieldScopeEquipment,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -463,8 +651,10 @@ func (s *EquipmentService) validateAttributes(
 	ctx context.Context,
 	typeID uint64,
 	input map[string]any,
+	existing map[string]any,
+	scope domain.EquipmentFieldScope,
 ) (map[string]any, error) {
-	return validateTypeAttributes(ctx, s.types, typeID, input)
+	return validateTypeAttributes(ctx, s.types, typeID, input, existing, scope)
 }
 
 func validateTypeAttributes(
@@ -472,22 +662,29 @@ func validateTypeAttributes(
 	types repository.EquipmentTypeRepository,
 	typeID uint64,
 	input map[string]any,
+	existing map[string]any,
+	scope domain.EquipmentFieldScope,
 ) (map[string]any, error) {
 	equipmentType, err := types.FindTypeByID(ctx, typeID)
 	if err != nil {
 		return nil, mapRepositoryError(err)
 	}
 
+	allFields := make(map[string]domain.EquipmentTypeField)
 	fields := make(map[string]domain.EquipmentTypeField)
 	fieldsByID := make(map[uint64]domain.EquipmentTypeField)
 	for _, field := range equipmentType.Fields {
-		if field.IsActive {
+		if !field.IsActive {
+			continue
+		}
+		allFields[field.FieldKey] = field
+		fieldsByID[field.ID] = field
+		if effectiveEquipmentFieldScope(field.Scope).AppliesTo(scope) {
 			fields[field.FieldKey] = field
-			fieldsByID[field.ID] = field
 		}
 	}
 	for key := range input {
-		if _, ok := fields[key]; !ok {
+		if _, ok := allFields[key]; !ok {
 			return nil, invalid("поле %q отсутствует в активной схеме типа", key)
 		}
 	}
@@ -513,6 +710,13 @@ func validateTypeAttributes(
 	// в справочник вариантов: добавление меняло бы каталог без явного решения
 	// администратора и требовало бы отдельного label/meta.
 	result := make(map[string]any, len(fields))
+	for key, value := range existing {
+		field, ok := allFields[key]
+		if !ok || effectiveEquipmentFieldScope(field.Scope).AppliesTo(scope) {
+			continue
+		}
+		result[key] = value
+	}
 	for key, field := range fields {
 		raw, exists := input[key]
 		if !exists || raw == nil {
@@ -523,7 +727,7 @@ func validateTypeAttributes(
 			return nil, invalid("поле %q: %s", key, err)
 		}
 		if len(field.Options) > 0 {
-			normalized, err = normalizeOptionValue(ctx, types, equipmentType, field, input, normalized)
+			normalized, err = normalizeOptionValue(equipmentType, field, input, normalized)
 			if err != nil {
 				return nil, err
 			}
@@ -534,8 +738,6 @@ func validateTypeAttributes(
 }
 
 func normalizeOptionValue(
-	ctx context.Context,
-	types repository.EquipmentTypeRepository,
 	equipmentType *domain.EquipmentType,
 	field domain.EquipmentTypeField,
 	allValues map[string]any,
@@ -561,31 +763,26 @@ func normalizeOptionValue(
 	}
 
 	if matched.ParentID != nil {
-		parent, err := types.FindOptionByID(ctx, *matched.ParentID)
-		if err != nil {
-			return nil, mapRepositoryError(err)
-		}
 		var parentField *domain.EquipmentTypeField
+		var parentOption *domain.EquipmentFieldOption
 		for index := range equipmentType.Fields {
-			if equipmentType.Fields[index].ID == parent.FieldID {
-				parentField = &equipmentType.Fields[index]
+			for optionIndex := range equipmentType.Fields[index].Options {
+				if equipmentType.Fields[index].Options[optionIndex].ID == *matched.ParentID {
+					parentField = &equipmentType.Fields[index]
+					parentOption = &equipmentType.Fields[index].Options[optionIndex]
+					break
+				}
+			}
+			if parentField != nil {
 				break
 			}
 		}
-		if parentField == nil {
+		if parentField == nil || parentOption == nil {
 			return nil, invalid("родительское поле варианта не найдено")
 		}
 		parentValue := strings.TrimSpace(fmt.Sprint(allValues[parentField.FieldKey]))
-		var parentMatched bool
-		for _, parentOption := range parentField.Options {
-			if parentOption.IsActive && (parentOption.Value == parentValue || parentOption.Label == parentValue) {
-				if parentOption.ID == *matched.ParentID {
-					parentMatched = true
-				}
-				break
-			}
-		}
-		if !parentMatched {
+		if !parentOption.IsActive ||
+			(parentOption.Value != parentValue && parentOption.Label != parentValue) {
 			return nil, invalid(
 				"для поля %q вариант %q не соответствует родительскому значению",
 				field.FieldKey,

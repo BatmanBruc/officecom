@@ -17,6 +17,7 @@ interface NavItem {
 const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
+const showSidebar = computed(() => auth.role !== 'engineer')
 
 // TODO: временно отключены мобильная шапка и нижняя навигация.
 // Вернуть: showMobileNavigation = true и вернуть отступы main в мобильной версии.
@@ -28,14 +29,11 @@ const navItems = computed<NavItem[]>(() => {
       return [
         { label: 'Заказы', to: '/orders', icon: 'orders' },
         { label: 'Задачи', to: '/tasks', icon: 'orders' },
-        { label: 'Общие задачи', to: '/tasks?type=ordinary', icon: 'orders' },
-        { label: 'Каталог', to: '/catalog', icon: 'catalog' },
+        { label: 'Типы задач', to: '/task-types', icon: 'orders' },
         { label: 'Оборудование', to: '/equipment', icon: 'catalog' },
-        { label: 'Склад', to: '/warehouse', icon: 'catalog' },
         { label: 'Типы оборудования и товаров', to: '/equipment-types', icon: 'catalog' },
+        { label: 'Справочники', to: '/dictionaries', icon: 'catalog' },
         { label: 'Товары', to: '/products', icon: 'catalog' },
-        { label: 'Команда', to: '/team', icon: 'team' },
-        { label: 'Пользователи', to: '/users', icon: 'user' },
       ]
     case 'engineer':
       return [
@@ -51,10 +49,12 @@ const navItems = computed<NavItem[]>(() => {
         { label: 'Заказы', to: '/orders', icon: 'orders' },
         { label: 'Задачи', to: '/tasks', icon: 'orders' },
         { label: 'Общие задачи', to: '/tasks?type=ordinary', icon: 'orders' },
+        { label: 'Типы задач', to: '/task-types', icon: 'orders' },
         { label: 'Каталог', to: '/catalog', icon: 'catalog' },
         { label: 'Оборудование', to: '/equipment', icon: 'catalog' },
         { label: 'Склад', to: '/warehouse', icon: 'catalog' },
         { label: 'Типы оборудования и товаров', to: '/equipment-types', icon: 'catalog' },
+        { label: 'Справочники', to: '/dictionaries', icon: 'catalog' },
         { label: 'Товары', to: '/products', icon: 'catalog' },
         { label: 'Команда', to: '/team', icon: 'team' },
         { label: 'Пользователи', to: '/users', icon: 'shield' },
@@ -97,6 +97,7 @@ async function onLogout(): Promise<void> {
   <div class="min-h-dvh bg-slate-50">
     <!-- Десктопная навигация -->
     <aside
+      v-if="showSidebar"
       class="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r border-slate-200 bg-white lg:flex"
     >
       <div class="flex h-20 items-center px-6">
@@ -169,9 +170,9 @@ async function onLogout(): Promise<void> {
       </div>
     </header>
 
-    <div class="lg:pl-64 pt-4">
+    <div class="pt-4" :class="showSidebar ? 'lg:pl-64' : ''">
       <main
-        class="mx-auto w-full max-w-6xl px-4 pb-0 pt-0 sm:px-6 lg:px-8 lg:pb-12 lg:pt-10"
+        class="mx-auto w-full max-w-6xl px-4 pb-[calc(2rem+env(safe-area-inset-bottom))] pt-0 sm:px-6 lg:px-8 lg:pb-12 lg:pt-10"
       >
         <slot />
       </main>

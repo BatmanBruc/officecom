@@ -290,6 +290,7 @@ func (i *Importer) upsert(ctx context.Context, item orderPayload) error {
 			}
 			if statusChanged {
 				if err := tx.Create(&domain.TaskStatusHistory{
+					ID:            uuid.New(),
 					TaskID:        task.ID,
 					OldStatus:     oldStatus,
 					NewStatus:     status,

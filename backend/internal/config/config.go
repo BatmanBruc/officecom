@@ -38,6 +38,9 @@ type Config struct {
 	// UploadOrdersURL и UploadInterval — импорт заказов с внешнего HTTP-сервера.
 	UploadOrdersURL string
 	UploadInterval  time.Duration
+	// UploadNomenclatureURL и UploadNomenclatureInterval — импорт номенклатуры.
+	UploadNomenclatureURL      string
+	UploadNomenclatureInterval time.Duration
 
 	// PublicBaseURL — адрес фронтенда для формирования публичных ссылок.
 	PublicBaseURL string
@@ -62,8 +65,13 @@ func Load() (*Config, error) {
 		TokenCleanupInterval: duration("TOKEN_CLEANUP_INTERVAL", time.Hour),
 		UploadOrdersURL:      env("UPLOAD_ORDERS_URL", "http://localhost:8282/uploadOrders"),
 		UploadInterval:       duration("UPLOAD_INTERVAL", 30*time.Second),
-		PublicBaseURL:        strings.TrimRight(env("PUBLIC_BASE_URL", "http://localhost:5173"), "/"),
-		LogLevel:             logLevel(env("LOG_LEVEL", "info")),
+		UploadNomenclatureURL: env(
+			"UPLOAD_NOMENCLATURE_URL",
+			"http://localhost:8282/uploadNomenclature",
+		),
+		UploadNomenclatureInterval: duration("UPLOAD_NOMENCLATURE_INTERVAL", 5*time.Minute),
+		PublicBaseURL:              strings.TrimRight(env("PUBLIC_BASE_URL", "http://localhost:5173"), "/"),
+		LogLevel:                   logLevel(env("LOG_LEVEL", "info")),
 	}
 
 	var problems []string

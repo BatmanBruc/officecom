@@ -5,12 +5,14 @@ definePage({
 })
 
 import { reactive, ref } from 'vue'
+import { message } from 'antdv-next'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 
 import { ApiError } from '@/api/client'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppInput from '@/components/ui/AppInput.vue'
 import { useAuthStore } from '@/stores/auth'
+import { showErrors } from '@/utils/errors'
 
 const auth = useAuthStore()
 const route = useRoute()
@@ -22,10 +24,15 @@ const form = reactive({
 })
 
 const loading = ref(false)
-const error = ref('')
 
 async function submit(): Promise<void> {
-  error.value = ''
+  const errors: string[] = []
+  if (!form.email.trim()) errors.push('Заполните поле «Email»')
+  if (!form.password) errors.push('Заполните поле «Пароль»')
+  if (errors.length) {
+    showErrors(errors)
+    return
+  }
   loading.value = true
 
   try {
@@ -33,7 +40,7 @@ async function submit(): Promise<void> {
     const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : ''
     await router.replace(redirect.startsWith('/') ? redirect : { name: 'orders' })
   } catch (e) {
-    error.value = e instanceof ApiError ? e.message : 'Не удалось войти'
+    message.error(e instanceof ApiError ? e.message : 'Не удалось войти')
   } finally {
     loading.value = false
   }
@@ -43,16 +50,12 @@ async function submit(): Promise<void> {
 <template>
   <div>
     <h1 class="text-2xl font-semibold tracking-tight text-slate-900">Вход</h1>
-    <p class="mt-1.5 text-sm text-slate-500">
-      Войдите, чтобы создавать заказы или выполнять задачи.
-    </p>
 
-    <form class="mt-8 space-y-4" @submit.prevent="submit">
+    <form class="mt-8 space-y-4" novalidate @submit.prevent="submit">
       <AppInput
         v-model="form.email"
         label="Email"
         type="email"
-        placeholder="you@example.com"
         autocomplete="email"
         required
       />
@@ -60,18 +63,9 @@ async function submit(): Promise<void> {
         v-model="form.password"
         label="Пароль"
         type="password"
-        placeholder="••••••••"
         autocomplete="current-password"
         required
       />
-
-      <p
-        v-if="error"
-        class="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-700"
-        role="alert"
-      >
-        {{ error }}
-      </p>
 
       <AppButton type="submit" block :loading="loading">Войти</AppButton>
     </form>

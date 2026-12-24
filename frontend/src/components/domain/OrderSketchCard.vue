@@ -123,13 +123,8 @@ const taskRows = computed<SketchTaskRow[]>(() =>
   tasks.value.map((task) => {
     const taskServices = task.services ?? []
     const taskEquipment = task.equipment ?? []
-    const taskProducts = task.products ?? []
     const serviceTotal = taskServices.reduce(
       (sum, service) => sum + (service.total_price ?? 0),
-      0,
-    )
-    const productTotal = taskProducts.reduce(
-      (sum, product) => sum + (product.total_price ?? 0),
       0,
     )
     return {
@@ -145,7 +140,7 @@ const taskRows = computed<SketchTaskRow[]>(() =>
       engineerName: task.engineer
         ? formatPersonName(task.engineer)
         : 'Не назначен',
-      price: serviceTotal + productTotal,
+      price: serviceTotal,
       status: task.status,
       statusLabel: TASK_STATUS_META[task.status].label,
       statusTone: TASK_STATUS_META[task.status].tone,
@@ -239,7 +234,7 @@ const labelClass =
           v-if="statusInteractive"
           type="button"
           class="rounded-full transition hover:ring-2 hover:ring-brand-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-400"
-          title="Изменить статус"
+          aria-label="Изменить статус"
           @click="emit('status-click')"
         >
           <StatusBadge :status="order.status" />
@@ -382,7 +377,7 @@ const labelClass =
                   </p>
                 </div>
                 <div class="shrink-0 text-right">
-                  <p class="text-[10px] uppercase tracking-wide text-slate-400">Цена</p>
+                  <p class="text-[10px] uppercase tracking-wide text-slate-400">Цена услуг</p>
                   <p class="text-sm font-semibold tabular-nums text-slate-900">
                     {{ formatPrice(row.price, order.currency) }}
                   </p>

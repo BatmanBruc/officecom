@@ -31,7 +31,7 @@ async function onLogout(): Promise<void> {
 
 <template>
   <div class="max-w-3xl">
-    <PageHeader title="Профиль" description="Данные аккаунта и текущая сессия." />
+    <PageHeader title="Профиль" />
 
     <div class="grid gap-5 sm:grid-cols-[minmax(0,1fr)_240px]">
       <AppCard>

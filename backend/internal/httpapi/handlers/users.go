@@ -49,23 +49,27 @@ func NewUserManagementHandler(users UserManagementService) *UserManagementHandle
 }
 
 type createUserRequest struct {
-	LastName   string      `json:"last_name"`
-	FirstName  string      `json:"first_name"`
-	MiddleName string      `json:"middle_name"`
-	Email      string      `json:"email"`
-	Phone      string      `json:"phone"`
-	Password   string      `json:"password"`
-	Role       domain.Role `json:"role"`
+	LastName         string            `json:"last_name"`
+	FirstName        string            `json:"first_name"`
+	MiddleName       string            `json:"middle_name"`
+	Email            string            `json:"email"`
+	Phone            string            `json:"phone"`
+	ClientType       domain.ClientType `json:"client_type"`
+	OrganizationName string            `json:"organization_name"`
+	Password         string            `json:"password"`
+	Role             domain.Role       `json:"role"`
 }
 
 type updateUserRequest struct {
-	LastName   *string      `json:"last_name"`
-	FirstName  *string      `json:"first_name"`
-	MiddleName *string      `json:"middle_name"`
-	Email      *string      `json:"email"`
-	Phone      *string      `json:"phone"`
-	Role       *domain.Role `json:"role"`
-	IsActive   *bool        `json:"is_active"`
+	LastName         *string            `json:"last_name"`
+	FirstName        *string            `json:"first_name"`
+	MiddleName       *string            `json:"middle_name"`
+	Email            *string            `json:"email"`
+	Phone            *string            `json:"phone"`
+	ClientType       *domain.ClientType `json:"client_type"`
+	OrganizationName *string            `json:"organization_name"`
+	Role             *domain.Role       `json:"role"`
+	IsActive         *bool              `json:"is_active"`
 }
 
 type updateCompetenciesRequest struct {
@@ -96,13 +100,15 @@ func (h *UserManagementHandler) CreateUser(c *gin.Context) {
 		claims.UserID,
 		claims.Role,
 		service.CreateUserInput{
-			LastName:   request.LastName,
-			FirstName:  request.FirstName,
-			MiddleName: request.MiddleName,
-			Email:      request.Email,
-			Phone:      request.Phone,
-			Password:   request.Password,
-			Role:       request.Role,
+			LastName:         request.LastName,
+			FirstName:        request.FirstName,
+			MiddleName:       request.MiddleName,
+			Email:            request.Email,
+			Phone:            request.Phone,
+			ClientType:       request.ClientType,
+			OrganizationName: request.OrganizationName,
+			Password:         request.Password,
+			Role:             request.Role,
 		},
 	)
 	if err != nil {
@@ -230,16 +236,18 @@ func (h *UserManagementHandler) UpdateUser(c *gin.Context) {
 	}
 
 	user, err := h.users.UpdateUser(c.Request.Context(), service.UpdateUserInput{
-		ActorID:    claims.UserID,
-		ActorRole:  claims.Role,
-		UserID:     userID,
-		LastName:   request.LastName,
-		FirstName:  request.FirstName,
-		MiddleName: request.MiddleName,
-		Email:      request.Email,
-		Phone:      request.Phone,
-		Role:       request.Role,
-		IsActive:   request.IsActive,
+		ActorID:          claims.UserID,
+		ActorRole:        claims.Role,
+		UserID:           userID,
+		LastName:         request.LastName,
+		FirstName:        request.FirstName,
+		MiddleName:       request.MiddleName,
+		Email:            request.Email,
+		Phone:            request.Phone,
+		ClientType:       request.ClientType,
+		OrganizationName: request.OrganizationName,
+		Role:             request.Role,
+		IsActive:         request.IsActive,
 	})
 	if err != nil {
 		writeServiceError(c, err)

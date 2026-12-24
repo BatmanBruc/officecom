@@ -20,7 +20,7 @@ import AppIcon from '@/components/ui/AppIcon.vue'
 import AppInput from '@/components/ui/AppInput.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import type { ClientEquipment } from '@/types'
-import { apiErrorText, showApiError } from '@/utils/errors'
+import { showApiError } from '@/utils/errors'
 import { printBarcodeLabel } from '@/utils/barcode'
 import { formatDate, formatPersonName } from '@/utils/format'
 
@@ -30,11 +30,9 @@ const page = ref(1)
 const limit = 20
 const search = ref('')
 const loading = ref(false)
-const error = ref('')
 
 async function load(): Promise<void> {
   loading.value = true
-  error.value = ''
   try {
     const data = await clientEquipmentApi.list({
       page: page.value,
@@ -44,7 +42,6 @@ async function load(): Promise<void> {
     items.value = data.items
     total.value = data.total
   } catch (caught) {
-    error.value = apiErrorText(caught, 'Не удалось загрузить склад')
     showApiError(caught, 'Не удалось загрузить склад')
   } finally {
     loading.value = false
@@ -89,7 +86,6 @@ function printBarcode(item: ClientEquipment): void {
   <div>
     <PageHeader
       title="Склад"
-      description="Оборудование клиентов, закреплённое по штрихкоду."
     />
 
     <div class="space-y-5">
@@ -100,7 +96,6 @@ function printBarcode(item: ClientEquipment): void {
               v-model="search"
               type="search"
               label="Поиск"
-              placeholder="Штрихкод, клиент или телефон"
               @keyup.enter="load"
             />
           </div>
@@ -108,16 +103,12 @@ function printBarcode(item: ClientEquipment): void {
         </div>
       </AppCard>
 
-      <p v-if="error" class="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-700">
-        {{ error }}
-      </p>
-
       <div v-if="loading" class="rounded-2xl border border-slate-200 bg-white px-5 py-10 text-center text-sm text-slate-500">
         Загрузка…
       </div>
 
       <div v-else-if="items.length === 0" class="rounded-2xl border border-slate-200 bg-white px-5 py-8">
-        <AppEmptyState title="На складе пока пусто" description="Оборудование клиентов появится здесь после привязки." />
+        <AppEmptyState title="На складе пока пусто" />
       </div>
 
       <div v-else class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">

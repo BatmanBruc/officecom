@@ -16,10 +16,11 @@ import (
 // EquipmentService — операции подсистемы номенклатуры оборудования.
 type EquipmentService interface {
 	CreateType(ctx context.Context, input service.CreateEquipmentTypeInput) (*domain.EquipmentType, error)
+	UpdateType(ctx context.Context, input service.UpdateEquipmentTypeInput) (*domain.EquipmentType, error)
 	ListTypes(ctx context.Context) ([]domain.EquipmentType, error)
 	GetType(ctx context.Context, id uint64) (*domain.EquipmentType, error)
 	CreateField(ctx context.Context, input service.CreateEquipmentFieldInput) (*domain.EquipmentTypeField, error)
-	SetFieldActive(ctx context.Context, fieldID uint64, active bool) (*domain.EquipmentTypeField, error)
+	UpdateField(ctx context.Context, input service.UpdateEquipmentFieldInput) (*domain.EquipmentTypeField, error)
 	CreateOption(ctx context.Context, input service.CreateEquipmentOptionInput) (*domain.EquipmentFieldOption, error)
 	ListOptions(ctx context.Context, fieldID uint64, activeOnly bool) ([]domain.EquipmentFieldOption, error)
 	CreateEquipment(ctx context.Context, input service.EquipmentInput) (*domain.Equipment, error)
@@ -42,6 +43,7 @@ type createEquipmentTypeRequest struct {
 	Code        string `json:"code"`
 	Name        string `json:"name"`
 	Description string `json:"description"`
+	ExternalID  string `json:"external_id"`
 }
 
 func (h *EquipmentHandler) CreateType(c *gin.Context) {
@@ -52,12 +54,40 @@ func (h *EquipmentHandler) CreateType(c *gin.Context) {
 	}
 	item, err := h.service.CreateType(c.Request.Context(), service.CreateEquipmentTypeInput{
 		Code: request.Code, Name: request.Name, Description: request.Description,
+		ExternalID: request.ExternalID,
 	})
 	if err != nil {
 		writeServiceError(c, err)
 		return
 	}
 	response.JSON(c, http.StatusCreated, item)
+}
+
+type updateEquipmentTypeRequest struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	ExternalID  string `json:"external_id"`
+}
+
+func (h *EquipmentHandler) UpdateType(c *gin.Context) {
+	id, ok := equipmentIDParam(c, "typeID")
+	if !ok {
+		return
+	}
+	var request updateEquipmentTypeRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "Некорректный JSON запроса")
+		return
+	}
+	item, err := h.service.UpdateType(c.Request.Context(), service.UpdateEquipmentTypeInput{
+		ID: id, Name: request.Name, Description: request.Description,
+		ExternalID: request.ExternalID,
+	})
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	response.JSON(c, http.StatusOK, item)
 }
 
 func (h *EquipmentHandler) ListTypes(c *gin.Context) {
@@ -86,6 +116,8 @@ type createEquipmentFieldRequest struct {
 	FieldKey         string  `json:"field_key"`
 	Label            string  `json:"label"`
 	DataType         string  `json:"data_type"`
+	Scope            string  `json:"scope"`
+	OptionsKind      string  `json:"options_kind"`
 	Required         bool    `json:"required"`
 	AllowCustom      *bool   `json:"allow_custom"`
 	SortOrder        int     `json:"sort_order"`
@@ -111,6 +143,8 @@ func (h *EquipmentHandler) CreateField(c *gin.Context) {
 		FieldKey:         request.FieldKey,
 		Label:            request.Label,
 		DataType:         request.DataType,
+		Scope:            request.Scope,
+		OptionsKind:      request.OptionsKind,
 		Required:         request.Required,
 		AllowCustom:      allowCustom,
 		SortOrder:        request.SortOrder,
@@ -123,21 +157,29 @@ func (h *EquipmentHandler) CreateField(c *gin.Context) {
 	response.JSON(c, http.StatusCreated, item)
 }
 
-type fieldActiveRequest struct {
-	IsActive *bool `json:"is_active"`
+type updateEquipmentFieldRequest struct {
+	IsActive    *bool   `json:"is_active"`
+	Scope       *string `json:"scope"`
+	OptionsKind *string `json:"options_kind"`
 }
 
-func (h *EquipmentHandler) SetFieldActive(c *gin.Context) {
+func (h *EquipmentHandler) UpdateField(c *gin.Context) {
 	fieldID, ok := equipmentIDParam(c, "fieldID")
 	if !ok {
 		return
 	}
-	var request fieldActiveRequest
-	if err := c.ShouldBindJSON(&request); err != nil || request.IsActive == nil {
-		response.Error(c, http.StatusBadRequest, "invalid_request", "Укажите is_active")
+	var request updateEquipmentFieldRequest
+	if err := c.ShouldBindJSON(&request); err != nil ||
+		(request.IsActive == nil && request.Scope == nil && request.OptionsKind == nil) {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "Укажите is_active, scope или options_kind")
 		return
 	}
-	item, err := h.service.SetFieldActive(c.Request.Context(), fieldID, *request.IsActive)
+	item, err := h.service.UpdateField(c.Request.Context(), service.UpdateEquipmentFieldInput{
+		FieldID:     fieldID,
+		IsActive:    request.IsActive,
+		Scope:       request.Scope,
+		OptionsKind: request.OptionsKind,
+	})
 	if err != nil {
 		writeServiceError(c, err)
 		return

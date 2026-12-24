@@ -5,10 +5,12 @@ defineProps<{
   label?: string
   options: { value: string; label: string }[]
   placeholder?: string
-  hint?: string
   error?: string
   required?: boolean
   disabled?: boolean
+  showSearch?: boolean
+  optionFilterProp?: string
+  listHeight?: number
 }>()
 
 const model = defineModel<string>()
@@ -35,12 +37,14 @@ const value = computed({
       :options="options"
       :placeholder="placeholder"
       :disabled="disabled"
+      :show-search="showSearch"
+      :option-filter-prop="optionFilterProp"
+      :list-height="listHeight"
       :status="error ? 'error' : undefined"
       size="large"
       class="w-full"
     />
 
     <p v-if="error" class="mt-1.5 text-xs text-red-600">{{ error }}</p>
-    <p v-else-if="hint" class="mt-1.5 text-xs text-slate-500">{{ hint }}</p>
   </div>
 </template>

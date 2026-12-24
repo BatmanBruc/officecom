@@ -23,6 +23,14 @@ const (
 	maxContactNameLen = 200
 )
 
+type orderNumberAllocator interface {
+	NextOrderNumber(ctx context.Context) (string, error)
+}
+
+type orderDraftReplacer interface {
+	ReplaceDraft(ctx context.Context, draftID uuid.UUID, order *domain.Order) error
+}
+
 // CreateOrderItemInput — одна позиция создаваемого заказа.
 type CreateOrderItemInput struct {
 	ServiceID uuid.UUID
@@ -40,12 +48,15 @@ type CreateOrderTaskInput struct {
 	ProductSelections []TaskProductSelection
 	Comment           string
 	DueDate           *time.Time
+	Attributes        map[string]any
 }
 
 // CreateOrderInput — входные данные создания заказа.
 type CreateOrderInput struct {
 	ActorID   uuid.UUID
 	ActorRole domain.Role
+	Draft     bool
+	DraftID   *uuid.UUID
 
 	ClientID   *uuid.UUID
 	EngineerID *uuid.UUID
@@ -78,6 +89,7 @@ type OrderEquipmentInput struct {
 	Barcode      string
 	SerialNumber string
 	Comment      string
+	TypeID       *uint64
 }
 
 func buildEquipment(inputs []OrderEquipmentInput) ([]domain.OrderEquipment, error) {
@@ -103,12 +115,18 @@ func buildEquipment(inputs []OrderEquipmentInput) ([]domain.OrderEquipment, erro
 		if len(comment) > 500 {
 			return nil, invalid("комментарий к оборудованию слишком длинный")
 		}
+		var typeID *uint64
+		if input.TypeID != nil && *input.TypeID > 0 {
+			value := *input.TypeID
+			typeID = &value
+		}
 		equipment = append(equipment, domain.OrderEquipment{
 			Name:         name,
 			Model:        model,
 			Barcode:      barcode,
 			SerialNumber: serial,
 			Comment:      comment,
+			TypeID:       typeID,
 		})
 	}
 	return equipment, nil
@@ -213,10 +231,31 @@ func (s *OrderService) Create(ctx context.Context, input CreateOrderInput) (*dom
 	if !input.ActorRole.Valid() || input.ActorRole == domain.RoleEngineer {
 		return nil, fmt.Errorf("%w: создавать заказы может клиент или менеджер", ErrForbidden)
 	}
+	if input.Draft && input.DraftID != nil {
+		return nil, invalid("нельзя одновременно создать черновик и заполнить существующий")
+	}
+	if (input.Draft || input.DraftID != nil) &&
+		input.ActorRole != domain.RoleManager && input.ActorRole != domain.RoleAdmin {
+		return nil, fmt.Errorf("%w: талон может создать только менеджер или администратор", ErrForbidden)
+	}
+	var draft *domain.Order
+	if input.DraftID != nil {
+		var err error
+		draft, err = s.findOrder(ctx, *input.DraftID)
+		if err != nil {
+			return nil, err
+		}
+		if draft.Status != domain.OrderStatusNew {
+			return nil, conflict("заполнить можно только заказ в статусе «Новый»")
+		}
+	}
 
 	clientID, managerID, engineerID, err := s.resolveParticipants(ctx, input)
 	if err != nil {
 		return nil, err
+	}
+	if input.Draft && clientID == nil {
+		return nil, invalid("для генерации талона выберите клиента")
 	}
 
 	order := &domain.Order{
@@ -303,6 +342,9 @@ func (s *OrderService) Create(ctx context.Context, input CreateOrderInput) (*dom
 	} else if len(input.Products) > 0 {
 		order.Items = []domain.OrderItem{}
 		order.Currency = currency
+	} else if input.Draft {
+		order.Items = []domain.OrderItem{}
+		order.Currency = currency
 	} else {
 		return nil, invalid("заказ должен содержать услугу, задачу или товар")
 	}
@@ -372,10 +414,20 @@ func (s *OrderService) Create(ctx context.Context, input CreateOrderInput) (*dom
 		return nil, fmt.Errorf("generate public token: %w", err)
 	}
 	order.PublicToken = token
+	if input.DraftID == nil || (draft != nil && draft.Number == "") {
+		number, err := s.nextOrderNumber(ctx)
+		if err != nil {
+			return nil, err
+		}
+		order.Number = number
+	}
 
 	initialStatus := domain.OrderStatusFormed
 	initialComment := "Заказ создан и оформлен"
-	if len(order.Tasks) == 0 && len(order.Items) == 0 && len(order.Products) > 0 {
+	if input.Draft {
+		initialStatus = domain.OrderStatusNew
+		initialComment = "Заказ создан"
+	} else if len(order.Tasks) == 0 && len(order.Items) == 0 && len(order.Products) > 0 {
 		initialStatus = domain.OrderStatusReady
 		initialComment = "Заказ создан и готов: только товары"
 	}
@@ -387,14 +439,42 @@ func (s *OrderService) Create(ctx context.Context, input CreateOrderInput) (*dom
 		ChangedByID: &input.ActorID,
 	}}
 
-	if err := s.orders.Create(ctx, order); err != nil {
-		return nil, mapRepositoryError(err)
+	if draft != nil {
+		order.ID = draft.ID
+		if draft.Number != "" {
+			order.Number = draft.Number
+		}
+		order.PublicToken = draft.PublicToken
+		order.CreatedAt = draft.CreatedAt
+		replacer, ok := s.orders.(orderDraftReplacer)
+		if !ok {
+			return nil, fmt.Errorf("order repository does not support draft replacement")
+		}
+		if err := replacer.ReplaceDraft(ctx, draft.ID, order); err != nil {
+			return nil, mapRepositoryError(err)
+		}
+	} else {
+		if err := s.orders.Create(ctx, order); err != nil {
+			return nil, mapRepositoryError(err)
+		}
 	}
 	created, err := s.orders.FindByID(ctx, order.ID)
 	if err != nil {
 		return nil, mapRepositoryError(err)
 	}
 	return created, nil
+}
+
+func (s *OrderService) nextOrderNumber(ctx context.Context) (string, error) {
+	allocator, ok := s.orders.(orderNumberAllocator)
+	if !ok {
+		return "", nil
+	}
+	number, err := allocator.NextOrderNumber(ctx)
+	if err != nil {
+		return "", mapRepositoryError(err)
+	}
+	return number, nil
 }
 
 func (s *OrderService) buildOrderTasks(
@@ -415,6 +495,7 @@ func (s *OrderService) buildOrderTasks(
 			ProductSelections: taskInput.ProductSelections,
 			Comment:           taskInput.Comment,
 			DueDate:           taskInput.DueDate,
+			Attributes:        taskInput.Attributes,
 		})
 		if err != nil {
 			return nil, err

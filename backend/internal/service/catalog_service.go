@@ -41,6 +41,7 @@ type CreateServiceInput struct {
 	Name            string
 	Description     string
 	TechnicalDocURL string
+	ExternalID      string
 	BasePrice       float64
 	WithoutPrice    bool
 	Currency        string
@@ -59,6 +60,7 @@ type UpdateServiceInput struct {
 	Name            *string
 	Description     *string
 	TechnicalDocURL *string
+	ExternalID      *string
 	BasePrice       *float64
 	WithoutPrice    *bool
 	Currency        *string
@@ -145,6 +147,10 @@ func (s *CatalogService) CreateService(
 	if err := input.Options.Validate(); err != nil {
 		return nil, invalid("опции услуги: %s", err)
 	}
+	externalID := strings.TrimSpace(input.ExternalID)
+	if len(externalID) > 200 {
+		return nil, invalid("внешний ID услуги слишком длинный")
+	}
 
 	isActive := true
 	if input.IsActive != nil {
@@ -157,6 +163,7 @@ func (s *CatalogService) CreateService(
 		Name:            name,
 		Description:     strings.TrimSpace(input.Description),
 		TechnicalDocURL: strings.TrimSpace(input.TechnicalDocURL),
+		ExternalID:      externalID,
 		BasePrice:       input.BasePrice,
 		WithoutPrice:    input.WithoutPrice,
 		Currency:        currency,
@@ -186,7 +193,8 @@ func (s *CatalogService) UpdateService(
 	}
 
 	if input.Slug == nil && input.Name == nil && input.Description == nil &&
-		input.TechnicalDocURL == nil && input.BasePrice == nil && input.Currency == nil &&
+		input.TechnicalDocURL == nil && input.ExternalID == nil &&
+		input.BasePrice == nil && input.Currency == nil &&
 		input.WithoutPrice == nil && input.EquipmentTypeID == nil && input.Options == nil &&
 		input.IsActive == nil && input.SortOrder == nil {
 		return nil, invalid("нет полей для изменения")
@@ -216,6 +224,13 @@ func (s *CatalogService) UpdateService(
 	}
 	if input.TechnicalDocURL != nil {
 		service.TechnicalDocURL = strings.TrimSpace(*input.TechnicalDocURL)
+	}
+	if input.ExternalID != nil {
+		externalID := strings.TrimSpace(*input.ExternalID)
+		if len(externalID) > 200 {
+			return nil, invalid("внешний ID услуги слишком длинный")
+		}
+		service.ExternalID = externalID
 	}
 	if input.BasePrice != nil {
 		if *input.BasePrice < 0 {

@@ -39,6 +39,7 @@ type createServiceRequest struct {
 	Name            string                `json:"name"`
 	Description     string                `json:"description"`
 	TechnicalDocURL string                `json:"technical_doc_url"`
+	ExternalID      string                `json:"external_id"`
 	BasePrice       float64               `json:"base_price"`
 	WithoutPrice    bool                  `json:"without_price"`
 	Currency        string                `json:"currency"`
@@ -53,6 +54,7 @@ type updateServiceRequest struct {
 	Name            *string                `json:"name"`
 	Description     *string                `json:"description"`
 	TechnicalDocURL *string                `json:"technical_doc_url"`
+	ExternalID      *string                `json:"external_id"`
 	BasePrice       *float64               `json:"base_price"`
 	WithoutPrice    *bool                  `json:"without_price"`
 	Currency        *string                `json:"currency"`
@@ -171,6 +173,7 @@ func (h *CatalogHandler) Create(c *gin.Context) {
 		Name:            request.Name,
 		Description:     request.Description,
 		TechnicalDocURL: request.TechnicalDocURL,
+		ExternalID:      request.ExternalID,
 		BasePrice:       request.BasePrice,
 		WithoutPrice:    request.WithoutPrice,
 		Currency:        request.Currency,
@@ -214,6 +217,7 @@ func (h *CatalogHandler) Update(c *gin.Context) {
 		Name:            request.Name,
 		Description:     request.Description,
 		TechnicalDocURL: request.TechnicalDocURL,
+		ExternalID:      request.ExternalID,
 		BasePrice:       request.BasePrice,
 		WithoutPrice:    request.WithoutPrice,
 		Currency:        request.Currency,

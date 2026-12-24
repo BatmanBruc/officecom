@@ -46,7 +46,6 @@ const loading = ref(false)
 const loadingMore = ref(false)
 const hasMore = ref(true)
 const loadMoreSentinel = ref<HTMLElement | null>(null)
-const error = ref('')
 let loadVersion = 0
 let pageObserver: IntersectionObserver | undefined
 
@@ -56,12 +55,6 @@ const pageTitle = computed(() => {
   if (isClient.value) return 'Мои заказы'
   if (isEngineer.value) return 'Задачи'
   return 'Все заказы'
-})
-
-const pageDescription = computed(() => {
-  if (isClient.value) return 'Заказы, которые вы создали. Статус обновляется по мере выполнения.'
-  if (isEngineer.value) return 'Заказы, в которых вам назначены задачи.'
-  return 'Все заказы компании: распределение инженеров, статусы и оплата.'
 })
 
 async function load(options: { reset?: boolean; silent?: boolean } = {}): Promise<void> {
@@ -74,7 +67,6 @@ async function load(options: { reset?: boolean; silent?: boolean } = {}): Promis
     loadingMore.value = true
   }
   if (!options.silent && reset) loading.value = true
-  error.value = ''
   let succeeded = false
   try {
     const data = await ordersApi.list({
@@ -94,7 +86,7 @@ async function load(options: { reset?: boolean; silent?: boolean } = {}): Promis
   } catch (e) {
     if (version !== loadVersion) return
     if (!reset) page.value = Math.max(1, page.value - 1)
-    error.value = errorText(e, 'Не удалось загрузить заказы')
+    message.error(errorText(e, 'Не удалось загрузить заказы'))
   } finally {
     if (version === loadVersion) {
       loading.value = false
@@ -168,6 +160,10 @@ onBeforeUnmount(() => {
 })
 
 function openOrder(order: Order): void {
+  if (order.status === 'new' && canManageOrders.value) {
+    void router.push({ name: 'order-new', query: { draft: order.id } })
+    return
+  }
   void router.push(`/orders/${order.id}`)
 }
 
@@ -255,13 +251,29 @@ useBarcodeContext({
     return true
   },
 })
+
+useBarcodeContext({
+  id: 'orders.order-ticket',
+  routes: ['orders'],
+  priority: 70,
+  isActive: () => !loading.value,
+  handle: (code) => {
+    const value = code.trim()
+    if (!/^ORD-\d{6,}$/i.test(value)) return false
+    search.value = value.toUpperCase()
+    activeStatus.value = 'all'
+    dateFrom.value = ''
+    dateTo.value = ''
+    void load()
+    return true
+  },
+})
 </script>
 
 <template>
   <div>
     <PageHeader
       :title="pageTitle"
-      :description="pageDescription"
     >
       <template #actions>
         <a-button v-if="!isEngineer" type="primary" @click="router.push('/orders/new')">
@@ -276,14 +288,6 @@ useBarcodeContext({
     </PageHeader>
 
     <div class="space-y-5">
-      <p
-        v-if="error"
-        class="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-700"
-        role="alert"
-      >
-        {{ error }}
-      </p>
-
       <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div class="w-full sm:w-56">
           <a-select
@@ -297,7 +301,7 @@ useBarcodeContext({
         <div class="w-full sm:w-auto">
           <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
             <div class="w-full sm:w-64">
-              <AppInput v-model="search" type="search" placeholder="Поиск: номер, клиент, телефон, мастер, оборудование" />
+              <AppInput v-model="search" type="search" placeholder="Поиск" />
             </div>
             <div class="flex w-full gap-2 sm:w-auto">
               <input
@@ -331,7 +335,6 @@ useBarcodeContext({
         >
           <AppEmptyState
             title="Заказов не найдено"
-            description="Измените фильтр или дождитесь новых заявок."
           >
             <template #icon>
               <AppIcon name="orders" class="size-6" />

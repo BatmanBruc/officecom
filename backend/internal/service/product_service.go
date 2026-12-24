@@ -32,13 +32,15 @@ func NewProductService(
 type CreateProductInput struct {
 	ActorRole domain.Role
 
-	Barcode       string
-	Name          string
-	Price         float64
-	Manufacturer  string
-	Vendor        string
-	ProductTypeID *uint64
-	Attributes    map[string]any
+	Barcode         string
+	Name            string
+	Price           float64
+	Manufacturer    string
+	Vendor          string
+	ExternalID      string
+	ExternalBarcode string
+	ProductTypeID   *uint64
+	Attributes      map[string]any
 }
 
 // UpdateProductInput — частичное изменение товара.
@@ -46,13 +48,15 @@ type UpdateProductInput struct {
 	ActorRole domain.Role
 	ProductID uuid.UUID
 
-	Barcode       *string
-	Name          *string
-	Price         *float64
-	Manufacturer  *string
-	Vendor        *string
-	ProductTypeID *uint64
-	Attributes    *map[string]any
+	Barcode         *string
+	Name            *string
+	Price           *float64
+	Manufacturer    *string
+	Vendor          *string
+	ExternalID      *string
+	ExternalBarcode *string
+	ProductTypeID   *uint64
+	Attributes      *map[string]any
 }
 
 // ListProducts возвращает комплектующие с поиском и пагинацией.
@@ -98,7 +102,9 @@ func (s *ProductService) CreateProduct(
 	name := strings.TrimSpace(input.Name)
 	manufacturer := strings.TrimSpace(input.Manufacturer)
 	vendor := strings.TrimSpace(input.Vendor)
-	if err := validateProduct(barcode, name, input.Price, manufacturer, vendor); err != nil {
+	externalID := strings.TrimSpace(input.ExternalID)
+	externalBarcode := strings.TrimSpace(input.ExternalBarcode)
+	if err := validateProduct(barcode, name, input.Price, manufacturer, vendor, externalID); err != nil {
 		return nil, err
 	}
 	if err := s.ensureUniqueBarcode(ctx, barcode, uuid.Nil); err != nil {
@@ -108,7 +114,10 @@ func (s *ProductService) CreateProduct(
 	if attributes == nil {
 		attributes = map[string]any{}
 	}
-	normalizedAttributes, err := validateTypeAttributes(ctx, s.productTypes, productType.ID, attributes)
+	normalizedAttributes, err := validateTypeAttributes(
+		ctx, s.productTypes, productType.ID, attributes, nil,
+		domain.EquipmentFieldScopeProduct,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -117,13 +126,15 @@ func (s *ProductService) CreateProduct(
 		return nil, err
 	}
 	product := &domain.Product{
-		Barcode:       barcode,
-		Name:          name,
-		Price:         input.Price,
-		Manufacturer:  manufacturer,
-		Vendor:        vendor,
-		ProductTypeID: input.ProductTypeID,
-		Attributes:    domain.JSONB(rawAttributes),
+		Barcode:         barcode,
+		Name:            name,
+		Price:           input.Price,
+		Manufacturer:    manufacturer,
+		Vendor:          vendor,
+		ExternalID:      externalID,
+		ExternalBarcode: externalBarcode,
+		ProductTypeID:   input.ProductTypeID,
+		Attributes:      domain.JSONB(rawAttributes),
 	}
 	if err := s.products.Create(ctx, product); err != nil {
 		return nil, mapRepositoryError(err)
@@ -164,6 +175,12 @@ func (s *ProductService) UpdateProduct(
 	if input.Vendor != nil {
 		product.Vendor = strings.TrimSpace(*input.Vendor)
 	}
+	if input.ExternalID != nil {
+		product.ExternalID = strings.TrimSpace(*input.ExternalID)
+	}
+	if input.ExternalBarcode != nil {
+		product.ExternalBarcode = strings.TrimSpace(*input.ExternalBarcode)
+	}
 	if product.ProductTypeID == nil {
 		return nil, invalid("выберите группу товара")
 	}
@@ -173,11 +190,13 @@ func (s *ProductService) UpdateProduct(
 			return nil, err
 		}
 	}
+	existingAttributes := attributes
 	if input.Attributes != nil {
 		attributes = *input.Attributes
 	}
 	normalizedAttributes, err := validateTypeAttributes(
-		ctx, s.productTypes, *product.ProductTypeID, attributes,
+		ctx, s.productTypes, *product.ProductTypeID, attributes, existingAttributes,
+		domain.EquipmentFieldScopeProduct,
 	)
 	if err != nil {
 		return nil, err
@@ -189,6 +208,7 @@ func (s *ProductService) UpdateProduct(
 	product.Attributes = domain.JSONB(rawAttributes)
 	if err := validateProduct(
 		product.Barcode, product.Name, product.Price, product.Manufacturer, product.Vendor,
+		product.ExternalID,
 	); err != nil {
 		return nil, err
 	}
@@ -230,7 +250,7 @@ func (s *ProductService) ensureUniqueBarcode(
 	return nil
 }
 
-func validateProduct(barcode, name string, price float64, manufacturer, vendor string) error {
+func validateProduct(barcode, name string, price float64, manufacturer, vendor, externalID string) error {
 	if !domain.IsValidEAN13WithPrefix(barcode, "20") {
 		return invalid("штрихкод товара должен быть корректным EAN-13 с префиксом 20")
 	}
@@ -245,6 +265,9 @@ func validateProduct(barcode, name string, price float64, manufacturer, vendor s
 	}
 	if len(manufacturer) > 200 || len(vendor) > 200 {
 		return invalid("производитель или вендор слишком длинные")
+	}
+	if len(externalID) > 200 {
+		return invalid("внешний ID товара слишком длинный")
 	}
 	return nil
 }

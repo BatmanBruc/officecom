@@ -9,6 +9,8 @@ import (
 	"officecom/backend/internal/domain"
 )
 
+const dictionaryOptionIDOffset uint64 = 1_000_000_000
+
 type equipmentTypeRepository struct {
 	db *gorm.DB
 }
@@ -48,7 +50,33 @@ func (r *equipmentTypeRepository) ListTypes(ctx context.Context) ([]domain.Equip
 	if err != nil {
 		return nil, wrapError("list equipment types", err)
 	}
+	for index := range types {
+		if err := r.enrichDictionaryOptions(ctx, types[index].Fields); err != nil {
+			return nil, err
+		}
+	}
 	return types, nil
+}
+
+func (r *equipmentTypeRepository) UpdateType(
+	ctx context.Context,
+	equipmentType *domain.EquipmentType,
+) error {
+	result := r.db.WithContext(ctx).
+		Model(&domain.EquipmentType{}).
+		Where("id = ?", equipmentType.ID).
+		Updates(map[string]any{
+			"name":        equipmentType.Name,
+			"description": equipmentType.Description,
+			"external_id": equipmentType.ExternalID,
+		})
+	if result.Error != nil {
+		return wrapError("update equipment type", result.Error)
+	}
+	if result.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 func (r *equipmentTypeRepository) FindTypeByID(ctx context.Context, id uint64) (*domain.EquipmentType, error) {
@@ -63,6 +91,9 @@ func (r *equipmentTypeRepository) FindTypeByID(ctx context.Context, id uint64) (
 		Error
 	if err != nil {
 		return nil, wrapError("find equipment type", err)
+	}
+	if err := r.enrichDictionaryOptions(ctx, equipmentType.Fields); err != nil {
+		return nil, err
 	}
 	return &equipmentType, nil
 }
@@ -94,7 +125,89 @@ func (r *equipmentTypeRepository) FindFieldByID(ctx context.Context, id uint64) 
 	if err != nil {
 		return nil, wrapError("find equipment field", err)
 	}
-	return &field, nil
+	fields := []domain.EquipmentTypeField{field}
+	if err := r.enrichDictionaryOptions(ctx, fields); err != nil {
+		return nil, err
+	}
+	return &fields[0], nil
+}
+
+func (r *equipmentTypeRepository) enrichDictionaryOptions(
+	ctx context.Context,
+	fields []domain.EquipmentTypeField,
+) error {
+	slugs := make([]string, 0)
+	seenSlugs := make(map[string]bool)
+	for _, field := range fields {
+		slug := strings.TrimSpace(field.OptionsKind)
+		if slug == "" || seenSlugs[slug] {
+			continue
+		}
+		seenSlugs[slug] = true
+		slugs = append(slugs, slug)
+	}
+	if len(slugs) == 0 {
+		return nil
+	}
+
+	var kinds []domain.DictionaryKind
+	if err := r.db.WithContext(ctx).Where("slug IN ?", slugs).Find(&kinds).Error; err != nil {
+		return wrapError("find dictionary kinds for equipment fields", err)
+	}
+	if len(kinds) == 0 {
+		return nil
+	}
+	kindIDs := make([]uint64, 0, len(kinds))
+	kindIDBySlug := make(map[string]uint64, len(kinds))
+	for _, kind := range kinds {
+		kindIDs = append(kindIDs, kind.ID)
+		kindIDBySlug[kind.Slug] = kind.ID
+	}
+
+	var items []domain.DictionaryItem
+	if err := r.db.WithContext(ctx).
+		Where("kind_id IN ?", kindIDs).
+		Order("sort_order ASC, label ASC, id ASC").
+		Find(&items).Error; err != nil {
+		return wrapError("find dictionary items for equipment fields", err)
+	}
+	itemsByKind := make(map[uint64][]domain.DictionaryItem, len(kinds))
+	for _, item := range items {
+		itemsByKind[item.KindID] = append(itemsByKind[item.KindID], item)
+	}
+
+	for index := range fields {
+		slug := strings.TrimSpace(fields[index].OptionsKind)
+		if slug == "" {
+			continue
+		}
+		kindID, ok := kindIDBySlug[slug]
+		if !ok {
+			fields[index].Options = []domain.EquipmentFieldOption{}
+			continue
+		}
+		options := make([]domain.EquipmentFieldOption, 0, len(itemsByKind[kindID]))
+		for _, item := range itemsByKind[kindID] {
+			var parentID *uint64
+			if item.ParentID != nil {
+				value := *item.ParentID + dictionaryOptionIDOffset
+				parentID = &value
+			}
+			options = append(options, domain.EquipmentFieldOption{
+				ID:        item.ID + dictionaryOptionIDOffset,
+				FieldID:   fields[index].ID,
+				ParentID:  parentID,
+				Value:     item.Value,
+				Label:     item.Label,
+				SortOrder: item.SortOrder,
+				IsActive:  item.IsActive,
+				Meta:      item.Meta,
+				CreatedAt: item.CreatedAt,
+			})
+		}
+		fields[index].Options = options
+	}
+	return nil
 }
 
 func (r *equipmentTypeRepository) SetFieldActive(ctx context.Context, id uint64, active bool) error {
@@ -104,6 +217,27 @@ func (r *equipmentTypeRepository) SetFieldActive(ctx context.Context, id uint64,
 		Update("is_active", active)
 	if result.Error != nil {
 		return wrapError("set equipment field active", result.Error)
+	}
+	if result.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (r *equipmentTypeRepository) UpdateField(
+	ctx context.Context,
+	field *domain.EquipmentTypeField,
+) error {
+	result := r.db.WithContext(ctx).
+		Model(&domain.EquipmentTypeField{}).
+		Where("id = ?", field.ID).
+		Updates(map[string]any{
+			"scope":        field.Scope,
+			"options_kind": field.OptionsKind,
+			"is_active":    field.IsActive,
+		})
+	if result.Error != nil {
+		return wrapError("update equipment field", result.Error)
 	}
 	if result.RowsAffected == 0 {
 		return ErrNotFound

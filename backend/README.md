@@ -152,6 +152,8 @@ curl http://localhost:8080/readyz
 | `TOKEN_CLEANUP_INTERVAL` | нет | `1h` | период очистки истёкших токенов; `0` отключает |
 | `UPLOAD_ORDERS_URL` | нет | `http://localhost:8282/uploadOrders` | URL источника заказов |
 | `UPLOAD_INTERVAL` | нет | `30s` | период опроса источника заказов |
+| `UPLOAD_NOMENCLATURE_URL` | нет | `http://localhost:8282/uploadNomenclature` | URL источника номенклатуры |
+| `UPLOAD_NOMENCLATURE_INTERVAL` | нет | `5m` | период опроса источника номенклатуры |
 | `DB_MAX_OPEN_CONNS` | нет | `25` | размер пула |
 | `DB_MAX_IDLE_CONNS` | нет | `5` | idle-соединения |
 

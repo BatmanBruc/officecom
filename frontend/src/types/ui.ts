@@ -19,3 +19,5 @@ export type IconName =
   | 'check'
   | 'link'
   | 'clock'
+  | 'chevron-down'
+  | 'chevron-up'

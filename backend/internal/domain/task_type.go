@@ -19,6 +19,7 @@ type TaskType struct {
 	ServiceGroups []TaskTypeServiceGroup `gorm:"foreignKey:TaskTypeID" json:"service_groups"`
 	Services      []TaskTypeService      `gorm:"foreignKey:TaskTypeID" json:"services"`
 	Products      []TaskTypeProduct      `gorm:"foreignKey:TaskTypeID" json:"products"`
+	Fields        []TaskTypeField        `gorm:"foreignKey:TaskTypeID" json:"fields"`
 
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
@@ -33,6 +34,58 @@ func (TaskType) TableName() string {
 func (t *TaskType) BeforeCreate(*gorm.DB) error {
 	if t.ID == uuid.Nil {
 		t.ID = uuid.New()
+	}
+	return nil
+}
+
+// TaskTypeField — кастомное поле формы задачи.
+type TaskTypeField struct {
+	ID         uuid.UUID             `gorm:"type:uuid;primaryKey" json:"id"`
+	TaskTypeID uuid.UUID             `gorm:"type:uuid;not null;index" json:"task_type_id"`
+	FieldKey   string                `gorm:"type:text;not null" json:"field_key"`
+	Label      string                `gorm:"type:text;not null" json:"label"`
+	DataType   string                `gorm:"type:text;not null" json:"data_type"`
+	Required   bool                  `gorm:"not null;default:false" json:"required"`
+	SortOrder  int                   `gorm:"not null;default:0" json:"sort_order"`
+	IsActive   bool                  `gorm:"not null;default:true" json:"is_active"`
+	Options    []TaskTypeFieldOption `gorm:"foreignKey:FieldID" json:"options"`
+	CreatedAt  time.Time             `json:"created_at"`
+	UpdatedAt  time.Time             `json:"updated_at"`
+}
+
+// TableName фиксирует имя таблицы.
+func (TaskTypeField) TableName() string {
+	return "task_type_fields"
+}
+
+// BeforeCreate назначает UUID.
+func (f *TaskTypeField) BeforeCreate(*gorm.DB) error {
+	if f.ID == uuid.Nil {
+		f.ID = uuid.New()
+	}
+	return nil
+}
+
+// TaskTypeFieldOption — вариант значения поля задачи.
+type TaskTypeFieldOption struct {
+	ID        uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
+	FieldID   uuid.UUID `gorm:"type:uuid;not null;index" json:"field_id"`
+	Value     string    `gorm:"type:text;not null" json:"value"`
+	Label     string    `gorm:"type:text;not null" json:"label"`
+	SortOrder int       `gorm:"not null;default:0" json:"sort_order"`
+	IsActive  bool      `gorm:"not null;default:true" json:"is_active"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// TableName фиксирует имя таблицы.
+func (TaskTypeFieldOption) TableName() string {
+	return "task_type_field_options"
+}
+
+// BeforeCreate назначает UUID.
+func (o *TaskTypeFieldOption) BeforeCreate(*gorm.DB) error {
+	if o.ID == uuid.Nil {
+		o.ID = uuid.New()
 	}
 	return nil
 }

@@ -22,6 +22,7 @@ import PageHeader from '@/components/ui/PageHeader.vue'
 import type { ClientEquipment, EquipmentItem, EquipmentType, EquipmentTypeField } from '@/types'
 import { apiErrorText } from '@/utils/errors'
 import { printBarcodeLabel } from '@/utils/barcode'
+import { fieldAppliesTo } from '@/utils/equipmentFields'
 import { formatDateTime, formatPersonName } from '@/utils/format'
 
 const route = useRoute()
@@ -32,11 +33,10 @@ const equipment = ref<EquipmentItem | null>(null)
 const type = ref<EquipmentType | null>(null)
 const links = ref<ClientEquipment[]>([])
 const loading = ref(true)
-const error = ref('')
 
 const fields = computed(() =>
   (type.value?.fields ?? [])
-    .filter((field) => field.is_active)
+    .filter((field) => field.is_active && fieldAppliesTo(field, 'equipment'))
     .sort((a, b) => a.sort_order - b.sort_order),
 )
 
@@ -63,7 +63,6 @@ function clientName(link: ClientEquipment): string {
 
 async function load(): Promise<void> {
   loading.value = true
-  error.value = ''
   try {
     const item = await equipmentApi.get(id)
     equipment.value = item
@@ -74,7 +73,7 @@ async function load(): Promise<void> {
     type.value = typeDetails
     links.value = linkPage.items
   } catch (caught) {
-    error.value = apiErrorText(caught, 'Не удалось загрузить оборудование')
+    message.error(apiErrorText(caught, 'Не удалось загрузить оборудование'))
   } finally {
     loading.value = false
   }
@@ -103,7 +102,6 @@ onMounted(load)
   <div>
     <PageHeader
       :title="equipment?.name || 'Оборудование'"
-      :description="type?.name || ''"
       eyebrow="Оборудование"
     >
       <template #actions>
@@ -117,10 +115,6 @@ onMounted(load)
 
     <div v-if="loading" class="rounded-2xl border border-slate-200 bg-white px-5 py-10 text-center text-sm text-slate-500">
       Загрузка…
-    </div>
-
-    <div v-else-if="error" class="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-700">
-      {{ error }}
     </div>
 
     <div v-else-if="equipment" class="grid gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">

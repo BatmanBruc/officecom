@@ -11,7 +11,8 @@ import AppModal from '@/components/ui/AppModal.vue'
 import AppSelect from '@/components/ui/AppSelect.vue'
 import BarcodeField from '@/components/ui/BarcodeField.vue'
 import type { EquipmentFieldOption, EquipmentTypeField, Product, ProductType } from '@/types'
-import { errorText } from '@/utils/errors'
+import { errorText, showErrors } from '@/utils/errors'
+import { fieldAppliesTo } from '@/utils/equipmentFields'
 
 const props = defineProps<{
   product?: Product | null
@@ -25,7 +26,6 @@ const emit = defineEmits<{
 const productTypes = ref<ProductType[]>([])
 const barcodeValid = ref(true)
 const saving = ref(false)
-const error = ref('')
 
 const form = reactive({
   barcode: props.product?.barcode ?? '',
@@ -33,6 +33,8 @@ const form = reactive({
   price: props.product?.price ?? 0,
   manufacturer: props.product?.manufacturer ?? '',
   vendor: props.product?.vendor ?? '',
+  externalId: props.product?.external_id ?? '',
+  externalBarcode: props.product?.external_barcode ?? '',
   productTypeId: props.product?.product_type_id ? String(props.product.product_type_id) : '',
   attributes: { ...(props.product?.attributes ?? {}) } as Record<string, unknown>,
 })
@@ -41,7 +43,7 @@ onMounted(async () => {
   try {
     productTypes.value = await equipmentApi.listTypes()
   } catch (caught) {
-    error.value = errorText(caught, 'Не удалось загрузить типы товаров')
+    message.error(errorText(caught, 'Не удалось загрузить типы товаров'))
   }
 })
 
@@ -50,15 +52,13 @@ const selectedType = computed(
 )
 const fields = computed(() =>
   (selectedType.value?.fields ?? [])
-    .filter((field) => field.is_active)
+    .filter((field) => field.is_active && fieldAppliesTo(field, 'product'))
     .sort((left, right) => left.sort_order - right.sort_order),
 )
 
 function parentField(field: EquipmentTypeField): EquipmentTypeField | null {
   if (!field.depends_on_field_id) return null
-  return (
-    selectedType.value?.fields?.find((item) => item.id === field.depends_on_field_id) ?? null
-  )
+  return fields.value.find((item) => item.id === field.depends_on_field_id) ?? null
 }
 
 function isFieldEnabled(field: EquipmentTypeField, seen = new Set<number>()): boolean {
@@ -88,13 +88,13 @@ function setValue(field: EquipmentTypeField, value: unknown): void {
 }
 
 function allOptions(): EquipmentFieldOption[] {
-  return (selectedType.value?.fields ?? []).flatMap((field) => field.options ?? [])
+  return fields.value.flatMap((field) => field.options ?? [])
 }
 
 function optionsFor(field: EquipmentTypeField): { value: string; label: string }[] {
   const all = allOptions()
   const optionFields = new Map<number, EquipmentTypeField>()
-  for (const item of selectedType.value?.fields ?? []) {
+  for (const item of fields.value) {
     for (const option of item.options ?? []) optionFields.set(option.id, item)
   }
   return (field.options ?? [])
@@ -121,22 +121,22 @@ watch(
 )
 
 async function save(): Promise<void> {
-  error.value = ''
+  const errors: string[] = []
   if (!form.barcode || !barcodeValid.value) {
-    error.value = 'Укажите корректный штрихкод EAN-13'
-    return
+    errors.push('Укажите корректный штрихкод EAN-13')
   }
   if (!form.name.trim()) {
-    error.value = 'Укажите название товара'
-    return
+    errors.push('Укажите название товара')
   }
   if (!form.productTypeId) {
-    error.value = 'Выберите тип товара'
-    return
+    errors.push('Выберите тип товара')
   }
   const price = Number(form.price)
   if (!Number.isFinite(price) || price < 0) {
-    error.value = 'Укажите корректную цену'
+    errors.push('Укажите корректную цену')
+  }
+  if (errors.length) {
+    showErrors(errors)
     return
   }
   saving.value = true
@@ -147,6 +147,8 @@ async function save(): Promise<void> {
       price,
       manufacturer: form.manufacturer.trim(),
       vendor: form.vendor.trim(),
+      external_id: form.externalId.trim(),
+      external_barcode: form.externalBarcode.trim(),
       product_type_id: Number(form.productTypeId),
       attributes: { ...form.attributes },
     }
@@ -156,7 +158,7 @@ async function save(): Promise<void> {
     message.success(props.product ? 'Товар сохранён' : 'Товар добавлен')
     emit('saved', saved)
   } catch (caught) {
-    error.value = errorText(caught, 'Не удалось сохранить товар')
+    message.error(errorText(caught, 'Не удалось сохранить товар'))
   } finally {
     saving.value = false
   }
@@ -166,15 +168,13 @@ async function save(): Promise<void> {
 <template>
   <AppModal
     :title="product ? 'Редактировать товар' : 'Добавить товар'"
-    :description="product ? product.name : 'Заполните данные товара из справочника.'"
     @close="emit('close')"
   >
-    <form class="space-y-4" @submit.prevent="save">
+    <form class="space-y-4" novalidate @submit.prevent="save">
       <BarcodeField
         v-model="form.barcode"
         label="Штрихкод"
         barcode-type="product"
-        hint="13 цифр EAN-13 с префиксом 20; можно сгенерировать"
         required
         @validity="barcodeValid = $event"
       />
@@ -198,7 +198,6 @@ async function save(): Promise<void> {
             label: type.name,
           }))
         "
-        placeholder="Выберите тип"
         required
       />
       <div v-if="selectedType && fields.length" class="grid gap-4 sm:grid-cols-2">
@@ -209,7 +208,6 @@ async function save(): Promise<void> {
             :value="valueOf(field)"
             :options="optionsFor(field)"
             :disabled="!isFieldEnabled(field)"
-            :placeholder="field.allow_custom ? 'Выберите или введите значение' : 'Выберите значение'"
             class="w-full"
             @update:value="(value: string) => setValue(field, value)"
           />
@@ -226,16 +224,12 @@ async function save(): Promise<void> {
             :type="field.data_type === 'date' ? 'date' : field.data_type === 'text' ? 'text' : 'number'"
             @update:model-value="(value) => setValue(field, value)"
           />
-          <p v-if="!isFieldEnabled(field) && parentField(field)" class="mt-1 text-xs text-amber-600">
-            Сначала заполните «{{ parentField(field)?.label }}»
-          </p>
         </div>
       </div>
       <AppInput v-model="form.manufacturer" label="Производитель" />
       <AppInput v-model="form.vendor" label="Вендор" />
-      <p v-if="error" class="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
-        {{ error }}
-      </p>
+      <AppInput v-model="form.externalBarcode" label="Штрихкод 1С" />
+      <AppInput v-model="form.externalId" label="Внешний ID" />
       <div class="flex justify-end gap-2 border-t border-slate-100 pt-4">
         <AppButton variant="secondary" @click="emit('close')">Отмена</AppButton>
         <AppButton type="submit" :loading="saving">Сохранить</AppButton>

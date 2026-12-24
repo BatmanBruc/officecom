@@ -20,10 +20,6 @@ import AppIcon from '@/components/ui/AppIcon.vue'
     <h1 class="mt-2 text-2xl font-semibold tracking-tight text-slate-900">
       Страница не найдена
     </h1>
-    <p class="mt-2 max-w-sm text-sm text-slate-500">
-      Возможно, ссылка устарела или у вас нет доступа к этому разделу.
-    </p>
-
     <AppButton to="/" class="mt-6" variant="secondary">
         <template #icon><AppIcon name="arrow-left" class="size-4" /></template>
       На главную

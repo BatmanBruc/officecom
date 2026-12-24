@@ -19,7 +19,7 @@ func newTaskTypeRepository(db *gorm.DB) *taskTypeRepository {
 
 func (r *taskTypeRepository) Create(ctx context.Context, taskType *domain.TaskType) error {
 	return wrapError("create task type", r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Omit("Equipment", "ServiceGroups", "Services", "Products").Create(taskType).Error; err != nil {
+		if err := tx.Omit("Equipment", "ServiceGroups", "Services", "Products", "Fields").Create(taskType).Error; err != nil {
 			return err
 		}
 		return replaceTaskTypeChildren(tx, taskType)
@@ -28,7 +28,7 @@ func (r *taskTypeRepository) Create(ctx context.Context, taskType *domain.TaskTy
 
 func (r *taskTypeRepository) Update(ctx context.Context, taskType *domain.TaskType) error {
 	return wrapError("update task type", r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Omit("Equipment", "ServiceGroups", "Services", "Products").Save(taskType).Error; err != nil {
+		if err := tx.Omit("Equipment", "ServiceGroups", "Services", "Products", "Fields").Save(taskType).Error; err != nil {
 			return err
 		}
 		if err := tx.Where("task_type_id = ?", taskType.ID).Delete(&domain.TaskTypeEquipment{}).Error; err != nil {
@@ -45,6 +45,25 @@ func (r *taskTypeRepository) Update(ctx context.Context, taskType *domain.TaskTy
 		}
 		return replaceTaskTypeChildren(tx, taskType)
 	}))
+}
+
+func (r *taskTypeRepository) UpdateMeta(ctx context.Context, taskType *domain.TaskType) error {
+	result := r.db.WithContext(ctx).
+		Model(&domain.TaskType{}).
+		Where("id = ?", taskType.ID).
+		Updates(map[string]any{
+			"code":        taskType.Code,
+			"name":        taskType.Name,
+			"description": taskType.Description,
+			"is_active":   taskType.IsActive,
+		})
+	if result.Error != nil {
+		return wrapError("update task type meta", result.Error)
+	}
+	if result.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 func (r *taskTypeRepository) FindByID(ctx context.Context, id uuid.UUID) (*domain.TaskType, error) {
@@ -76,7 +95,59 @@ func (r *taskTypeRepository) taskTypeWithDetails(db *gorm.DB) *gorm.DB {
 		Preload("Services", func(q *gorm.DB) *gorm.DB { return q.Order("sort_order ASC") }).
 		Preload("Services.Service").
 		Preload("Products", func(q *gorm.DB) *gorm.DB { return q.Order("sort_order ASC") }).
-		Preload("Products.ProductType")
+		Preload("Products.ProductType").
+		Preload("Fields", func(q *gorm.DB) *gorm.DB {
+			return q.Order("sort_order ASC, created_at ASC")
+		}).
+		Preload("Fields.Options", func(q *gorm.DB) *gorm.DB {
+			return q.Order("sort_order ASC, created_at ASC")
+		})
+}
+
+func (r *taskTypeRepository) CreateField(ctx context.Context, field *domain.TaskTypeField) error {
+	return wrapError("create task type field", r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		options := field.Options
+		field.Options = nil
+		if err := tx.Create(field).Error; err != nil {
+			return err
+		}
+		for index := range options {
+			options[index].FieldID = field.ID
+			if options[index].ID == uuid.Nil {
+				options[index].ID = uuid.New()
+			}
+			if err := tx.Create(&options[index]).Error; err != nil {
+				return err
+			}
+		}
+		field.Options = options
+		return nil
+	}))
+}
+
+func (r *taskTypeRepository) SetFieldActive(
+	ctx context.Context,
+	taskTypeID, fieldID uuid.UUID,
+	active bool,
+) error {
+	result := r.db.WithContext(ctx).
+		Model(&domain.TaskTypeField{}).
+		Where("id = ? AND task_type_id = ?", fieldID, taskTypeID).
+		Update("is_active", active)
+	if result.Error != nil {
+		return wrapError("set task type field active", result.Error)
+	}
+	if result.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (r *taskTypeRepository) CreateOption(
+	ctx context.Context,
+	option *domain.TaskTypeFieldOption,
+) error {
+	return wrapError("create task type field option", r.db.WithContext(ctx).Create(option).Error)
 }
 
 func replaceTaskTypeChildren(tx *gorm.DB, taskType *domain.TaskType) error {

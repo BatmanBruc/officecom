@@ -15,23 +15,25 @@ const props = withDefaults(
     placeholder?: string
     createLabel?: string
     emptyText?: string
-    hint?: string
     error?: string
     required?: boolean
     disabled?: boolean
     loading?: boolean
     allowClear?: boolean
+    createable?: boolean
     remote?: boolean
     size?: 'small' | 'default' | 'large'
+    listHeight?: number
   }>(),
   {
-    placeholder: 'Начните вводить для поиска',
+    placeholder: '',
     createLabel: 'Добавить',
-    emptyText: 'Введите запрос для поиска',
+    emptyText: 'Нет данных',
     required: false,
     disabled: false,
     loading: false,
     allowClear: true,
+    createable: true,
     remote: false,
     size: 'default',
   },
@@ -85,16 +87,16 @@ const value = computed({
       :filter-option="remote ? false : undefined"
       :status="error ? 'error' : undefined"
       :size="size"
+      :list-height="listHeight"
       class="w-full"
       @search="onSearch"
       @change="onChange"
     >
-      <template v-if="!value" #suffixIcon>
+      <template v-if="createable && !value && !disabled" #suffixIcon>
         <span
           class="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-base font-medium text-slate-500 transition hover:bg-slate-100 hover:text-brand-700"
           role="button"
           tabindex="0"
-          title="Добавить запись"
           aria-label="Добавить запись"
           @mousedown.stop.prevent
           @click.stop.prevent="emit('create')"
@@ -108,7 +110,7 @@ const value = computed({
           {{ searchQuery ? 'Ничего не найдено' : emptyText }}
         </div>
       </template>
-      <template #dropdownRender="{ menuNode }">
+      <template v-if="createable" #dropdownRender="{ menuNode }">
         <component :is="menuNode" />
         <a-divider class="!my-1" />
         <div class="px-2 pb-2 pt-1">
@@ -121,6 +123,5 @@ const value = computed({
     </a-select>
 
     <p v-if="error" class="mt-1.5 text-xs text-red-600">{{ error }}</p>
-    <p v-else-if="hint" class="mt-1.5 text-xs text-slate-500">{{ hint }}</p>
   </div>
 </template>

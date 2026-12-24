@@ -6,7 +6,6 @@ withDefaults(
     label?: string
     placeholder?: string
     rows?: number
-    hint?: string
     error?: string
     maxlength?: number
   }>(),
@@ -34,6 +33,5 @@ const id = useId()
     />
 
     <p v-if="error" class="mt-1.5 text-xs text-red-600">{{ error }}</p>
-    <p v-else-if="hint" class="mt-1.5 text-xs text-slate-500">{{ hint }}</p>
   </div>
 </template>

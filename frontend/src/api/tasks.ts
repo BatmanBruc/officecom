@@ -7,6 +7,23 @@ import type {
   TaskStatus,
 } from '@/types'
 import { http } from './client'
+import {
+  cacheItemKey,
+  cacheKey,
+  withOfflineCache,
+  writeOfflineCache,
+} from './offlineCache'
+
+function rememberTask(task: OrderTask): OrderTask {
+  writeOfflineCache(cacheItemKey('tasks:get', task.id), task)
+  writeOfflineCache(cacheItemKey('tasks:item', task.id), task)
+  return task
+}
+
+async function taskRequest(request: Promise<{ data: OrderTask }>): Promise<OrderTask> {
+  const { data } = await request
+  return rememberTask(data)
+}
 
 export interface TaskListParams {
   page?: number
@@ -21,18 +38,27 @@ export interface TaskListParams {
 
 export const tasksApi = {
   async list(params: TaskListParams = {}): Promise<Paginated<OrderTask>> {
-    const { data } = await http.get<Paginated<OrderTask>>('/tasks', { params })
+    const data = await withOfflineCache(cacheKey('tasks:list', params), async () => {
+      const response = await http.get<Paginated<OrderTask>>('/tasks', { params })
+      return response.data
+    })
+    for (const item of data.items) rememberTask(item)
     return data
   },
 
   async get(id: string): Promise<OrderTask> {
-    const { data } = await http.get<OrderTask>(`/tasks/${id}`)
-    return data
+    return withOfflineCache(
+      cacheItemKey('tasks:get', id),
+      async () => {
+        const { data } = await http.get<OrderTask>(`/tasks/${id}`)
+        return data
+      },
+      [cacheItemKey('tasks:item', id)],
+    )
   },
 
   async create(orderId: string, payload: OrderTaskPayload): Promise<OrderTask> {
-    const { data } = await http.post<OrderTask>(`/orders/${orderId}/tasks`, payload)
-    return data
+    return taskRequest(http.post<OrderTask>(`/orders/${orderId}/tasks`, payload))
   },
 
   async createStandalone(payload: {
@@ -49,24 +75,26 @@ export const tasksApi = {
     }[]
     comment?: string
     due_date?: string | null
+    attributes?: Record<string, unknown>
   }): Promise<OrderTask> {
-    const { data } = await http.post<OrderTask>('/tasks', payload)
-    return data
+    return taskRequest(http.post<OrderTask>('/tasks', payload))
   },
 
   async claim(id: string): Promise<OrderTask> {
-    const { data } = await http.post<OrderTask>(`/tasks/${id}/claim`)
-    return data
+    return taskRequest(http.post<OrderTask>(`/tasks/${id}/claim`))
   },
 
   async scan(id: string, barcode: string): Promise<TaskScanResult> {
     const { data } = await http.post<TaskScanResult>(`/tasks/${id}/scan`, { barcode })
+    rememberTask(data.task)
     return data
   },
 
   async events(id: string): Promise<TaskHistoryItem[]> {
-    const { data } = await http.get<{ items: TaskHistoryItem[] }>(`/tasks/${id}/events`)
-    return data.items
+    return withOfflineCache(cacheKey('tasks:events', id), async () => {
+      const { data } = await http.get<{ items: TaskHistoryItem[] }>(`/tasks/${id}/events`)
+      return data.items
+    })
   },
 
   async update(
@@ -82,10 +110,10 @@ export const tasksApi = {
       refund_final?: boolean
       comment?: string
       due_date?: string | null
+      attributes?: Record<string, unknown>
     },
   ): Promise<OrderTask> {
-    const { data } = await http.patch<OrderTask>(`/tasks/${id}`, payload)
-    return data
+    return taskRequest(http.patch<OrderTask>(`/tasks/${id}`, payload))
   },
 
   async updateComposition(
@@ -95,8 +123,7 @@ export const tasksApi = {
       products?: { task_type_product_id: string; product_id: string }[]
     },
   ): Promise<OrderTask> {
-    const { data } = await http.patch<OrderTask>(`/tasks/${id}/composition`, payload)
-    return data
+    return taskRequest(http.patch<OrderTask>(`/tasks/${id}/composition`, payload))
   },
 
   async remove(id: string): Promise<void> {

@@ -19,19 +19,21 @@ import (
 
 // Dependencies — сервисы, доступные HTTP-слою.
 type Dependencies struct {
-	Auth            *auth.Manager
-	AuthService     handlers.AuthService
-	UserManagement  handlers.UserManagementService
-	Catalog         handlers.CatalogService
-	Orders          handlers.OrderManagementService
-	OrderClaim      handlers.OrderClaimService
-	Products        handlers.ProductService
-	Actions         handlers.ActionService
-	Equipment       handlers.EquipmentService
-	ClientEquipment handlers.ClientEquipmentService
-	Tasks           handlers.TaskManagementService
-	TaskTypes       handlers.TaskTypeManagementService
-	Barcodes        handlers.BarcodeService
+	Auth               *auth.Manager
+	AuthService        handlers.AuthService
+	UserManagement     handlers.UserManagementService
+	Catalog            handlers.CatalogService
+	Orders             handlers.OrderManagementService
+	OrderClaim         handlers.OrderClaimService
+	Products           handlers.ProductService
+	Actions            handlers.ActionService
+	Equipment          handlers.EquipmentService
+	Dictionaries       handlers.DictionaryService
+	CashRegisterModels handlers.CashRegisterModelService
+	ClientEquipment    handlers.ClientEquipmentService
+	Tasks              handlers.TaskManagementService
+	TaskTypes          handlers.TaskTypeManagementService
+	Barcodes           handlers.BarcodeService
 }
 
 // New собирает HTTP-роутер на Gin.
@@ -162,12 +164,21 @@ func New(
 	}
 
 	createEquipmentTypeHandler := gin.HandlerFunc(handlers.NotImplemented)
+	updateEquipmentTypeHandler := gin.HandlerFunc(handlers.NotImplemented)
 	listEquipmentTypesHandler := gin.HandlerFunc(handlers.NotImplemented)
 	getEquipmentTypeHandler := gin.HandlerFunc(handlers.NotImplemented)
 	createEquipmentFieldHandler := gin.HandlerFunc(handlers.NotImplemented)
-	setEquipmentFieldActiveHandler := gin.HandlerFunc(handlers.NotImplemented)
+	updateEquipmentFieldHandler := gin.HandlerFunc(handlers.NotImplemented)
 	createEquipmentOptionHandler := gin.HandlerFunc(handlers.NotImplemented)
 	listEquipmentOptionsHandler := gin.HandlerFunc(handlers.NotImplemented)
+	listCashRegisterModelsHandler := gin.HandlerFunc(handlers.NotImplemented)
+	listDictionariesHandler := gin.HandlerFunc(handlers.NotImplemented)
+	getDictionaryHandler := gin.HandlerFunc(handlers.NotImplemented)
+	createDictionaryHandler := gin.HandlerFunc(handlers.NotImplemented)
+	updateDictionaryHandler := gin.HandlerFunc(handlers.NotImplemented)
+	listDictionaryItemsHandler := gin.HandlerFunc(handlers.NotImplemented)
+	createDictionaryItemHandler := gin.HandlerFunc(handlers.NotImplemented)
+	updateDictionaryItemHandler := gin.HandlerFunc(handlers.NotImplemented)
 	createEquipmentHandler := gin.HandlerFunc(handlers.NotImplemented)
 	listEquipmentHandler := gin.HandlerFunc(handlers.NotImplemented)
 	getEquipmentHandler := gin.HandlerFunc(handlers.NotImplemented)
@@ -180,16 +191,31 @@ func New(
 	if deps.Equipment != nil {
 		itemHandler := handlers.NewEquipmentHandler(deps.Equipment)
 		createEquipmentTypeHandler = itemHandler.CreateType
+		updateEquipmentTypeHandler = itemHandler.UpdateType
 		listEquipmentTypesHandler = itemHandler.ListTypes
 		getEquipmentTypeHandler = itemHandler.GetType
 		createEquipmentFieldHandler = itemHandler.CreateField
-		setEquipmentFieldActiveHandler = itemHandler.SetFieldActive
+		updateEquipmentFieldHandler = itemHandler.UpdateField
 		createEquipmentOptionHandler = itemHandler.CreateOption
 		listEquipmentOptionsHandler = itemHandler.ListOptions
 		createEquipmentHandler = itemHandler.Create
 		listEquipmentHandler = itemHandler.List
 		getEquipmentHandler = itemHandler.Get
 		updateEquipmentHandler = itemHandler.Update
+	}
+	if deps.CashRegisterModels != nil {
+		cashRegisterModelHandler := handlers.NewCashRegisterModelHandler(deps.CashRegisterModels)
+		listCashRegisterModelsHandler = cashRegisterModelHandler.List
+	}
+	if deps.Dictionaries != nil {
+		dictionaryHandler := handlers.NewDictionaryHandler(deps.Dictionaries)
+		listDictionariesHandler = dictionaryHandler.ListKinds
+		getDictionaryHandler = dictionaryHandler.GetKind
+		createDictionaryHandler = dictionaryHandler.CreateKind
+		updateDictionaryHandler = dictionaryHandler.UpdateKind
+		listDictionaryItemsHandler = dictionaryHandler.ListItems
+		createDictionaryItemHandler = dictionaryHandler.CreateItem
+		updateDictionaryItemHandler = dictionaryHandler.UpdateItem
 	}
 	if deps.ClientEquipment != nil {
 		clientEquipmentHandler := handlers.NewClientEquipmentHandler(deps.ClientEquipment)
@@ -234,12 +260,20 @@ func New(
 	getTaskTypeHandler := gin.HandlerFunc(handlers.NotImplemented)
 	createTaskTypeHandler := gin.HandlerFunc(handlers.NotImplemented)
 	updateTaskTypeHandler := gin.HandlerFunc(handlers.NotImplemented)
+	updateTaskTypeMetaHandler := gin.HandlerFunc(handlers.NotImplemented)
+	createTaskTypeFieldHandler := gin.HandlerFunc(handlers.NotImplemented)
+	setTaskTypeFieldActiveHandler := gin.HandlerFunc(handlers.NotImplemented)
+	createTaskTypeFieldOptionHandler := gin.HandlerFunc(handlers.NotImplemented)
 	if deps.TaskTypes != nil {
 		taskTypeHandler := handlers.NewTaskTypeHandler(deps.TaskTypes)
 		listTaskTypesHandler = taskTypeHandler.List
 		getTaskTypeHandler = taskTypeHandler.Get
 		createTaskTypeHandler = taskTypeHandler.Create
 		updateTaskTypeHandler = taskTypeHandler.Update
+		updateTaskTypeMetaHandler = taskTypeHandler.UpdateMeta
+		createTaskTypeFieldHandler = taskTypeHandler.CreateField
+		setTaskTypeFieldActiveHandler = taskTypeHandler.SetFieldActive
+		createTaskTypeFieldOptionHandler = taskTypeHandler.CreateFieldOption
 	}
 	registerHandler := gin.HandlerFunc(handlers.NotImplemented)
 	loginHandler := gin.HandlerFunc(handlers.NotImplemented)
@@ -326,6 +360,35 @@ func New(
 			)
 
 			protected.GET("/equipment-types", listEquipmentTypesHandler)
+			protected.PATCH(
+				"/equipment-types/:typeID",
+				middleware.RequireManager(),
+				updateEquipmentTypeHandler,
+			)
+			protected.GET(
+				"/cash-register-models",
+				middleware.RequireRole(domain.RoleEngineer, domain.RoleManager, domain.RoleAdmin),
+				listCashRegisterModelsHandler,
+			)
+			protected.GET("/dictionaries", listDictionariesHandler)
+			protected.GET("/dictionaries/:dictionaryID", getDictionaryHandler)
+			protected.POST("/dictionaries", middleware.RequireManager(), createDictionaryHandler)
+			protected.PATCH(
+				"/dictionaries/:dictionaryID",
+				middleware.RequireManager(),
+				updateDictionaryHandler,
+			)
+			protected.GET("/dictionaries/:dictionaryID/items", listDictionaryItemsHandler)
+			protected.POST(
+				"/dictionaries/:dictionaryID/items",
+				middleware.RequireManager(),
+				createDictionaryItemHandler,
+			)
+			protected.PATCH(
+				"/dictionaries/:dictionaryID/items/:itemID",
+				middleware.RequireManager(),
+				updateDictionaryItemHandler,
+			)
 			protected.POST("/equipment-types", middleware.RequireManager(), createEquipmentTypeHandler)
 			protected.GET("/equipment-types/:typeID", getEquipmentTypeHandler)
 			protected.POST(
@@ -336,7 +399,7 @@ func New(
 			protected.PATCH(
 				"/equipment-types/:typeID/fields/:fieldID",
 				middleware.RequireManager(),
-				setEquipmentFieldActiveHandler,
+				updateEquipmentFieldHandler,
 			)
 			protected.POST(
 				"/equipment-types/:typeID/fields/:fieldID/options",
@@ -462,6 +525,26 @@ func New(
 				"/task-types/:taskTypeID",
 				middleware.RequireManager(),
 				updateTaskTypeHandler,
+			)
+			protected.PATCH(
+				"/task-types/:taskTypeID/meta",
+				middleware.RequireManager(),
+				updateTaskTypeMetaHandler,
+			)
+			protected.POST(
+				"/task-types/:taskTypeID/fields",
+				middleware.RequireManager(),
+				createTaskTypeFieldHandler,
+			)
+			protected.PATCH(
+				"/task-types/:taskTypeID/fields/:fieldID",
+				middleware.RequireManager(),
+				setTaskTypeFieldActiveHandler,
+			)
+			protected.POST(
+				"/task-types/:taskTypeID/fields/:fieldID/options",
+				middleware.RequireManager(),
+				createTaskTypeFieldOptionHandler,
 			)
 			protected.GET("/notifications", handlers.ListNotifications)
 			protected.GET("/notifications/unread-count", handlers.UnreadNotificationsCount)

@@ -1,4 +1,4 @@
-import type { Paginated, Role, User } from '@/types'
+import type { ClientType, Paginated, Role, User } from '@/types'
 import { http } from './client'
 
 export interface UserListParams {
@@ -16,6 +16,8 @@ export interface CreateUserPayload {
   middle_name: string
   email: string
   phone: string
+  client_type?: ClientType
+  organization_name?: string
   password: string
   role: Exclude<Role, 'admin'>
 }
@@ -26,6 +28,8 @@ export interface UpdateUserPayload {
   middle_name?: string
   email?: string
   phone?: string
+  client_type?: ClientType
+  organization_name?: string
   role?: Exclude<Role, 'client'>
   is_active?: boolean
 }

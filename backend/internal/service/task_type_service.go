@@ -13,6 +13,42 @@ import (
 )
 
 var taskTypeCodePattern = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+var taskTypeFieldKeyPattern = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+
+var taskTypeFieldTypes = map[string]struct{}{
+	"text":                {},
+	"select":              {},
+	"bool":                {},
+	"number":              {},
+	"date":                {},
+	"cash_register_model": {},
+	"phone":               {},
+}
+
+// UpdateTaskTypeMetaInput — изменение названия и параметров типа задачи.
+type UpdateTaskTypeMetaInput struct {
+	Code        string
+	Name        string
+	Description string
+	IsActive    bool
+}
+
+// CreateTaskTypeFieldInput — создание кастомного поля типа задачи.
+type CreateTaskTypeFieldInput struct {
+	FieldKey  string
+	Label     string
+	DataType  string
+	Required  bool
+	SortOrder int
+	Options   []CreateTaskTypeFieldOptionInput
+}
+
+// CreateTaskTypeFieldOptionInput — вариант выбора для поля задачи.
+type CreateTaskTypeFieldOptionInput struct {
+	Value     string
+	Label     string
+	SortOrder int
+}
 
 // TaskTypeManagement — управление шаблонами задач.
 type TaskTypeManagement struct {
@@ -95,6 +131,190 @@ func (s *TaskTypeManagement) Update(
 		return nil, mapRepositoryError(err)
 	}
 	return s.types.FindByID(ctx, id)
+}
+
+// UpdateMeta изменяет только реквизиты типа задачи, не затрагивая его шаблон.
+func (s *TaskTypeManagement) UpdateMeta(
+	ctx context.Context,
+	role domain.Role,
+	id uuid.UUID,
+	input UpdateTaskTypeMetaInput,
+) (*domain.TaskType, error) {
+	if role != domain.RoleManager && role != domain.RoleAdmin {
+		return nil, fmt.Errorf("%w: изменять типы задач может менеджер или администратор", ErrForbidden)
+	}
+	existing, err := s.types.FindByID(ctx, id)
+	if err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	code := strings.ToLower(strings.TrimSpace(input.Code))
+	name := strings.TrimSpace(input.Name)
+	description := strings.TrimSpace(input.Description)
+	if !taskTypeCodePattern.MatchString(code) {
+		return nil, invalid("код типа задачи должен содержать латиницу, цифры и _")
+	}
+	if name == "" || len(name) > 200 {
+		return nil, invalid("название типа задачи обязательно")
+	}
+	existing.Code = code
+	existing.Name = name
+	existing.Description = description
+	existing.IsActive = input.IsActive
+	if err := s.types.UpdateMeta(ctx, existing); err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	return s.types.FindByID(ctx, id)
+}
+
+// CreateField добавляет кастомное поле в тип задачи.
+func (s *TaskTypeManagement) CreateField(
+	ctx context.Context,
+	role domain.Role,
+	taskTypeID uuid.UUID,
+	input CreateTaskTypeFieldInput,
+) (*domain.TaskTypeField, error) {
+	if role != domain.RoleManager && role != domain.RoleAdmin {
+		return nil, fmt.Errorf("%w: изменять типы задач может менеджер или администратор", ErrForbidden)
+	}
+	taskType, err := s.types.FindByID(ctx, taskTypeID)
+	if err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	fieldKey := strings.ToLower(strings.TrimSpace(input.FieldKey))
+	label := strings.TrimSpace(input.Label)
+	dataType := strings.ToLower(strings.TrimSpace(input.DataType))
+	if !taskTypeFieldKeyPattern.MatchString(fieldKey) {
+		return nil, invalid("ключ поля должен содержать латиницу, цифры и _")
+	}
+	if label == "" || len(label) > 200 {
+		return nil, invalid("название поля обязательно")
+	}
+	if _, ok := taskTypeFieldTypes[dataType]; !ok {
+		return nil, invalid("неподдерживаемый тип поля %q", dataType)
+	}
+	for _, field := range taskType.Fields {
+		if field.FieldKey == fieldKey {
+			return nil, invalid("поле с ключом %q уже есть", fieldKey)
+		}
+	}
+	field := &domain.TaskTypeField{
+		ID:         uuid.New(),
+		TaskTypeID: taskTypeID,
+		FieldKey:   fieldKey,
+		Label:      label,
+		DataType:   dataType,
+		Required:   input.Required,
+		SortOrder:  input.SortOrder,
+		IsActive:   true,
+	}
+	if dataType == "select" {
+		seen := make(map[string]struct{}, len(input.Options))
+		for _, optionInput := range input.Options {
+			optionLabel := strings.TrimSpace(optionInput.Label)
+			if optionLabel == "" {
+				optionLabel = strings.TrimSpace(optionInput.Value)
+			}
+			if optionLabel == "" {
+				return nil, invalid("вариант выбора не может быть пустым")
+			}
+			value := strings.TrimSpace(optionInput.Value)
+			if value == "" {
+				value = optionLabel
+			}
+			if _, exists := seen[value]; exists {
+				return nil, invalid("вариант %q указан дважды", optionLabel)
+			}
+			seen[value] = struct{}{}
+			field.Options = append(field.Options, domain.TaskTypeFieldOption{
+				ID:        uuid.New(),
+				FieldID:   field.ID,
+				Value:     value,
+				Label:     optionLabel,
+				SortOrder: optionInput.SortOrder,
+				IsActive:  true,
+			})
+		}
+		if len(field.Options) == 0 {
+			return nil, invalid("для поля выбора добавьте варианты")
+		}
+	}
+	if err := s.types.CreateField(ctx, field); err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	return field, nil
+}
+
+// SetFieldActive включает или отключает кастомное поле.
+func (s *TaskTypeManagement) SetFieldActive(
+	ctx context.Context,
+	role domain.Role,
+	taskTypeID, fieldID uuid.UUID,
+	active bool,
+) error {
+	if role != domain.RoleManager && role != domain.RoleAdmin {
+		return fmt.Errorf("%w: изменять типы задач может менеджер или администратор", ErrForbidden)
+	}
+	if err := s.types.SetFieldActive(ctx, taskTypeID, fieldID, active); err != nil {
+		return mapRepositoryError(err)
+	}
+	return nil
+}
+
+// CreateFieldOption добавляет вариант выбора в существующее поле.
+func (s *TaskTypeManagement) CreateFieldOption(
+	ctx context.Context,
+	role domain.Role,
+	taskTypeID, fieldID uuid.UUID,
+	input CreateTaskTypeFieldOptionInput,
+) (*domain.TaskTypeFieldOption, error) {
+	if role != domain.RoleManager && role != domain.RoleAdmin {
+		return nil, fmt.Errorf("%w: изменять типы задач может менеджер или администратор", ErrForbidden)
+	}
+	taskType, err := s.types.FindByID(ctx, taskTypeID)
+	if err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	var field *domain.TaskTypeField
+	for index := range taskType.Fields {
+		if taskType.Fields[index].ID == fieldID {
+			field = &taskType.Fields[index]
+			break
+		}
+	}
+	if field == nil {
+		return nil, ErrNotFound
+	}
+	if field.DataType != "select" {
+		return nil, invalid("варианты можно добавлять только к полю выбора")
+	}
+	label := strings.TrimSpace(input.Label)
+	if label == "" {
+		label = strings.TrimSpace(input.Value)
+	}
+	if label == "" {
+		return nil, invalid("вариант выбора не может быть пустым")
+	}
+	value := strings.TrimSpace(input.Value)
+	if value == "" {
+		value = label
+	}
+	for _, option := range field.Options {
+		if option.Value == value {
+			return nil, invalid("вариант %q уже есть", label)
+		}
+	}
+	option := &domain.TaskTypeFieldOption{
+		ID:        uuid.New(),
+		FieldID:   fieldID,
+		Value:     value,
+		Label:     label,
+		SortOrder: input.SortOrder,
+		IsActive:  true,
+	}
+	if err := s.types.CreateOption(ctx, option); err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	return option, nil
 }
 
 func (s *TaskTypeManagement) prepare(ctx context.Context, input *domain.TaskType) error {

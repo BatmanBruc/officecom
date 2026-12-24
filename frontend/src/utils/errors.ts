@@ -1,3 +1,4 @@
+import { h } from 'vue'
 import { message } from 'antdv-next'
 
 import { ApiError } from '@/api/client'
@@ -24,4 +25,22 @@ export function apiErrorText(error: unknown, fallback = 'Не удалось в�
 /** Показывает ошибку API тостом. */
 export function showApiError(error: unknown, fallback = 'Не удалось выполнить действие'): void {
   message.error(apiErrorText(error, fallback))
+}
+
+/** Показывает список ошибок одним тостом. */
+export function showErrors(errors: string[]): void {
+  const items = [...new Set(errors.map((text) => text.trim()).filter(Boolean))]
+  if (items.length === 0) return
+  if (items.length === 1) {
+    message.error(items[0])
+    return
+  }
+  message.error({
+    content: h(
+      'div',
+      { style: 'white-space: pre-line' },
+      items.join('\n'),
+    ),
+    duration: 8,
+  })
 }

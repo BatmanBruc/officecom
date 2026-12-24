@@ -1,13 +1,9 @@
 <script setup lang="ts">
 import AppIcon from './AppIcon.vue'
 
-withDefaults(
-  defineProps<{
-    title: string
-    description?: string
-  }>(),
-  { description: '' },
-)
+defineProps<{
+  title: string
+}>()
 </script>
 
 <template>
@@ -21,7 +17,6 @@ withDefaults(
     </div>
 
     <h3 class="text-base font-semibold text-slate-900">{{ title }}</h3>
-    <p v-if="description" class="mt-1 max-w-md text-sm text-slate-500">{{ description }}</p>
 
     <div v-if="$slots.actions" class="mt-5">
       <slot name="actions" />

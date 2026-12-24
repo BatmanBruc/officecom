@@ -50,6 +50,22 @@ func (r *productRepository) FindByBarcode(ctx context.Context, barcode string) (
 	return &product, nil
 }
 
+func (r *productRepository) FindByAnyBarcode(
+	ctx context.Context,
+	barcode string,
+) (*domain.Product, error) {
+	var product domain.Product
+	err := r.db.WithContext(ctx).
+		Preload("ProductType").
+		Where("barcode = ? OR external_barcode = ?", strings.TrimSpace(barcode), strings.TrimSpace(barcode)).
+		First(&product).
+		Error
+	if err != nil {
+		return nil, wrapError("find product by any barcode", err)
+	}
+	return &product, nil
+}
+
 func (r *productRepository) List(
 	ctx context.Context,
 	filter ProductFilter,
@@ -59,8 +75,8 @@ func (r *productRepository) List(
 		if search := strings.TrimSpace(filter.Search); search != "" {
 			pattern := "%" + search + "%"
 			query = query.Where(
-				`(name ILIKE ? OR barcode ILIKE ? OR manufacturer ILIKE ? OR vendor ILIKE ?)`,
-				pattern, pattern, pattern, pattern,
+				`(name ILIKE ? OR barcode ILIKE ? OR external_barcode ILIKE ? OR manufacturer ILIKE ? OR vendor ILIKE ? OR external_id ILIKE ?)`,
+				pattern, pattern, pattern, pattern, pattern, pattern,
 			)
 		}
 		return query

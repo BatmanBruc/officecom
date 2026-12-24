@@ -99,6 +99,8 @@ func NewOrderManagementHandler(orders OrderManagementService) *OrderManagementHa
 type createOrderRequest struct {
 	ClientID        *uuid.UUID                `json:"client_id"`
 	EngineerID      *uuid.UUID                `json:"engineer_id"`
+	Draft           bool                      `json:"draft"`
+	DraftID         *uuid.UUID                `json:"draft_id"`
 	Items           []createOrderItemInput    `json:"items"`
 	Tasks           []createTaskRequest       `json:"tasks"`
 	Products        []createOrderProductInput `json:"products"`
@@ -114,11 +116,12 @@ type createOrderRequest struct {
 }
 
 type orderEquipmentInput struct {
-	Name         string `json:"name"`
-	Model        string `json:"model"`
-	Barcode      string `json:"barcode"`
-	SerialNumber string `json:"serial_number"`
-	Comment      string `json:"comment"`
+	Name         string  `json:"name"`
+	Model        string  `json:"model"`
+	Barcode      string  `json:"barcode"`
+	SerialNumber string  `json:"serial_number"`
+	Comment      string  `json:"comment"`
+	TypeID       *uint64 `json:"type_id"`
 }
 
 type createOrderItemInput struct {
@@ -330,6 +333,7 @@ func (h *OrderManagementHandler) Create(c *gin.Context) {
 			Barcode:      item.Barcode,
 			SerialNumber: item.SerialNumber,
 			Comment:      item.Comment,
+			TypeID:       item.TypeID,
 		})
 	}
 	tasks := make([]service.CreateOrderTaskInput, 0, len(request.Tasks))
@@ -356,6 +360,7 @@ func (h *OrderManagementHandler) Create(c *gin.Context) {
 			ProductSelections: productSelections,
 			Comment:           item.Comment,
 			DueDate:           item.DueDate,
+			Attributes:        item.Attributes,
 		})
 	}
 
@@ -373,6 +378,8 @@ func (h *OrderManagementHandler) Create(c *gin.Context) {
 		ActorRole:       claims.Role,
 		ClientID:        request.ClientID,
 		EngineerID:      request.EngineerID,
+		Draft:           request.Draft,
+		DraftID:         request.DraftID,
 		Items:           items,
 		Tasks:           tasks,
 		Products:        products,
@@ -471,6 +478,7 @@ func (h *OrderManagementHandler) Update(c *gin.Context) {
 				Barcode:      item.Barcode,
 				SerialNumber: item.SerialNumber,
 				Comment:      item.Comment,
+				TypeID:       item.TypeID,
 			})
 		}
 		equipment = &converted

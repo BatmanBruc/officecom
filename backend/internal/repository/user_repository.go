@@ -72,8 +72,8 @@ func (r *userRepository) List(ctx context.Context, filter UserFilter) ([]domain.
 		if search := strings.TrimSpace(filter.Search); search != "" {
 			pattern := "%" + search + "%"
 			query = query.Where(
-				"(last_name ILIKE ? OR first_name ILIKE ? OR middle_name ILIKE ? OR email ILIKE ? OR phone ILIKE ?)",
-				pattern, pattern, pattern, pattern, pattern,
+				"(last_name ILIKE ? OR first_name ILIKE ? OR middle_name ILIKE ? OR organization_name ILIKE ? OR email ILIKE ? OR phone ILIKE ?)",
+				pattern, pattern, pattern, pattern, pattern, pattern,
 			)
 		}
 		return query

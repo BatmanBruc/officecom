@@ -53,6 +53,8 @@ const paths: Record<IconName, string[]> = {
     'M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71',
   ],
   clock: ['M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z', 'M12 6v6l4 2'],
+  'chevron-down': ['M6 9l6 6 6-6'],
+  'chevron-up': ['M18 15l-6-6-6 6'],
 }
 </script>
 

@@ -17,6 +17,7 @@ type Service struct {
 	Name            string    `gorm:"size:200;not null" json:"name"`
 	Description     string    `gorm:"type:text" json:"description"`
 	TechnicalDocURL string    `gorm:"size:500" json:"technical_doc_url"`
+	ExternalID      string    `gorm:"column:external_id;type:text;not null;default:''" json:"external_id"`
 
 	// BasePrice — базовая цена в рублях.
 	BasePrice float64 `gorm:"type:numeric(12,2);not null;default:0" json:"base_price"`

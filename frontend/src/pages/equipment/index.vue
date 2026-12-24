@@ -25,19 +25,23 @@ import AppCheckbox from '@/components/ui/AppCheckbox.vue'
 import AppEmptyState from '@/components/ui/AppEmptyState.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import AppInput from '@/components/ui/AppInput.vue'
+import AppPhoneInput from '@/components/ui/AppPhoneInput.vue'
 import AppModal from '@/components/ui/AppModal.vue'
 import AppSelect from '@/components/ui/AppSelect.vue'
 import EntitySelect, { type EntitySelectOption } from '@/components/ui/EntitySelect.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import type {
   ClientEquipment,
+  ClientType,
   EquipmentFieldOption,
   EquipmentItem,
   EquipmentType,
   EquipmentTypeField,
   User,
 } from '@/types'
-import { apiErrorText, showApiError } from '@/utils/errors'
+import { apiErrorText, showApiError, showErrors } from '@/utils/errors'
+import { fieldAppliesTo } from '@/utils/equipmentFields'
+import { isPhoneComplete } from '@/utils/phone'
 import { formatPersonName } from '@/utils/format'
 
 const types = ref<EquipmentType[]>([])
@@ -52,8 +56,6 @@ const typeFilter = ref('')
 const loading = ref(false)
 const saving = ref(false)
 const barcodeValid = ref(true)
-const error = ref('')
-const formError = ref('')
 const showForm = ref(false)
 const editingId = ref<number | null>(null)
 const linkId = ref<number | null>(null)
@@ -62,13 +64,18 @@ const clientSearchLoading = ref(false)
 const selectedClientOption = ref<EntitySelectOption>()
 const showClientModal = ref(false)
 const clientSaving = ref(false)
-const clientError = ref('')
 const clientForm = reactive({
+  clientType: 'individual' as ClientType,
+  organizationName: '',
   last_name: '',
   first_name: '',
   middle_name: '',
   phone: '',
 })
+const clientTypeOptions = [
+  { value: 'individual', label: 'Физическое лицо' },
+  { value: 'organization', label: 'Организация' },
+]
 
 const form = reactive({
   type_id: '',
@@ -106,12 +113,14 @@ const clientOptions = computed<EntitySelectOption[]>(() => {
 })
 const selectedType = computed(() => types.value.find((item) => String(item.id) === form.type_id) ?? null)
 const fields = computed(() =>
-  (selectedType.value?.fields ?? []).filter((field) => field.is_active).sort((a, b) => a.sort_order - b.sort_order),
+  (selectedType.value?.fields ?? [])
+    .filter((field) => field.is_active && fieldAppliesTo(field, 'equipment'))
+    .sort((a, b) => a.sort_order - b.sort_order),
 )
 
 function parentField(field: EquipmentTypeField): EquipmentTypeField | null {
   if (!field.depends_on_field_id) return null
-  return (selectedType.value?.fields ?? []).find((item) => item.id === field.depends_on_field_id) ?? null
+  return fields.value.find((item) => item.id === field.depends_on_field_id) ?? null
 }
 
 function isFieldEnabled(field: EquipmentTypeField, seen = new Set<number>()): boolean {
@@ -133,7 +142,6 @@ async function loadTypes(): Promise<void> {
 
 async function load(): Promise<void> {
   loading.value = true
-  error.value = ''
   try {
     const data = await equipmentApi.list({
       page: page.value,
@@ -144,7 +152,6 @@ async function load(): Promise<void> {
     items.value = data.items
     total.value = data.total
   } catch (caught) {
-    error.value = apiErrorText(caught, 'Не удалось загрузить оборудование')
     showApiError(caught, 'Не удалось загрузить оборудование')
   } finally {
     loading.value = false
@@ -225,12 +232,24 @@ async function openEditFromQuery(): Promise<void> {
 }
 
 let clientSearchTimer: ReturnType<typeof setTimeout> | undefined
+
+async function loadInitialClients(): Promise<void> {
+  clientSearchLoading.value = true
+  try {
+    const data = await usersApi.list({ role: 'client', limit: 4 })
+    clients.value = data.items
+  } catch {
+    clients.value = []
+  } finally {
+    clientSearchLoading.value = false
+  }
+}
+
 async function searchClients(query: string): Promise<void> {
   if (clientSearchTimer) clearTimeout(clientSearchTimer)
   const value = query.trim()
   if (!value) {
-    clients.value = []
-    clientSearchLoading.value = false
+    await loadInitialClients()
     return
   }
   clientSearchTimer = setTimeout(async () => {
@@ -247,31 +266,41 @@ async function searchClients(query: string): Promise<void> {
 }
 
 function openClientModal(): void {
+  clientForm.clientType = 'individual'
+  clientForm.organizationName = ''
   clientForm.last_name = ''
   clientForm.first_name = ''
   clientForm.middle_name = ''
   clientForm.phone = ''
-  clientError.value = ''
   showClientModal.value = true
 }
 
 async function createClient(): Promise<void> {
-  clientError.value = ''
-  if (!clientForm.last_name.trim() || !clientForm.first_name.trim()) {
-    clientError.value = 'Укажите фамилию и имя'
-    return
+  const errors: string[] = []
+  if (clientForm.clientType === 'individual') {
+    if (!clientForm.last_name.trim()) errors.push('Заполните поле «Фамилия»')
+    if (!clientForm.first_name.trim()) errors.push('Заполните поле «Имя»')
   }
-  if (!clientForm.phone.trim()) {
-    clientError.value = 'Укажите телефон'
+  if (clientForm.clientType === 'organization' && !clientForm.organizationName.trim()) {
+    errors.push('Заполните поле «Название организации»')
+  }
+  if (clientForm.phone.trim() && !isPhoneComplete(clientForm.phone)) {
+    errors.push('Телефон должен содержать 11 цифр в формате +7')
+  }
+  if (errors.length) {
+    showErrors(errors)
     return
   }
   clientSaving.value = true
   try {
     const stamp = Date.now()
     const client = await usersApi.create({
-      last_name: clientForm.last_name.trim(),
-      first_name: clientForm.first_name.trim(),
-      middle_name: clientForm.middle_name.trim(),
+      client_type: clientForm.clientType,
+      organization_name:
+        clientForm.clientType === 'organization' ? clientForm.organizationName.trim() : '',
+      last_name: clientForm.clientType === 'individual' ? clientForm.last_name.trim() : '',
+      first_name: clientForm.clientType === 'individual' ? clientForm.first_name.trim() : '',
+      middle_name: clientForm.clientType === 'individual' ? clientForm.middle_name.trim() : '',
       phone: clientForm.phone.trim(),
       email: `client-${stamp}@officecom.local`,
       password: `Client-${stamp}!`,
@@ -287,7 +316,7 @@ async function createClient(): Promise<void> {
     showClientModal.value = false
     message.success('Клиент создан')
   } catch (caught) {
-    clientError.value = apiErrorText(caught, 'Не удалось создать клиента')
+    message.error(apiErrorText(caught, 'Не удалось создать клиента'))
   } finally {
     clientSaving.value = false
   }
@@ -304,8 +333,8 @@ function openCreate(): void {
   form.client_id = ''
   selectedClientOption.value = undefined
   form.attributes = {}
-  formError.value = ''
   showForm.value = true
+  void loadInitialClients()
 }
 
 async function openEdit(item: EquipmentItem): Promise<void> {
@@ -319,8 +348,8 @@ async function openEdit(item: EquipmentItem): Promise<void> {
   selectedClientOption.value = undefined
   linkId.value = null
   form.attributes = { ...(item.attributes ?? {}) }
-  formError.value = ''
   showForm.value = true
+  void loadInitialClients()
   try {
     const page = await clientEquipmentApi.list({ equipment_id: item.id, limit: 1 })
     const link: ClientEquipment | undefined = page.items[0]
@@ -352,13 +381,13 @@ function setValue(field: EquipmentTypeField, value: unknown): void {
 }
 
 function allOptions(): EquipmentFieldOption[] {
-  return (selectedType.value?.fields ?? []).flatMap((field) => field.options ?? [])
+  return fields.value.flatMap((field) => field.options ?? [])
 }
 
 function optionsFor(field: EquipmentTypeField): { value: string; label: string }[] {
   const all = allOptions()
   const optionFields = new Map<number, EquipmentTypeField>()
-  for (const item of selectedType.value?.fields ?? []) {
+  for (const item of fields.value) {
     for (const option of item.options ?? []) optionFields.set(option.id, item)
   }
 
@@ -377,16 +406,18 @@ function optionsFor(field: EquipmentTypeField): { value: string; label: string }
 }
 
 async function save(): Promise<void> {
+  const errors: string[] = []
   if (!form.type_id) {
-    formError.value = 'Выберите тип оборудования'
-    return
+    errors.push('Выберите тип оборудования')
   }
   if (form.barcode.trim() && !barcodeValid.value) {
-    formError.value = 'Исправьте штрихкод или сгенерируйте новый'
+    errors.push('Исправьте штрихкод или сгенерируйте новый')
+  }
+  if (errors.length) {
+    showErrors(errors)
     return
   }
   saving.value = true
-  formError.value = ''
   try {
     const payload = {
       type_id: Number(form.type_id),
@@ -423,7 +454,7 @@ async function save(): Promise<void> {
     showForm.value = false
     await load()
   } catch (caught) {
-    formError.value = apiErrorText(caught, 'Не удалось сохранить оборудование')
+    message.error(apiErrorText(caught, 'Не удалось сохранить оборудование'))
   } finally {
     saving.value = false
   }
@@ -442,7 +473,7 @@ function attributeSummary(item: EquipmentItem): string {
 
 <template>
   <div>
-    <PageHeader title="Оборудование" description="Единицы оборудования и их характеристики.">
+    <PageHeader title="Оборудование">
       <template #actions>
         <AppButton @click="openCreate">
           <template #icon><AppIcon name="plus" class="size-4" /></template>
@@ -454,7 +485,7 @@ function attributeSummary(item: EquipmentItem): string {
     <div class="space-y-5">
       <AppCard>
         <div class="grid gap-3 p-5 sm:grid-cols-[1fr_220px]">
-          <AppInput v-model="search" type="search" label="Поиск" placeholder="Штрихкод или тип оборудования" @keyup.enter="load" />
+          <AppInput v-model="search" type="search" label="Поиск" @keyup.enter="load" />
           <AppSelect
             v-model="typeFilter"
             label="Тип"
@@ -466,13 +497,12 @@ function attributeSummary(item: EquipmentItem): string {
         </div>
       </AppCard>
 
-      <p v-if="error" class="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-700">{{ error }}</p>
 
       <div v-if="loading" class="rounded-2xl border border-slate-200 bg-white px-5 py-10 text-center text-sm text-slate-500">
         Загрузка…
       </div>
       <div v-else-if="items.length === 0" class="rounded-2xl border border-slate-200 bg-white px-5 py-8">
-        <AppEmptyState title="Оборудование не найдено" description="Добавьте первую единицу оборудования." />
+        <AppEmptyState title="Оборудование не найдено" />
       </div>
       <div v-else class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
         <AppCard
@@ -506,18 +536,20 @@ function attributeSummary(item: EquipmentItem): string {
     <AppModal
       v-if="showForm"
       :title="editingId ? 'Оборудование' : 'Новое оборудование'"
-      description="Заполните доступные поля выбранного типа. Все поля необязательны."
       wide
       @close="showForm = false"
     >
       <div class="space-y-4">
         <div class="grid gap-4 sm:grid-cols-2">
-          <AppSelect v-model="form.type_id" label="Тип оборудования" :options="typeOptions" />
-          <AppInput v-model="form.name" label="Наименование" placeholder="Оставьте пустым для автоматического" />
+          <AppSelect
+            v-model="form.type_id"
+            label="Тип оборудования"
+            :options="typeOptions"
+          />
+          <AppInput v-model="form.name" label="Наименование" />
           <BarcodeField
             v-model="form.barcode"
             :barcode-type="barcodeType"
-            hint="Введите 13 цифр или сгенерируйте новый код"
             @validity="barcodeValid = $event"
           />
           <AppSelect v-model="form.owner_type" label="Владелец" :options="ownerOptions" />
@@ -526,17 +558,15 @@ function attributeSummary(item: EquipmentItem): string {
             v-model="form.sale_price"
             label="Цена продажи, ₽"
             type="number"
-            placeholder="Например, 1500"
           />
           <EntitySelect
             v-if="form.owner_type === 'client'"
             v-model="form.client_id"
             label="Клиент"
             :options="clientOptions"
+            :list-height="144"
             :loading="clientSearchLoading"
             remote
-            placeholder="Начните вводить имя или телефон"
-            empty-text="Введите ФИО или телефон"
             create-label="Добавить клиента"
             @search="searchClients"
             @select="selectedClientOption = $event"
@@ -553,7 +583,6 @@ function attributeSummary(item: EquipmentItem): string {
               :value="valueOf(field)"
               :options="optionsFor(field)"
               :disabled="!isFieldEnabled(field)"
-              :placeholder="field.allow_custom ? 'Выберите или введите значение' : 'Выберите значение'"
               class="w-full"
               @update:value="(value: string) => setValue(field, value)"
             />
@@ -570,14 +599,10 @@ function attributeSummary(item: EquipmentItem): string {
               :type="field.data_type === 'date' ? 'date' : field.data_type === 'text' ? 'text' : 'number'"
               @update:model-value="(value) => setValue(field, value)"
             />
-            <p v-if="!isFieldEnabled(field) && parentField(field)" class="mt-1 text-xs text-amber-600">
-              Сначала заполните «{{ parentField(field)?.label }}»
-            </p>
           </div>
         </div>
 
-        <p v-if="fields.length === 0" class="text-sm text-slate-500">У выбранного типа нет активных полей.</p>
-        <p v-if="formError" class="text-sm text-red-600">{{ formError }}</p>
+        <p v-if="fields.length === 0" class="text-sm text-slate-500">Полей нет.</p>
       </div>
 
       <template #footer>
@@ -589,17 +614,26 @@ function attributeSummary(item: EquipmentItem): string {
     <AppModal
       v-if="showClientModal"
       title="Новый клиент"
-      description="Укажите ФИО и телефон. Клиент сразу будет выбран для оборудования."
       @close="showClientModal = false"
     >
       <div class="space-y-4">
-        <div class="grid gap-4 sm:grid-cols-2">
+        <AppSelect
+          v-model="clientForm.clientType"
+          label="Тип клиента"
+          :options="clientTypeOptions"
+        />
+        <AppInput
+          v-if="clientForm.clientType === 'organization'"
+          v-model="clientForm.organizationName"
+          label="Название организации"
+          required
+        />
+        <div v-else class="grid gap-4 sm:grid-cols-2">
           <AppInput v-model="clientForm.last_name" label="Фамилия" required />
           <AppInput v-model="clientForm.first_name" label="Имя" required />
           <AppInput v-model="clientForm.middle_name" label="Отчество" />
-          <AppInput v-model="clientForm.phone" label="Телефон" type="tel" required />
         </div>
-        <p v-if="clientError" class="text-sm text-red-600">{{ clientError }}</p>
+        <AppPhoneInput v-model="clientForm.phone" label="Телефон" />
       </div>
 
       <template #footer>

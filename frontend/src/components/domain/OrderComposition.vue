@@ -133,7 +133,6 @@ function openEquipment(id?: number): void {
 
     <div v-else class="rounded-2xl border border-dashed border-slate-300 px-5 py-10 text-center">
       <p class="text-sm font-medium text-slate-700">{{ emptyText }}</p>
-      <p class="mt-1 text-xs text-slate-500">Добавьте задачу по картриджу или оборудованию клиента.</p>
     </div>
 
     <div v-if="canAdd" class="flex justify-end">

@@ -5,8 +5,8 @@ definePage({
 })
 
 import { message } from 'antdv-next'
-import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 
 import { ordersApi } from '@/api/orders'
 import { clientEquipmentApi } from '@/api/clientEquipment'
@@ -17,12 +17,16 @@ import { taskTypesApi } from '@/api/taskTypes'
 import { usersApi } from '@/api/users'
 import { useBarcodeContext } from '@/composables/barcodeContext'
 import CartridgeTaskForm from '@/components/domain/CartridgeTaskForm.vue'
+import NewCompanyEquipmentModal from '@/components/domain/NewCompanyEquipmentModal.vue'
 import ServiceOptionsFields from '@/components/domain/ServiceOptionsFields.vue'
 import AppBadge from '@/components/ui/AppBadge.vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import AppInput from '@/components/ui/AppInput.vue'
 import AppModal from '@/components/ui/AppModal.vue'
+import BaseModal from '@/components/ui/BaseModal.vue'
+import AppPhoneInput from '@/components/ui/AppPhoneInput.vue'
+import BarcodeField from '@/components/ui/BarcodeField.vue'
 import EntitySelect, { type EntitySelectOption } from '@/components/ui/EntitySelect.vue'
 import AppSelect from '@/components/ui/AppSelect.vue'
 import AppTextarea from '@/components/ui/AppTextarea.vue'
@@ -30,9 +34,13 @@ import PageHeader from '@/components/ui/PageHeader.vue'
 import { PAYMENT_STATUS_META } from '@/constants/orders'
 import { useAuthStore } from '@/stores/auth'
 import type {
+  ClientType,
+  CreateOrderPayload,
   CreateOrderItemPayload,
   EquipmentItem,
+  EquipmentType,
   FulfillmentType,
+  Order,
   OrderTaskPayload,
   PaymentMethod,
   Product,
@@ -40,8 +48,10 @@ import type {
   TaskType,
   User,
 } from '@/types'
-import { errorText } from '@/utils/errors'
-import { formatPersonName, formatPrice } from '@/utils/format'
+import { errorText, showErrors } from '@/utils/errors'
+import { isPhoneComplete } from '@/utils/phone'
+import { printQrLabel, qrCodeSvg } from '@/utils/barcode'
+import { formatPersonName, formatPrice, shortId } from '@/utils/format'
 
 interface CartItem {
   key: string
@@ -72,7 +82,19 @@ interface SaleDraft {
   quantity: number
 }
 
+interface ManualEquipmentDraft {
+  key: string
+  typeId: string
+  typeName: string
+  name: string
+  model: string
+  barcode: string
+  serialNumber: string
+  comment: string
+}
+
 const auth = useAuthStore()
+const route = useRoute()
 const router = useRouter()
 
 const canManageOrders = computed(
@@ -86,40 +108,74 @@ const engineers = ref<User[]>([])
 const cartItems = ref<CartItem[]>([])
 const taskItems = ref<TaskDraft[]>([])
 const draftProducts = ref<SaleDraft[]>([])
+const manualEquipment = ref<ManualEquipmentDraft[]>([])
 const products = ref<Product[]>([])
 const saleEquipment = ref<EquipmentItem[]>([])
 const showProductModal = ref(false)
 const selectedProductId = ref('')
 const productQuantity = ref(1)
 const productsLoading = ref(false)
-const productError = ref('')
 const showEquipmentModal = ref(false)
+const showNewEquipmentModal = ref(false)
 const selectedEquipmentId = ref('')
 const equipmentSaleLoading = ref(false)
-const equipmentError = ref('')
+const equipmentTypes = ref<EquipmentType[]>([])
+const equipmentTypesLoading = ref(false)
 const loading = ref(false)
+const loadingDraft = ref(false)
 const saving = ref(false)
+const ticketOrderId = ref('')
+const ticketOrderNumber = ref('')
+const ticketSaving = ref(false)
+const showManualEquipmentModal = ref(false)
+const manualEquipmentBarcodeValid = ref(true)
+const manualEquipmentForm = reactive({
+  typeId: '',
+  name: '',
+  model: '',
+  barcode: '',
+  serialNumber: '',
+  comment: '',
+})
+const ticketQrSvg = computed(() =>
+  ticketOrderNumber.value ? qrCodeSvg(ticketOrderNumber.value) : '',
+)
+const manualEquipmentTypeOptions = computed(() =>
+  equipmentTypes.value.map((type) => ({ value: String(type.id), label: type.name })),
+)
+const manualEquipmentBarcodeType = computed<'cartridge' | 'equipment'>(() => {
+  const type = equipmentTypes.value.find(
+    (item) => String(item.id) === manualEquipmentForm.typeId,
+  )
+  return type?.code === 'cartridge' ? 'cartridge' : 'equipment'
+})
 
 const showAddService = ref(false)
 const showTaskTypePicker = ref(false)
 const showTaskForm = ref(false)
 const showClientModal = ref(false)
 const clientSaving = ref(false)
-const clientError = ref('')
 const clientSearchLoading = ref(false)
 const selectedClientOption = ref<EntitySelectOption>()
 const clientForm = reactive({
+  clientType: 'individual' as ClientType,
+  organizationName: '',
   last_name: '',
   first_name: '',
   middle_name: '',
   phone: '',
+  email: '',
 })
+const clientTypeOptions = [
+  { value: 'individual', label: 'Физическое лицо' },
+  { value: 'organization', label: 'Организация' },
+]
 const selectedTaskTypeId = ref('')
 const editingTaskKey = ref('')
 const taskTypes = ref<TaskType[]>([])
 const defaultTaskTypeId = computed(
   () =>
-    taskTypes.value.find((type) => type.code === 'cartridge_work')?.id ??
+    taskTypes.value.find((type) => type.code === 'ordinary')?.id ??
     taskTypes.value[0]?.id ??
     '',
 )
@@ -197,18 +253,14 @@ const saleEquipmentOptions = computed(() =>
     label: `${item.name}${item.barcode ? ` · ${item.barcode}` : ''} · ${formatPrice(item.sale_price)}`,
   })),
 )
-const fulfillmentOptions: { value: FulfillmentType; label: string; hint: string }[] = [
-  { value: 'pickup', label: 'Самовывоз', hint: 'Клиент привезёт оборудование сам' },
-  { value: 'remote', label: 'Удалённо', hint: 'Работа выполняется без выезда' },
-  { value: 'delivery', label: 'Выезд', hint: 'Нужен адрес и выезд инженера' },
+const fulfillmentOptions: { value: FulfillmentType; label: string }[] = [
+  { value: 'pickup', label: 'Самовывоз' },
+  { value: 'remote', label: 'Удалённо' },
+  { value: 'delivery', label: 'Выезд' },
 ]
 
 const fulfillmentSelectOptions = computed(() =>
   fulfillmentOptions.map(({ value, label }) => ({ value, label })),
-)
-const fulfillmentHint = computed(
-  () =>
-    fulfillmentOptions.find((option) => option.value === form.fulfillment)?.hint ?? '',
 )
 
 function taskTitle(task: TaskDraft): string {
@@ -231,7 +283,7 @@ function taskTypeForEquipment(equipmentTypeId?: number): TaskType | undefined {
     if (matched.length > 0) return matched[0]
   }
   return (
-    taskTypes.value.find((type) => type.code === 'cartridge_work') ??
+    taskTypes.value.find((type) => type.code === 'ordinary') ??
     taskTypes.value.find((type) => type.equipment.length > 0) ??
     taskTypes.value[0]
   )
@@ -242,12 +294,14 @@ async function load(): Promise<void> {
   try {
     services.value = await servicesApi.list({ limit: 100 })
     if (canManageOrders.value) {
-      const [engineerPage, types] = await Promise.all([
+      const [engineerPage, types, clientPage] = await Promise.all([
         usersApi.list({ role: 'engineer', limit: 100 }),
         taskTypesApi.list(),
+        usersApi.list({ role: 'client', limit: 4 }),
       ])
       engineers.value = engineerPage.items
       taskTypes.value = types
+      clients.value = clientPage.items
     }
   } catch (e) {
     showError(errorText(e, 'Не удалось загрузить каталог и участников'))
@@ -256,11 +310,173 @@ async function load(): Promise<void> {
   }
 }
 
-onMounted(load)
+function toDateTimeLocal(value?: string | null): string {
+  if (!value) return ''
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return ''
+  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000)
+  return local.toISOString().slice(0, 16)
+}
+
+async function loadDraft(orderId: string): Promise<void> {
+  loadingDraft.value = true
+  try {
+    const order: Order = await ordersApi.get(orderId)
+    if (order.status !== 'new') {
+      await router.replace({ name: 'order-detail', params: { id: order.id } })
+      return
+    }
+
+    ticketOrderId.value = order.id
+    ticketOrderNumber.value = order.number || order.external_id || shortId(order.id)
+    form.clientId = order.client?.id ?? ''
+    selectedClientOption.value = order.client
+      ? {
+          value: order.client.id,
+          label: formatPersonName(order.client),
+          description: order.client.phone ?? '',
+        }
+      : undefined
+    form.contactName = order.contact_name ?? ''
+    form.contactPhone = order.contact_phone ?? ''
+    form.fulfillment = order.fulfillment_type
+    form.address = order.address ?? ''
+    form.comment = order.comment ?? ''
+    form.isAsap = order.is_asap
+    form.dueDate = toDateTimeLocal(order.due_date)
+    form.paymentMethod = order.payment_method
+    form.engineerId = order.engineer_id ?? ''
+
+    cartItems.value = order.items.map((item) => {
+      const catalogService = services.value.find((entry) => entry.id === item.service_id)
+      const service =
+        catalogService ??
+        item.service ??
+        ({
+          id: item.service_id,
+          slug: '',
+          name: item.service_name,
+          description: '',
+          technical_doc_url: item.technical_doc_url ?? '',
+          external_id: '',
+          base_price: item.unit_price ?? 0,
+          without_price: false,
+          currency: 'RUB',
+          is_active: true,
+          sort_order: 0,
+          options: [],
+        } satisfies Service)
+      return {
+        key: `loaded-item-${item.id}`,
+        service,
+        options: Object.fromEntries(
+          (item.options ?? []).map((option) => [option.key, option.value]),
+        ),
+        comment: item.comment ?? '',
+        quantity: item.quantity,
+        unitPrice: item.unit_price ?? 0,
+      }
+    })
+
+    taskItems.value = (order.tasks ?? []).map((task) => {
+      const equipmentIds = task.equipment
+        .map((entry) => entry.client_equipment_id)
+        .filter((id): id is number => typeof id === 'number')
+      const equipmentName = task.equipment
+        .map((entry) => entry.equipment_name || entry.equipment_barcode)
+        .filter(Boolean)
+        .join(', ')
+      const serviceNames = task.services.map((entry) => entry.service_name)
+      const productNames = task.products.map((entry) => entry.product_name)
+      const total =
+        task.services.reduce(
+          (sum, entry) =>
+            sum + (entry.total_price ?? (entry.unit_price ?? 0) * entry.quantity),
+          0,
+        ) +
+        task.products.reduce(
+          (sum, entry) =>
+            sum + (entry.total_price ?? (entry.unit_price ?? 0) * entry.quantity),
+          0,
+        )
+      const payload: OrderTaskPayload = {
+        task_type_id: task.task_type_id ?? '',
+        ...(task.engineer_id ? { engineer_id: task.engineer_id } : {}),
+        equipment_ids: equipmentIds,
+        service_selections: task.services
+          .filter((entry) => Boolean(entry.task_type_service_id))
+          .map((entry) => ({
+            task_type_service_id: entry.task_type_service_id as string,
+            service_id: entry.service_id,
+          })),
+        product_selections: task.products
+          .filter((entry) => Boolean(entry.task_type_product_id))
+          .map((entry) => ({
+            task_type_product_id: entry.task_type_product_id as string,
+            product_id: entry.product_id,
+          })),
+        ...(task.client_comment ? { comment: task.client_comment } : {}),
+        ...(task.due_date ? { due_date: task.due_date } : {}),
+        ...(task.attributes ? { attributes: { ...task.attributes } } : {}),
+      }
+      return {
+        key: `loaded-task-${task.id}`,
+        payload,
+        label: `${task.task_type_name}: ${equipmentName}`,
+        total,
+        equipmentName,
+        equipmentId: equipmentIds[0] ?? 0,
+        serviceNames,
+        productNames,
+      }
+    })
+
+    draftProducts.value = (order.products ?? []).map((product) => ({
+      key: `loaded-product-${product.id}`,
+      name: product.product_name,
+      price: product.unit_price ?? 0,
+      ...(product.product_id ? { productId: product.product_id } : {}),
+      ...(product.equipment_id ? { equipmentId: product.equipment_id } : {}),
+      quantity: product.quantity,
+    }))
+    const taskBarcodes = new Set(
+      (order.tasks ?? []).flatMap((task) =>
+        task.equipment.map((item) => item.equipment_barcode),
+      ),
+    )
+    manualEquipment.value = (order.equipment ?? [])
+      .filter((item) => !taskBarcodes.has(item.barcode))
+      .map((item) => ({
+        key: `loaded-equipment-${item.id}`,
+        typeId: item.type_id ? String(item.type_id) : '',
+        typeName: item.type?.name ?? '',
+        name: item.name,
+        model: item.model,
+        barcode: item.barcode,
+        serialNumber: item.serial_number,
+        comment: item.comment,
+      }))
+  } catch (caught) {
+    showError(errorText(caught, 'Не удалось загрузить заказ'))
+  } finally {
+    await nextTick()
+    loadingDraft.value = false
+  }
+}
+
+onMounted(async () => {
+  await load()
+  const rawDraft = route.query.draft
+  const draftId = Array.isArray(rawDraft) ? rawDraft[0] : rawDraft
+  if (typeof draftId === 'string' && draftId) {
+    await loadDraft(draftId)
+  }
+})
 
 watch(
   () => form.isAsap,
   (value) => {
+    if (loadingDraft.value) return
     if (value) form.dueDate = ''
   },
 )
@@ -268,6 +484,7 @@ watch(
 watch(
   () => form.clientId,
   (value, previous) => {
+    if (loadingDraft.value) return
     if (!previous || value === previous) return
     taskItems.value = []
     draftProducts.value = draftProducts.value.filter((item) => !item.equipmentId)
@@ -281,6 +498,7 @@ watch(
 watch(
   () => form.engineerId,
   (value, previous) => {
+    if (loadingDraft.value) return
     if (value) {
       applyOrderEngineerToTasks()
       return
@@ -390,8 +608,15 @@ async function searchClients(query: string): Promise<void> {
   if (clientSearchTimer) clearTimeout(clientSearchTimer)
   const value = query.trim()
   if (!value) {
-    clients.value = []
-    clientSearchLoading.value = false
+    clientSearchLoading.value = true
+    try {
+      const data = await usersApi.list({ role: 'client', limit: 4 })
+      clients.value = data.items
+    } catch {
+      clients.value = []
+    } finally {
+      clientSearchLoading.value = false
+    }
     return
   }
   clientSearchTimer = setTimeout(async () => {
@@ -418,33 +643,44 @@ function selectClient(option: EntitySelectOption | undefined): void {
 }
 
 function openClientModal(): void {
+  clientForm.clientType = 'individual'
+  clientForm.organizationName = ''
   clientForm.last_name = ''
   clientForm.first_name = ''
   clientForm.middle_name = ''
   clientForm.phone = ''
-  clientError.value = ''
+  clientForm.email = ''
   showClientModal.value = true
 }
 
 async function createClient(): Promise<void> {
-  clientError.value = ''
-  if (!clientForm.last_name.trim() || !clientForm.first_name.trim()) {
-    clientError.value = 'Укажите фамилию и имя'
-    return
+  const errors: string[] = []
+  if (clientForm.clientType === 'individual') {
+    if (!clientForm.last_name.trim()) errors.push('Заполните поле «Фамилия»')
+    if (!clientForm.first_name.trim()) errors.push('Заполните поле «Имя»')
   }
-  if (!clientForm.phone.trim()) {
-    clientError.value = 'Укажите телефон'
+  if (clientForm.clientType === 'organization' && !clientForm.organizationName.trim()) {
+    errors.push('Заполните поле «Название организации»')
+  }
+  if (clientForm.phone.trim() && !isPhoneComplete(clientForm.phone)) {
+    errors.push('Телефон должен содержать 11 цифр в формате +7')
+  }
+  if (errors.length) {
+    showErrors(errors)
     return
   }
   clientSaving.value = true
   try {
     const stamp = Date.now()
     const client = await usersApi.create({
-      last_name: clientForm.last_name.trim(),
-      first_name: clientForm.first_name.trim(),
-      middle_name: clientForm.middle_name.trim(),
+      client_type: clientForm.clientType,
+      organization_name:
+        clientForm.clientType === 'organization' ? clientForm.organizationName.trim() : '',
+      last_name: clientForm.clientType === 'individual' ? clientForm.last_name.trim() : '',
+      first_name: clientForm.clientType === 'individual' ? clientForm.first_name.trim() : '',
+      middle_name: clientForm.clientType === 'individual' ? clientForm.middle_name.trim() : '',
       phone: clientForm.phone.trim(),
-      email: `client-${stamp}@officecom.local`,
+      email: clientForm.email.trim() || `client-${stamp}@officecom.local`,
       password: `Client-${stamp}!`,
       role: 'client',
     })
@@ -458,13 +694,14 @@ async function createClient(): Promise<void> {
     showClientModal.value = false
     message.success('Клиент создан')
   } catch (caught) {
-    clientError.value = errorText(caught, 'Не удалось создать клиента')
+    message.error(errorText(caught, 'Не удалось создать клиента'))
   } finally {
     clientSaving.value = false
   }
 }
 
 function openTaskForm(): void {
+  if (!form.clientId) return
   editingTaskKey.value = ''
   selectedTaskTypeId.value = defaultTaskTypeId.value
   showTaskTypePicker.value = true
@@ -482,6 +719,7 @@ function closeTaskForm(): void {
 }
 
 function continueTaskForm(): void {
+  if (!form.clientId) return
   if (!selectedTaskTypeId.value) {
     showError('Выберите тип задачи')
     return
@@ -569,13 +807,12 @@ async function addProductToOrderDraft(code: string): Promise<void> {
 
 async function loadProductsCatalog(): Promise<void> {
   productsLoading.value = true
-  productError.value = ''
   try {
     const page = await productsApi.list({ limit: 100 })
     products.value = page.items
   } catch (caught) {
     products.value = []
-    productError.value = errorText(caught, 'Не удалось загрузить товары')
+    message.error(errorText(caught, 'Не удалось загрузить товары'))
   } finally {
     productsLoading.value = false
   }
@@ -585,7 +822,6 @@ function openProductModal(): void {
   if (!canManageOrders.value) return
   selectedProductId.value = ''
   productQuantity.value = 1
-  productError.value = ''
   showProductModal.value = true
   if (products.value.length === 0) void loadProductsCatalog()
 }
@@ -593,7 +829,7 @@ function openProductModal(): void {
 function addSelectedProduct(): void {
   const product = products.value.find((item) => item.id === selectedProductId.value)
   if (!product) {
-    productError.value = 'Выберите товар'
+    message.error('Выберите товар')
     return
   }
   addDraftProduct({
@@ -607,7 +843,6 @@ function addSelectedProduct(): void {
 
 async function loadSaleEquipment(): Promise<void> {
   equipmentSaleLoading.value = true
-  equipmentError.value = ''
   try {
     const page = await equipmentApi.list({ limit: 100 })
     saleEquipment.value = page.items.filter(
@@ -615,7 +850,7 @@ async function loadSaleEquipment(): Promise<void> {
     )
   } catch (caught) {
     saleEquipment.value = []
-    equipmentError.value = errorText(caught, 'Не удалось загрузить оборудование')
+    message.error(errorText(caught, 'Не удалось загрузить оборудование'))
   } finally {
     equipmentSaleLoading.value = false
   }
@@ -624,7 +859,6 @@ async function loadSaleEquipment(): Promise<void> {
 function openEquipmentModal(): void {
   if (!canManageOrders.value) return
   selectedEquipmentId.value = ''
-  equipmentError.value = ''
   showEquipmentModal.value = true
   void loadSaleEquipment()
 }
@@ -634,7 +868,7 @@ function addSelectedEquipment(): void {
     (item) => String(item.id) === selectedEquipmentId.value,
   )
   if (!equipment) {
-    equipmentError.value = 'Выберите оборудование'
+    message.error('Выберите оборудование')
     return
   }
   addDraftProduct({
@@ -643,6 +877,13 @@ function addSelectedEquipment(): void {
     equipmentId: equipment.id,
   })
   showEquipmentModal.value = false
+}
+
+function onCompanyEquipmentCreated(equipment: EquipmentItem): void {
+  saleEquipment.value = [...saleEquipment.value, equipment]
+  selectedEquipmentId.value = String(equipment.id)
+  showNewEquipmentModal.value = false
+  addSelectedEquipment()
 }
 
 function addDraftProduct(input: {
@@ -702,6 +943,74 @@ async function addCompanyEquipmentToDraft(code: string): Promise<void> {
 
 function removeDraftProduct(key: string): void {
   draftProducts.value = draftProducts.value.filter((item) => item.key !== key)
+}
+
+async function loadEquipmentTypes(): Promise<void> {
+  if (equipmentTypes.value.length > 0) return
+  equipmentTypesLoading.value = true
+  try {
+    equipmentTypes.value = await equipmentApi.listTypes()
+  } catch (caught) {
+    message.error(errorText(caught, 'Не удалось загрузить типы оборудования'))
+  } finally {
+    equipmentTypesLoading.value = false
+  }
+}
+
+function openManualEquipmentModal(): void {
+  manualEquipmentForm.typeId = ''
+  manualEquipmentForm.name = ''
+  manualEquipmentForm.model = ''
+  manualEquipmentForm.barcode = ''
+  manualEquipmentForm.serialNumber = ''
+  manualEquipmentForm.comment = ''
+  manualEquipmentBarcodeValid.value = true
+  showManualEquipmentModal.value = true
+  void loadEquipmentTypes()
+}
+
+function saveManualEquipment(): void {
+  const name = manualEquipmentForm.name.trim()
+  const barcode = manualEquipmentForm.barcode.trim()
+  const errors: string[] = []
+  if (!manualEquipmentForm.typeId) {
+    errors.push('Выберите тип оборудования')
+  }
+  if (!name) {
+    errors.push('Укажите название оборудования')
+  }
+  if (!barcode) {
+    errors.push('Укажите штрихкод оборудования')
+  } else if (!manualEquipmentBarcodeValid.value) {
+    errors.push('Введите корректный штрихкод EAN-13')
+  }
+  if (
+    manualEquipment.value.some((item) => item.barcode.trim() === barcode)
+  ) {
+    errors.push('Оборудование с таким штрихкодом уже добавлено')
+  }
+  if (errors.length) {
+    showErrors(errors)
+    return
+  }
+  manualEquipment.value.push({
+    key: `equipment-${Date.now()}-${manualEquipment.value.length}`,
+    typeId: manualEquipmentForm.typeId,
+    typeName:
+      equipmentTypes.value.find(
+        (type) => String(type.id) === manualEquipmentForm.typeId,
+      )?.name ?? '',
+    name,
+    model: manualEquipmentForm.model.trim(),
+    barcode,
+    serialNumber: manualEquipmentForm.serialNumber.trim(),
+    comment: manualEquipmentForm.comment.trim(),
+  })
+  showManualEquipmentModal.value = false
+}
+
+function removeManualEquipment(key: string): void {
+  manualEquipment.value = manualEquipment.value.filter((item) => item.key !== key)
 }
 
 useBarcodeContext({
@@ -820,19 +1129,16 @@ useBarcodeContext({
   },
 })
 
-function showError(text: string): void {
-  message.error(text)
-}
-
-async function submit(): Promise<void> {
-  if (
-    cartItems.value.length === 0 &&
-    taskItems.value.length === 0 &&
-    draftProducts.value.length === 0
-  ) {
-    showError('Добавьте услугу, задачу или товар')
+async function generateTicket(): Promise<void> {
+  if (!canManageOrders.value) {
+    showError('Талон может сгенерировать менеджер или администратор')
     return
   }
+  if (!form.clientId) {
+    showError('Сначала выберите клиента')
+    return
+  }
+  if (ticketOrderId.value || ticketSaving.value) return
   if (cartItems.value.length > 0 && taskItems.value.length > 0) {
     showError('Нельзя одновременно добавлять услуги и задачи')
     return
@@ -841,7 +1147,35 @@ async function submit(): Promise<void> {
     showError('Для выезда нужен адрес')
     return
   }
+  ticketSaving.value = true
+  try {
+    const order = await ordersApi.create({
+      ...buildOrderPayload(),
+      draft: true,
+    })
+    ticketOrderId.value = order.id
+    ticketOrderNumber.value = order.number || order.external_id || shortId(order.id)
+    await router.replace({ query: { ...route.query, draft: order.id } })
+    message.success('Талон сгенерирован')
+  } catch (caught) {
+    showError(errorText(caught, 'Не удалось сгенерировать талон'))
+  } finally {
+    ticketSaving.value = false
+  }
+}
 
+function printTicketQr(): void {
+  if (!ticketOrderNumber.value) return
+  if (!printQrLabel(ticketOrderNumber.value, `Заказ № ${ticketOrderNumber.value}`)) {
+    message.error('Разрешите всплывающие окна для печати QR-кода')
+  }
+}
+
+function showError(text: string): void {
+  message.error(text)
+}
+
+function buildOrderPayload(): CreateOrderPayload {
   const items: CreateOrderItemPayload[] = cartItems.value.map((item) => ({
     service_id: item.service.id,
     ...(item.comment ? { comment: item.comment } : {}),
@@ -849,36 +1183,75 @@ async function submit(): Promise<void> {
     quantity: item.quantity,
   }))
   const tasks = taskItems.value.map((item) => item.payload)
-  const useTasks = tasks.length > 0
-  const orderItems = useTasks
+  const orderItems = tasks.length > 0
     ? { tasks }
     : cartItems.value.length > 0
       ? { items }
       : {}
+  return {
+    ...orderItems,
+    ...(draftProducts.value.length
+      ? {
+          products: draftProducts.value.map((item) => ({
+            ...(item.productId ? { product_id: item.productId } : {}),
+            ...(item.equipmentId ? { equipment_id: item.equipmentId } : {}),
+            quantity: item.quantity,
+          })),
+        }
+      : {}),
+    ...(manualEquipment.value.length
+      ? {
+          equipment: manualEquipment.value.map((item) => ({
+            name: item.name,
+            model: item.model,
+            barcode: item.barcode,
+            serial_number: item.serialNumber,
+            comment: item.comment,
+            ...(item.typeId ? { type_id: Number(item.typeId) } : {}),
+          })),
+        }
+      : {}),
+    ...(canManageOrders.value && form.clientId ? { client_id: form.clientId } : {}),
+    ...(canManageOrders.value && form.engineerId ? { engineer_id: form.engineerId } : {}),
+    contact_name: form.contactName.trim(),
+    contact_phone: form.contactPhone.trim(),
+    fulfillment_type: form.fulfillment,
+    address: isDelivery.value ? form.address.trim() : '',
+    comment: form.comment.trim(),
+    is_asap: form.isAsap,
+    due_date: form.dueDate ? new Date(form.dueDate).toISOString() : null,
+    payment_method: form.paymentMethod,
+  }
+}
+
+async function submit(): Promise<void> {
+  const errors: string[] = []
+  if (
+    cartItems.value.length === 0 &&
+    taskItems.value.length === 0 &&
+    draftProducts.value.length === 0
+  ) {
+    errors.push('Добавьте услугу, задачу или товар')
+  }
+  if (cartItems.value.length > 0 && taskItems.value.length > 0) {
+    errors.push('Нельзя одновременно добавлять услуги и задачи')
+  }
+  if (isDelivery.value && !form.address.trim()) {
+    errors.push('Для выезда нужен адрес')
+  }
+  if (form.contactPhone.trim() && !isPhoneComplete(form.contactPhone)) {
+    errors.push('Телефон должен содержать 11 цифр в формате +7')
+  }
+  if (errors.length) {
+    showErrors(errors)
+    return
+  }
 
   saving.value = true
   try {
     const order = await ordersApi.create({
-      ...orderItems,
-      ...(draftProducts.value.length
-        ? {
-            products: draftProducts.value.map((item) => ({
-              ...(item.productId ? { product_id: item.productId } : {}),
-              ...(item.equipmentId ? { equipment_id: item.equipmentId } : {}),
-              quantity: item.quantity,
-            })),
-          }
-        : {}),
-      ...(canManageOrders.value && form.clientId ? { client_id: form.clientId } : {}),
-      ...(canManageOrders.value && form.engineerId ? { engineer_id: form.engineerId } : {}),
-      contact_name: form.contactName.trim(),
-      contact_phone: form.contactPhone.trim(),
-      fulfillment_type: form.fulfillment,
-      address: isDelivery.value ? form.address.trim() : '',
-      comment: form.comment.trim(),
-      is_asap: form.isAsap,
-      due_date: form.dueDate ? new Date(form.dueDate).toISOString() : null,
-      payment_method: form.paymentMethod,
+      ...buildOrderPayload(),
+      ...(ticketOrderId.value ? { draft_id: ticketOrderId.value } : {}),
     })
     await router.push({ name: 'order-detail', params: { id: order.id } })
   } catch (e) {
@@ -893,9 +1266,17 @@ async function submit(): Promise<void> {
   <div class="space-y-6">
     <PageHeader
       title="Новый заказ"
-      description="Выберите клиента, добавьте задачи, услуги или товары и оформите заказ."
     >
       <template #actions>
+        <AppButton
+          v-if="canManageOrders && !ticketOrderId"
+          variant="secondary"
+          :loading="ticketSaving"
+          :disabled="!form.clientId"
+          @click="generateTicket"
+        >
+          Сгенерировать талон
+        </AppButton>
         <a-button @click="router.push('/orders')">
           <template #icon><AppIcon name="arrow-left" class="size-4" /></template>
           К списку
@@ -903,13 +1284,33 @@ async function submit(): Promise<void> {
       </template>
     </PageHeader>
 
+    <div
+      v-if="ticketOrderId"
+      class="flex flex-wrap items-center gap-4 rounded-2xl border border-slate-200 bg-white p-5"
+    >
+      <div
+        class="w-28 shrink-0 [&_svg]:block [&_svg]:h-full [&_svg]:w-full"
+        v-html="ticketQrSvg"
+      ></div>
+      <div class="min-w-0 flex-1">
+        <p class="text-xs uppercase tracking-wide text-slate-400">Номер заказа</p>
+        <p class="mt-0.5 font-mono text-2xl font-semibold text-slate-900">
+          {{ ticketOrderNumber }}
+        </p>
+        <AppButton class="mt-3" variant="secondary" @click="printTicketQr">
+          <template #icon><AppIcon name="printer" class="size-4" /></template>
+          Печать QR
+        </AppButton>
+      </div>
+    </div>
+
     <a-form layout="vertical" @submit.prevent="submit">
       <div class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-card">
         <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 p-5">
           <div>
             <h2 class="text-sm font-semibold text-slate-900">Заказ</h2>
           </div>
-          <AppBadge tone="info">Черновик</AppBadge>
+          <AppBadge tone="info">{{ ticketOrderId ? 'Новый' : 'Черновик' }}</AppBadge>
         </div>
 
         <div class="grid lg:grid-cols-[minmax(230px,0.85fr)_1.55fr]">
@@ -922,10 +1323,9 @@ async function submit(): Promise<void> {
                   v-model="form.clientId"
                   label=""
                   :options="clientOptions"
+                  :list-height="144"
                   :loading="clientSearchLoading"
                   remote
-                  placeholder="Начните вводить имя или телефон"
-                  empty-text="Введите ФИО или телефон"
                   create-label="Добавить клиента"
                   @search="searchClients"
                   @select="selectClient"
@@ -944,19 +1344,14 @@ async function submit(): Promise<void> {
                   size="middle"
                   class="w-full"
                 />
-                <p class="mt-1.5 text-xs text-slate-500">
-                  Выбранный инженер будет назначен на все задачи заказа.
-                </p>
               </section>
 
               <section>
                 <h2 class="mb-2 text-sm font-semibold text-slate-900">Контактные данные</h2>
                 <div class="space-y-4">
                   <AppInput v-model="form.contactName" placeholder="Контактное лицо" size="middle" />
-                  <AppInput
+                  <AppPhoneInput
                     v-model="form.contactPhone"
-                    type="tel"
-                    placeholder="+7 900 000-00-00"
                     size="middle"
                   />
                 </div>
@@ -978,7 +1373,6 @@ async function submit(): Promise<void> {
                       size="middle"
                     />
                   </div>
-                  <p v-if="fulfillmentHint" class="mt-2 text-xs text-slate-400">{{ fulfillmentHint }}</p>
                 </div>
               </section>
 
@@ -988,13 +1382,9 @@ async function submit(): Promise<void> {
                     v-model="form.comment"
                     label="Комментарий к заказу"
                     :rows="2"
-                    placeholder="Опишите проблему или пожелания"
                   />
                   <div>
-                    <a-checkbox v-model:checked="form.isAsap">Как можно скорее</a-checkbox>
-                    <p class="mt-1 pl-6 text-xs text-slate-500">
-                      Заказ будет помечен как срочный
-                    </p>
+                  <a-checkbox v-model:checked="form.isAsap">Как можно скорее</a-checkbox>
                   </div>
                   <div v-if="!form.isAsap">
                     <label class="mb-1.5 block text-sm font-medium text-slate-900">
@@ -1028,12 +1418,6 @@ async function submit(): Promise<void> {
                   Оформить заказ
                 </AppButton>
               </div>
-              <p
-                v-if="cartItems.length === 0 && taskItems.length === 0 && draftProducts.length === 0"
-                class="mt-2 text-center text-xs text-slate-400"
-              >
-                {{ canManageOrders ? 'Добавьте задачу, услугу или товар' : 'Добавьте хотя бы одну услугу' }}
-              </p>
             </div>
           </div>
 
@@ -1045,6 +1429,7 @@ async function submit(): Promise<void> {
                   v-if="canManageOrders"
                   size="sm"
                   variant="secondary"
+                  :disabled="!form.clientId"
                   @click="openTaskForm"
                 >
                   <template #icon><AppIcon name="plus" class="size-4" /></template>
@@ -1206,23 +1591,97 @@ async function submit(): Promise<void> {
                   </div>
                 </div>
               </div>
-              <p v-else class="mt-2 text-sm text-slate-400">
-                {{
-                  canManageOrders
-                    ? 'Добавьте товар или оборудование сканированием штрихкода либо кнопкой'
-                    : 'Товаров нет'
-                }}
-              </p>
+              <p v-else class="mt-2 text-sm text-slate-400">Товаров нет</p>
+            </section>
+
+            <section v-if="canManageOrders || manualEquipment.length">
+              <div class="flex items-center justify-between gap-3">
+                <h2 class="text-sm font-semibold text-slate-900">Оборудование вне задач</h2>
+                <AppButton
+                  v-if="canManageOrders"
+                  size="sm"
+                  variant="secondary"
+                  @click="openManualEquipmentModal"
+                >
+                  <template #icon><AppIcon name="plus" class="size-4" /></template>
+                  Добавить
+                </AppButton>
+              </div>
+              <div v-if="manualEquipment.length" class="mt-2 space-y-2">
+                <div
+                  v-for="item in manualEquipment"
+                  :key="item.key"
+                  class="flex items-start justify-between gap-3 rounded-xl border border-slate-200 p-3"
+                >
+                  <div class="min-w-0">
+                    <p class="text-sm font-medium text-slate-900">{{ item.name }}</p>
+                    <p v-if="item.typeName" class="mt-0.5 text-xs text-slate-500">
+                      Тип: {{ item.typeName }}
+                    </p>
+                    <p v-if="item.model" class="mt-0.5 text-xs text-slate-500">
+                      Модель: {{ item.model }}
+                    </p>
+                    <p v-if="item.serialNumber" class="mt-0.5 text-xs text-slate-500">
+                      Серийный номер: {{ item.serialNumber }}
+                    </p>
+                    <p class="mt-0.5 font-mono text-xs text-slate-400">{{ item.barcode }}</p>
+                    <p v-if="item.comment" class="mt-1 text-xs text-slate-600">
+                      {{ item.comment }}
+                    </p>
+                  </div>
+                  <a-button
+                    type="text"
+                    danger
+                    shape="circle"
+                    size="small"
+                    aria-label="Удалить оборудование"
+                    @click="removeManualEquipment(item.key)"
+                  >
+                    <template #icon><AppIcon name="close" class="size-4" /></template>
+                  </a-button>
+                </div>
+              </div>
+              <p v-else class="mt-2 text-sm text-slate-400">Оборудования вне задач нет</p>
             </section>
           </div>
         </div>
       </div>
 
     </a-form>
+
+    <AppModal
+      v-if="showManualEquipmentModal"
+      title="Оборудование вне задач"
+      @close="showManualEquipmentModal = false"
+    >
+      <div class="space-y-4">
+        <AppSelect
+          v-model="manualEquipmentForm.typeId"
+          label="Тип оборудования"
+          :options="manualEquipmentTypeOptions"
+          :disabled="equipmentTypesLoading"
+          required
+        />
+        <AppInput v-model="manualEquipmentForm.name" label="Название" required />
+        <BarcodeField
+          v-model="manualEquipmentForm.barcode"
+          label="Штрихкод"
+          :barcode-type="manualEquipmentBarcodeType"
+          required
+          @validity="manualEquipmentBarcodeValid = $event"
+        />
+      </div>
+      <template #footer>
+        <AppButton variant="secondary" @click="showManualEquipmentModal = false">
+          Отмена
+        </AppButton>
+        <AppButton @click="saveManualEquipment">Добавить</AppButton>
+      </template>
+    </AppModal>
+
     <AppModal
       v-if="showAddService"
       title="Добавить услугу"
-      description="Выберите услугу, значения опций и количество."
       @close="showAddService = false"
     >
       <div v-if="loading" class="py-6 text-center text-sm text-slate-500">Загрузка…</div>
@@ -1269,7 +1728,6 @@ async function submit(): Promise<void> {
           v-model="serviceComment"
           label="Комментарий к услуге"
           :rows="2"
-          placeholder="Общий комментарий клиента к этой услуге"
         />
 
         <p v-if="addError" class="hidden">{{ addError }}</p>
@@ -1284,7 +1742,6 @@ async function submit(): Promise<void> {
     <AppModal
       v-if="showTaskTypePicker"
       title="Выберите тип задачи"
-      description="Сначала выберите шаблон, затем заполните параметры задачи."
       @close="showTaskTypePicker = false"
     >
       <div class="space-y-4">
@@ -1304,18 +1761,16 @@ async function submit(): Promise<void> {
       </div>
     </AppModal>
 
-    <a-modal
-      :open="showTaskForm"
+    <BaseModal
+      v-if="showTaskForm"
       :title="editingTaskKey ? 'Изменить задачу' : (selectedTaskType?.name || 'Задача')"
       width="760px"
-      :footer="null"
-      centered
-      destroy-on-close
       :mask-closable="false"
-      @cancel="closeTaskForm"
+      @close="closeTaskForm"
     >
       <CartridgeTaskForm
         :client-id="form.clientId"
+        :client-phone="form.contactPhone"
         :task-type-id="selectedTaskTypeId"
         :initial-task="editingTask?.payload"
         :engineers="engineers"
@@ -1323,7 +1778,7 @@ async function submit(): Promise<void> {
         @saved="addTask"
         @cancel="closeTaskForm"
       />
-    </a-modal>
+    </BaseModal>
 
     <a-modal
       :open="showClientModal"
@@ -1334,7 +1789,17 @@ async function submit(): Promise<void> {
       @cancel="showClientModal = false"
     >
       <a-form layout="vertical">
-        <a-row :gutter="12">
+        <a-form-item label="Тип клиента">
+          <a-select v-model:value="clientForm.clientType" :options="clientTypeOptions" />
+        </a-form-item>
+        <a-form-item
+          v-if="clientForm.clientType === 'organization'"
+          label="Название организации"
+          required
+        >
+          <a-input v-model:value="clientForm.organizationName" />
+        </a-form-item>
+        <a-row v-else :gutter="12">
           <a-col :xs="24" :sm="12">
             <a-form-item label="Фамилия" required>
               <a-input v-model:value="clientForm.last_name" />
@@ -1350,13 +1815,13 @@ async function submit(): Promise<void> {
               <a-input v-model:value="clientForm.middle_name" />
             </a-form-item>
           </a-col>
-          <a-col :xs="24" :sm="12">
-            <a-form-item label="Телефон" required>
-              <a-input v-model:value="clientForm.phone" type="tel" />
-            </a-form-item>
-          </a-col>
         </a-row>
-        <p v-if="clientError" class="text-sm text-red-600">{{ clientError }}</p>
+        <a-form-item label="Телефон">
+          <AppPhoneInput v-model="clientForm.phone" />
+        </a-form-item>
+        <a-form-item label="Email">
+          <a-input v-model:value="clientForm.email" type="email" />
+        </a-form-item>
         <a-space class="flex justify-end">
           <a-button @click="showClientModal = false">Отмена</a-button>
           <a-button type="primary" :loading="clientSaving" @click="createClient">
@@ -1369,7 +1834,6 @@ async function submit(): Promise<void> {
     <AppModal
       v-if="showProductModal"
       title="Добавить товар"
-      description="Выберите товар из каталога и укажите количество."
       @close="showProductModal = false"
     >
       <div v-if="productsLoading" class="py-6 text-center text-sm text-slate-500">Загрузка…</div>
@@ -1393,7 +1857,6 @@ async function submit(): Promise<void> {
           <a-input-number v-model:value="productQuantity" :min="1" :max="1000" class="w-full" />
         </a-form-item>
       </a-form>
-      <p v-if="productError" class="mt-3 text-sm text-red-600">{{ productError }}</p>
 
       <template #footer>
         <AppButton variant="secondary" @click="showProductModal = false">Отмена</AppButton>
@@ -1409,30 +1872,18 @@ async function submit(): Promise<void> {
     <AppModal
       v-if="showEquipmentModal"
       title="Добавить оборудование"
-      description="Выберите оборудование компании с ценой продажи."
       @close="showEquipmentModal = false"
     >
-      <div v-if="equipmentSaleLoading" class="py-6 text-center text-sm text-slate-500">
-        Загрузка…
-      </div>
-      <div
-        v-else-if="saleEquipment.length === 0"
-        class="rounded-xl border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500"
-      >
-        Нет оборудования компании с указанной ценой продажи.
-      </div>
-      <a-form v-else layout="vertical">
-        <a-form-item label="Оборудование">
-          <a-select
-            v-model:value="selectedEquipmentId"
-            :options="saleEquipmentOptions"
-            placeholder="Выберите оборудование"
-            show-search
-            option-filter-prop="label"
-          />
-        </a-form-item>
-      </a-form>
-      <p v-if="equipmentError" class="mt-3 text-sm text-red-600">{{ equipmentError }}</p>
+      <EntitySelect
+        v-model="selectedEquipmentId"
+        label="Оборудование"
+        :options="saleEquipmentOptions"
+        :loading="equipmentSaleLoading"
+        :disabled="equipmentSaleLoading"
+        placeholder="Выберите оборудование"
+        create-label="Создать оборудование"
+        @create="showNewEquipmentModal = true"
+      />
 
       <template #footer>
         <AppButton variant="secondary" @click="showEquipmentModal = false">Отмена</AppButton>
@@ -1444,5 +1895,11 @@ async function submit(): Promise<void> {
         </AppButton>
       </template>
     </AppModal>
+
+    <NewCompanyEquipmentModal
+      :open="showNewEquipmentModal"
+      @close="showNewEquipmentModal = false"
+      @created="onCompanyEquipmentCreated"
+    />
   </div>
 </template>

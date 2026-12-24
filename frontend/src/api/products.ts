@@ -7,6 +7,8 @@ export interface ProductPayload {
   price: number
   manufacturer: string
   vendor: string
+  external_id: string
+  external_barcode: string
   product_type_id: number
   attributes: Record<string, unknown>
 }

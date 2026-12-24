@@ -5,6 +5,7 @@ definePage({
 })
 
 import { onMounted, reactive, ref, watch } from 'vue'
+import { message } from 'antdv-next'
 
 import { servicesApi } from '@/api/services'
 import AppBadge from '@/components/ui/AppBadge.vue'
@@ -18,13 +19,14 @@ import AppModal from '@/components/ui/AppModal.vue'
 import AppTextarea from '@/components/ui/AppTextarea.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import type { Service } from '@/types'
-import { errorText } from '@/utils/errors'
+import { errorText, showErrors } from '@/utils/errors'
 import { formatPrice } from '@/utils/format'
 
 interface ServiceForm {
   slug: string
   name: string
   description: string
+  external_id: string
   base_price: string
   without_price: boolean
 }
@@ -32,7 +34,6 @@ interface ServiceForm {
 const services = ref<Service[]>([])
 const loading = ref(false)
 const saving = ref(false)
-const error = ref('')
 const search = ref('')
 const showForm = ref(false)
 const editing = ref<Service | null>(null)
@@ -44,6 +45,7 @@ function blankForm(): ServiceForm {
     slug: '',
     name: '',
     description: '',
+    external_id: '',
     base_price: '',
     without_price: false,
   }
@@ -51,7 +53,6 @@ function blankForm(): ServiceForm {
 
 async function load(): Promise<void> {
   loading.value = true
-  error.value = ''
   try {
     services.value = await servicesApi.list({
       includeInactive: true,
@@ -59,7 +60,7 @@ async function load(): Promise<void> {
       limit: 100,
     })
   } catch (e) {
-    error.value = errorText(e, 'Не удалось загрузить каталог')
+    message.error(errorText(e, 'Не удалось загрузить каталог'))
   } finally {
     loading.value = false
   }
@@ -78,7 +79,6 @@ watch(search, () => {
 function openCreate(): void {
   editing.value = null
   Object.assign(form, blankForm())
-  error.value = ''
   showForm.value = true
 }
 
@@ -88,19 +88,23 @@ function openEdit(service: Service): void {
     slug: service.slug,
     name: service.name,
     description: service.description,
+    external_id: service.external_id ?? '',
     base_price: service.base_price ? service.base_price.toString() : '',
     without_price: service.without_price,
   })
-  error.value = ''
   showForm.value = true
 }
 
 async function submit(): Promise<void> {
-  error.value = ''
-
   const basePrice = form.without_price ? 0 : Number(form.base_price.replace(',', '.'))
+  const errors: string[] = []
+  if (!form.name.trim()) errors.push('Заполните поле «Название»')
+  if (!form.slug.trim()) errors.push('Заполните поле «Slug»')
   if (!form.without_price && (!Number.isFinite(basePrice) || basePrice < 0)) {
-    error.value = 'Укажите корректную цену услуги'
+    errors.push('Укажите корректную цену услуги')
+  }
+  if (errors.length) {
+    showErrors(errors)
     return
   }
 
@@ -108,6 +112,7 @@ async function submit(): Promise<void> {
     slug: form.slug.trim(),
     name: form.name.trim(),
     description: form.description.trim(),
+    external_id: form.external_id.trim(),
     base_price: basePrice,
     without_price: form.without_price,
   }
@@ -122,18 +127,17 @@ async function submit(): Promise<void> {
     showForm.value = false
     await load()
   } catch (e) {
-    error.value = errorText(e, 'Не удалось сохранить услугу')
+    message.error(errorText(e, 'Не удалось сохранить услугу'))
   } finally {
     saving.value = false
   }
 }
 async function toggleActive(service: Service): Promise<void> {
-  error.value = ''
   try {
     await servicesApi.update(service.id, { is_active: !service.is_active })
     await load()
   } catch (e) {
-    error.value = errorText(e, 'Не удалось изменить статус услуги')
+    message.error(errorText(e, 'Не удалось изменить статус услуги'))
   }
 }
 </script>
@@ -142,7 +146,6 @@ async function toggleActive(service: Service): Promise<void> {
   <div>
     <PageHeader
       title="Каталог услуг"
-      description="Услуги, модели, цены и ссылки на техническую документацию."
     >
       <template #actions>
         <AppButton @click="openCreate">
@@ -153,20 +156,12 @@ async function toggleActive(service: Service): Promise<void> {
     </PageHeader>
 
     <div class="space-y-5">
-      <p
-        v-if="error && !showForm"
-        class="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-700"
-        role="alert"
-      >
-        {{ error }}
-      </p>
-
       <div class="flex items-center justify-between gap-3">
         <div class="w-full sm:w-72">
           <AppInput
             v-model="search"
             type="search"
-            placeholder="Поиск по названию"
+            placeholder="Поиск"
             @keyup.enter="load"
           />
         </div>
@@ -180,7 +175,6 @@ async function toggleActive(service: Service): Promise<void> {
       <AppEmptyState
         v-else-if="services.length === 0"
         title="Каталог пока пуст"
-        description="Добавьте первую услугу: название и slug."
       >
         <template #icon>
           <AppIcon name="catalog" class="size-6" />
@@ -200,6 +194,9 @@ async function toggleActive(service: Service): Promise<void> {
               <div class="min-w-0">
                 <h2 class="truncate text-sm font-semibold text-slate-900">{{ service.name }}</h2>
                 <p class="mt-0.5 font-mono text-xs text-slate-400">{{ service.slug }}</p>
+                <p v-if="service.external_id" class="mt-0.5 text-xs text-slate-500">
+                  Внешний ID: {{ service.external_id }}
+                </p>
               </div>
               <AppBadge :tone="service.is_active ? 'success' : 'neutral'" dot>
                 {{ service.is_active ? 'Активна' : 'Неактивна' }}
@@ -239,38 +236,32 @@ async function toggleActive(service: Service): Promise<void> {
       v-if="showForm"
       wide
       :title="editing ? 'Изменить услугу' : 'Новая услуга'"
-      description="Название, slug, описание и цена услуги."
       @close="showForm = false"
     >
-      <form class="space-y-5" @submit.prevent="submit">
+      <form class="space-y-5" novalidate @submit.prevent="submit">
         <div class="grid gap-4 sm:grid-cols-2">
           <AppInput v-model="form.name" label="Название" required />
-          <AppInput v-model="form.slug" label="Slug" placeholder="cartridge-refill" required />
+          <AppInput v-model="form.slug" label="Slug" required />
         </div>
 
         <AppTextarea v-model="form.description" label="Описание" :rows="2" />
+        <AppInput v-model="form.external_id" label="Внешний ID" />
 
         <div class="grid gap-4 sm:grid-cols-[1fr_auto]">
           <AppInput
             v-model="form.base_price"
             label="Цена, ₽"
             type="number"
-            placeholder="0"
             :disabled="form.without_price"
-            hint="Цена в рублях с копейками"
           />
           <div class="flex items-end pb-3">
             <AppCheckbox
               v-model="form.without_price"
               label="Без цены"
-              description="Стоимость будет определяться при оформлении"
             />
           </div>
         </div>
 
-        <p v-if="error" class="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
-          {{ error }}
-        </p>
 
         <div class="flex justify-end gap-2">
           <AppButton variant="secondary" @click="showForm = false">Отмена</AppButton>

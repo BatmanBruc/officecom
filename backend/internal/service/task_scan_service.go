@@ -16,6 +16,7 @@ import (
 const (
 	refillServiceSlug    = "cartridge-refill"
 	tonerProductTypeCode = "toner"
+	scanStartCooldown    = 10 * time.Second
 )
 
 // ScanTaskInput — событие сканирования штрихкода в задаче.
@@ -132,6 +133,9 @@ func (s *TaskManagement) scanTaskCartridge(
 		if task.RefillStartedAt != nil && task.RefillFinishedAt == nil {
 			return nil, conflict("сначала завершите заправку: отсканируйте тонер ещё раз")
 		}
+		if task.WorkStartedAt != nil && time.Since(*task.WorkStartedAt) < scanStartCooldown {
+			return nil, conflict("повторное сканирование для завершения доступно через 10 секунд после начала работы")
+		}
 		workDone := s.scanCompletionText(ctx, task)
 		status := domain.TaskStatusDone
 		updated, err := s.Update(ctx, UpdateTaskInput{
@@ -199,7 +203,7 @@ func (s *TaskManagement) scanTaskProduct(
 		return nil, fmt.Errorf("task repositories are not configured")
 	}
 
-	product, err := s.products.FindByBarcode(ctx, barcode)
+	product, err := s.products.FindByAnyBarcode(ctx, barcode)
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
 			return nil, invalid("товар со штрихкодом %q не найден", barcode)

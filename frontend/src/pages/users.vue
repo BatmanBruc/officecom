@@ -5,6 +5,7 @@ definePage({
 })
 
 import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { message } from 'antdv-next'
 
 import { usersApi, type UserListParams } from '@/api/users'
 import AppBadge from '@/components/ui/AppBadge.vue'
@@ -14,12 +15,14 @@ import AppEmptyState from '@/components/ui/AppEmptyState.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import AppInput from '@/components/ui/AppInput.vue'
 import AppModal from '@/components/ui/AppModal.vue'
+import AppPhoneInput from '@/components/ui/AppPhoneInput.vue'
 import AppSelect from '@/components/ui/AppSelect.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import { ROLE_LABELS } from '@/constants/roles'
 import { useAuthStore } from '@/stores/auth'
-import type { Role, User } from '@/types'
-import { errorText } from '@/utils/errors'
+import type { ClientType, Role, User } from '@/types'
+import { errorText, showErrors } from '@/utils/errors'
+import { isPhoneComplete } from '@/utils/phone'
 import { formatDate, formatPersonName, personInitials } from '@/utils/format'
 
 const auth = useAuthStore()
@@ -30,7 +33,6 @@ const total = ref(0)
 const page = ref(1)
 const limit = 20
 const loading = ref(false)
-const error = ref('')
 
 const showCreate = ref(false)
 const showEdit = ref(false)
@@ -38,6 +40,8 @@ const saving = ref(false)
 const selected = ref<User | null>(null)
 
 const createForm = reactive({
+  client_type: 'individual' as ClientType,
+  organization_name: '',
   last_name: '',
   first_name: '',
   middle_name: '',
@@ -48,6 +52,8 @@ const createForm = reactive({
 })
 
 const editForm = reactive({
+  client_type: 'individual' as ClientType,
+  organization_name: '',
   last_name: '',
   first_name: '',
   middle_name: '',
@@ -56,6 +62,41 @@ const editForm = reactive({
   role: 'manager' as Exclude<Role, 'client'>,
   is_active: true,
 })
+
+function validateUserForm(
+  form: {
+    client_type: ClientType
+    organization_name: string
+    last_name: string
+    first_name: string
+    email: string
+    phone: string
+    password?: string
+  },
+  isClient: boolean,
+  requirePassword: boolean,
+): string[] {
+  const errors: string[] = []
+  if (isClient && form.client_type === 'organization') {
+    if (!form.organization_name.trim()) errors.push('Заполните поле «Название организации»')
+  } else {
+    if (!form.last_name.trim()) errors.push('Заполните поле «Фамилия»')
+    if (!form.first_name.trim()) errors.push('Заполните поле «Имя»')
+  }
+  if (!form.email.trim()) errors.push('Заполните поле «Email»')
+  if (form.phone.trim() && !isPhoneComplete(form.phone)) {
+    errors.push('Телефон должен содержать 11 цифр в формате +7')
+  }
+  if (requirePassword && !form.password?.trim()) {
+    errors.push('Заполните поле «Начальный пароль»')
+  }
+  return errors
+}
+
+const clientTypeOptions = [
+  { value: 'individual', label: 'Физическое лицо' },
+  { value: 'organization', label: 'Организация' },
+]
 
 const roleTabs = computed<{ value: Role | 'all'; label: string }[]>(() => {
   const tabs: { value: Role | 'all'; label: string }[] = [
@@ -83,7 +124,6 @@ const pageCount = computed(() => Math.max(1, Math.ceil(total.value / limit)))
 
 async function load(): Promise<void> {
   loading.value = true
-  error.value = ''
   try {
     const params: UserListParams = { page: page.value, limit }
     if (role.value !== 'all') params.role = role.value
@@ -92,7 +132,7 @@ async function load(): Promise<void> {
     users.value = data.items
     total.value = data.total
   } catch (e) {
-    error.value = errorText(e, 'Не удалось загрузить пользователей')
+    message.error(errorText(e, 'Не удалось загрузить пользователей'))
   } finally {
     loading.value = false
   }
@@ -110,7 +150,8 @@ watch([role, search], () => {
 onMounted(load)
 
 function openCreate(): void {
-  error.value = ''
+  createForm.client_type = 'individual'
+  createForm.organization_name = ''
   createForm.last_name = ''
   createForm.first_name = ''
   createForm.middle_name = ''
@@ -122,23 +163,28 @@ function openCreate(): void {
 }
 
 async function submitCreate(): Promise<void> {
+  const errors = validateUserForm(createForm, createForm.role === 'client', true)
+  if (errors.length) {
+    showErrors(errors)
+    return
+  }
   saving.value = true
-  error.value = ''
   try {
     await usersApi.create({ ...createForm })
     showCreate.value = false
     page.value = 1
     await load()
   } catch (e) {
-    error.value = errorText(e, 'Не удалось создать пользователя')
+    message.error(errorText(e, 'Не удалось создать пользователя'))
   } finally {
     saving.value = false
   }
 }
 
 function openEdit(user: User): void {
-  error.value = ''
   selected.value = user
+  editForm.client_type = user.client_type ?? 'individual'
+  editForm.organization_name = user.organization_name ?? ''
   editForm.last_name = user.last_name
   editForm.first_name = user.first_name
   editForm.middle_name = user.middle_name
@@ -151,10 +197,20 @@ function openEdit(user: User): void {
 
 async function submitEdit(): Promise<void> {
   if (!selected.value) return
+  const errors = validateUserForm(
+    editForm,
+    selected.value.role === 'client',
+    false,
+  )
+  if (errors.length) {
+    showErrors(errors)
+    return
+  }
   saving.value = true
-  error.value = ''
   try {
     await usersApi.update(selected.value.id, {
+      client_type: editForm.client_type,
+      organization_name: editForm.organization_name,
       last_name: editForm.last_name,
       first_name: editForm.first_name,
       middle_name: editForm.middle_name,
@@ -166,7 +222,7 @@ async function submitEdit(): Promise<void> {
     showEdit.value = false
     await load()
   } catch (e) {
-    error.value = errorText(e, 'Не удалось сохранить изменения')
+    message.error(errorText(e, 'Не удалось сохранить изменения'))
   } finally {
     saving.value = false
   }
@@ -183,7 +239,6 @@ function changePage(next: number): void {
   <div>
     <PageHeader
       title="Пользователи"
-      description="Клиенты, менеджеры и инженеры компании."
     >
       <template #actions>
         <AppButton @click="openCreate">
@@ -194,14 +249,6 @@ function changePage(next: number): void {
     </PageHeader>
 
     <div class="space-y-5">
-      <p
-        v-if="error && !showCreate && !showEdit"
-        class="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-700"
-        role="alert"
-      >
-        {{ error }}
-      </p>
-
       <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div class="flex flex-wrap items-center gap-1.5">
           <a-button
@@ -217,7 +264,7 @@ function changePage(next: number): void {
         </div>
 
         <div class="w-full sm:w-64">
-          <AppInput v-model="search" type="search" placeholder="Поиск по имени или email" />
+          <AppInput v-model="search" type="search" placeholder="Поиск" />
         </div>
       </div>
 
@@ -236,7 +283,6 @@ function changePage(next: number): void {
         <div v-else-if="users.length === 0" class="px-5 pb-5">
           <AppEmptyState
             title="Пользователей не найдено"
-            description="Измените фильтр или создайте пользователя."
           >
             <template #icon>
               <AppIcon name="user" class="size-6" />
@@ -330,15 +376,29 @@ function changePage(next: number): void {
     <AppModal
       v-if="showCreate"
       title="Новый пользователь"
-      description="Менеджер может создать клиента, менеджера или инженера."
       @close="showCreate = false"
     >
-      <form class="space-y-4" @submit.prevent="submitCreate">
-        <AppInput v-model="createForm.last_name" label="Фамилия" required />
-        <AppInput v-model="createForm.first_name" label="Имя" required />
-        <AppInput v-model="createForm.middle_name" label="Отчество" />
+      <form class="space-y-4" novalidate @submit.prevent="submitCreate">
+        <AppSelect v-model="createForm.role" label="Роль" :options="createRoleOptions" />
+        <AppSelect
+          v-if="createForm.role === 'client'"
+          v-model="createForm.client_type"
+          label="Тип клиента"
+          :options="clientTypeOptions"
+        />
+        <AppInput
+          v-if="createForm.role === 'client' && createForm.client_type === 'organization'"
+          v-model="createForm.organization_name"
+          label="Название организации"
+          required
+        />
+        <template v-else>
+          <AppInput v-model="createForm.last_name" label="Фамилия" required />
+          <AppInput v-model="createForm.first_name" label="Имя" required />
+          <AppInput v-model="createForm.middle_name" label="Отчество" />
+        </template>
         <AppInput v-model="createForm.email" label="Email" type="email" required />
-        <AppInput v-model="createForm.phone" label="Телефон" placeholder="+7 999 000-00-00" />
+        <AppPhoneInput v-model="createForm.phone" label="Телефон" />
         <AppInput
           v-model="createForm.password"
           label="Начальный пароль"
@@ -346,10 +406,6 @@ function changePage(next: number): void {
           autocomplete="new-password"
           required
         />
-        <AppSelect v-model="createForm.role" label="Роль" :options="createRoleOptions" />
-        <p v-if="error" class="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
-          {{ error }}
-        </p>
         <div class="flex justify-end gap-2 pt-2">
           <AppButton variant="secondary" @click="showCreate = false">Отмена</AppButton>
           <AppButton type="submit" :loading="saving">Создать</AppButton>
@@ -360,15 +416,28 @@ function changePage(next: number): void {
     <AppModal
       v-if="showEdit && selected"
       title="Изменить пользователя"
-      :description="selected.email"
       @close="showEdit = false"
     >
-      <form class="space-y-4" @submit.prevent="submitEdit">
-        <AppInput v-model="editForm.last_name" label="Фамилия" required />
-        <AppInput v-model="editForm.first_name" label="Имя" required />
-        <AppInput v-model="editForm.middle_name" label="Отчество" />
+      <form class="space-y-4" novalidate @submit.prevent="submitEdit">
+        <AppSelect
+          v-if="selected.role === 'client'"
+          v-model="editForm.client_type"
+          label="Тип клиента"
+          :options="clientTypeOptions"
+        />
+        <AppInput
+          v-if="selected.role === 'client' && editForm.client_type === 'organization'"
+          v-model="editForm.organization_name"
+          label="Название организации"
+          required
+        />
+        <template v-else>
+          <AppInput v-model="editForm.last_name" label="Фамилия" required />
+          <AppInput v-model="editForm.first_name" label="Имя" required />
+          <AppInput v-model="editForm.middle_name" label="Отчество" />
+        </template>
         <AppInput v-model="editForm.email" label="Email" type="email" required />
-        <AppInput v-model="editForm.phone" label="Телефон" />
+        <AppPhoneInput v-model="editForm.phone" label="Телефон" />
         <AppSelect
           v-if="selected.role !== 'client'"
           v-model="editForm.role"
@@ -376,9 +445,6 @@ function changePage(next: number): void {
           :options="editRoleOptions"
         />
         <a-checkbox v-model:checked="editForm.is_active">Аккаунт активен</a-checkbox>
-        <p v-if="error" class="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
-          {{ error }}
-        </p>
         <div class="flex justify-end gap-2 pt-2">
           <AppButton variant="secondary" @click="showEdit = false">Отмена</AppButton>
           <AppButton type="submit" :loading="saving">Сохранить</AppButton>

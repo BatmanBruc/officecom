@@ -15,12 +15,31 @@ func (o EquipmentOwnerType) Valid() bool {
 	return o == EquipmentOwnerClient || o == EquipmentOwnerCompany
 }
 
+type EquipmentFieldScope string
+
+const (
+	EquipmentFieldScopeEquipment EquipmentFieldScope = "equipment"
+	EquipmentFieldScopeProduct   EquipmentFieldScope = "product"
+	EquipmentFieldScopeBoth      EquipmentFieldScope = "both"
+)
+
+func (s EquipmentFieldScope) Valid() bool {
+	return s == EquipmentFieldScopeEquipment ||
+		s == EquipmentFieldScopeProduct ||
+		s == EquipmentFieldScopeBoth
+}
+
+func (s EquipmentFieldScope) AppliesTo(scope EquipmentFieldScope) bool {
+	return s == EquipmentFieldScopeBoth || s == scope
+}
+
 // EquipmentType — тип оборудования и его схема полей.
 type EquipmentType struct {
 	ID          uint64 `gorm:"primaryKey" json:"id"`
 	Code        string `gorm:"type:text;not null;uniqueIndex" json:"code"`
 	Name        string `gorm:"type:text;not null" json:"name"`
 	Description string `gorm:"type:text" json:"description"`
+	ExternalID  string `gorm:"column:external_id;type:text;not null;default:''" json:"external_id"`
 
 	Fields []EquipmentTypeField `gorm:"foreignKey:TypeID" json:"fields,omitempty"`
 
@@ -29,15 +48,17 @@ type EquipmentType struct {
 
 // EquipmentTypeField — поле типа оборудования.
 type EquipmentTypeField struct {
-	ID          uint64 `gorm:"primaryKey" json:"id"`
-	TypeID      uint64 `gorm:"not null;index" json:"type_id"`
-	FieldKey    string `gorm:"type:text;not null" json:"field_key"`
-	Label       string `gorm:"type:text;not null" json:"label"`
-	DataType    string `gorm:"type:text;not null" json:"data_type"`
-	Required    bool   `gorm:"not null;default:false" json:"required"`
-	AllowCustom bool   `gorm:"not null;default:true" json:"allow_custom"`
-	SortOrder   int    `gorm:"not null;default:0" json:"sort_order"`
-	IsActive    bool   `gorm:"not null;default:true" json:"is_active"`
+	ID          uint64              `gorm:"primaryKey" json:"id"`
+	TypeID      uint64              `gorm:"not null;index" json:"type_id"`
+	FieldKey    string              `gorm:"type:text;not null" json:"field_key"`
+	Label       string              `gorm:"type:text;not null" json:"label"`
+	DataType    string              `gorm:"type:text;not null" json:"data_type"`
+	Scope       EquipmentFieldScope `gorm:"type:text;not null;default:'both'" json:"scope"`
+	OptionsKind string              `gorm:"column:options_kind;type:text;not null;default:''" json:"options_kind"`
+	Required    bool                `gorm:"not null;default:false" json:"required"`
+	AllowCustom bool                `gorm:"not null;default:true" json:"allow_custom"`
+	SortOrder   int                 `gorm:"not null;default:0" json:"sort_order"`
+	IsActive    bool                `gorm:"not null;default:true" json:"is_active"`
 
 	DependsOnFieldID *uint64 `gorm:"index" json:"depends_on_field_id,omitempty"`
 

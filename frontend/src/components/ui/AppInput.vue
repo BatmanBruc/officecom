@@ -6,7 +6,6 @@ withDefaults(
     label?: string
     type?: 'text' | 'email' | 'password' | 'tel' | 'number' | 'date' | 'search'
     placeholder?: string
-    hint?: string
     error?: string
     autocomplete?: string
     required?: boolean
@@ -64,6 +63,5 @@ const value = computed({
     />
 
     <p v-if="error" class="mt-1.5 text-xs text-red-600">{{ error }}</p>
-    <p v-else-if="hint" class="mt-1.5 text-xs text-slate-500">{{ hint }}</p>
   </div>
 </template>

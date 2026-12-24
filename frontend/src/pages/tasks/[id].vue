@@ -16,7 +16,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { productsApi } from '@/api/products'
 import { tasksApi } from '@/api/tasks'
 import { taskTypesApi } from '@/api/taskTypes'
-import ComponentSlot from '@/components/domain/ComponentSlot.vue'
+import TaskFieldInputs from '@/components/domain/TaskFieldInputs.vue'
 import AppBadge from '@/components/ui/AppBadge.vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
@@ -31,13 +31,19 @@ import type {
   OrderTask,
   Product,
   TaskHistoryItem,
-  TaskProductItem,
   TaskType,
   TaskTypeProduct,
   TaskStatus,
 } from '@/types'
-import { errorText } from '@/utils/errors'
+import { errorText, showErrors } from '@/utils/errors'
 import { formatDateTime, formatPersonName, shortId } from '@/utils/format'
+import {
+  activeTaskFields,
+  cashRegisterWorkflowRows,
+  initTaskFieldValues,
+  taskFieldDisplayValue,
+  validateTaskFieldValuesAll,
+} from '@/utils/taskFields'
 
 const route = useRoute()
 const router = useRouter()
@@ -49,31 +55,27 @@ const isOrdinaryTask = computed(() => taskType.value?.code === 'ordinary')
 const history = ref<TaskHistoryItem[]>([])
 const productCatalog = ref<Product[]>([])
 const catalogLoaded = ref(false)
-const catalogLoading = ref(false)
-const showProductPicker = ref(false)
-const pickerGroup = ref<TaskTypeProduct | null>(null)
-const selectedProductId = ref('')
-const pickerError = ref('')
 let catalogPromise: Promise<Product[]> | null = null
 const showDescriptionModal = ref(false)
 const descriptionDraft = ref('')
 const descriptionSaving = ref(false)
-const descriptionError = ref('')
 const showServicesModal = ref(false)
 const selectedServiceIds = ref<string[]>([])
 const servicesSaving = ref(false)
-const servicesError = ref('')
 const showOrdinaryStatusModal = ref(false)
+const showFieldsModal = ref(false)
+const fieldDraft = ref<Record<string, unknown>>({})
+const fieldsSaving = ref(false)
 const ordinaryStatusTarget = ref<TaskStatus | null>(null)
 const ordinaryStatusReason = ref('')
 const ordinaryStatusWorkDone = ref('')
 const ordinaryStatusSaving = ref(false)
-const ordinaryStatusError = ref('')
 const ordinaryActionSaving = ref(false)
 const loading = ref(false)
-const error = ref('')
 const scanning = ref(false)
 const now = ref(Date.now())
+const SCAN_START_COOLDOWN_MS = 10_000
+const scanCooldownUntil = ref(0)
 let clock: number | undefined
 
 const isEngineer = computed(() => auth.role === 'engineer')
@@ -222,6 +224,25 @@ const canEditOrdinaryServices = computed(() => {
   if (current.status === 'done' || current.status === 'returned') return false
   return !isEngineer.value || current.engineer_id === auth.user?.id
 })
+const taskFields = computed(() => taskType.value?.fields ?? [])
+const taskFieldRows = computed(() =>
+  activeTaskFields(taskFields.value).map((field) => ({
+    label: field.label,
+    value: taskFieldDisplayValue(field, task.value?.attributes?.[field.field_key]),
+  })),
+)
+const workflowRows = computed(() =>
+  cashRegisterWorkflowRows(task.value?.attributes?.workflow_steps),
+)
+const requisiteRows = computed(() => [...taskFieldRows.value, ...workflowRows.value])
+const canEditTaskFields = computed(() => {
+  const current = task.value
+  if (!current || !activeTaskFields(taskFields.value).length || isImported.value) {
+    return false
+  }
+  if (!canRunActions.value) return false
+  return !(isEngineer.value && !current.engineer_id)
+})
 const ordinaryStatusTitle = computed(() => {
   if (ordinaryStatusTarget.value === 'postponed') return 'Отложить задачу'
   if (ordinaryStatusTarget.value === 'done') return 'Выполнить задачу'
@@ -273,14 +294,6 @@ const hasRefillService = computed(() =>
   ),
 )
 const tonerGroup = computed(() => productGroups.value.find((group) => isTonerGroup(group)))
-const canToggleComponents = computed(() => {
-  const status = task.value?.status
-  if (!canRunActions.value || !status) return false
-  if (isOrdinaryTask.value) {
-    return status === 'created' || status === 'postponed' || status === 'in_progress'
-  }
-  return status === 'in_progress'
-})
 const refillAction = computed<{ label: string } | null>(() => {
   if (
     isOrdinaryTask.value ||
@@ -293,89 +306,18 @@ const refillAction = computed<{ label: string } | null>(() => {
   }
   return { label: refillActive.value ? 'Завершить заправку' : 'Начать заправку' }
 })
-const PRODUCT_LABELS: Record<string, string> = {
-  chip: 'Чип',
-  toner: 'Тонер',
-  drum: 'Барабан',
-  photoreceptor: 'Фотовал',
-  roller: 'Ролик заряда',
-  blade: 'Ракель',
-  doctor_blade: 'Дозирующее лезвие',
-  magnetic_shaft: 'Магнитный вал',
-}
 const productGroups = computed(() =>
   [...(taskType.value?.products ?? [])]
     .filter((group) => group.product_type?.code !== 'cartridge')
     .sort((left, right) => left.sort_order - right.sort_order),
 )
-const visibleProductGroups = computed(() => {
-  const groups = productGroups.value
-  if (!catalogLoaded.value) return groups
-  return groups.filter(
-    (group) =>
-      Boolean(productForGroup(group)) ||
-      productCatalog.value.some(
-        (product) => product.product_type_id === group.product_type_id && Boolean(product.barcode),
-      ),
-  )
-})
-const visibleProductGroupsCount = computed(() => visibleProductGroups.value.length)
-const filledVisibleSlotCount = computed(
-  () => visibleProductGroups.value.filter((group) => slotFilled(group)).length,
-)
-const pickerOptions = computed(() => {
-  const typeID = pickerGroup.value?.product_type_id
-  return productCatalog.value
-    .filter((product) => product.product_type_id === typeID && product.barcode)
-    .map((product) => ({
-      value: product.id,
-      label: `${product.name}${product.barcode ? ` · ${product.barcode}` : ''}`,
-    }))
-})
-
 function isTonerGroup(group: TaskTypeProduct): boolean {
   return group.product_type?.code === 'toner'
-}
-
-function productForGroup(group: TaskTypeProduct): TaskProductItem | undefined {
-  return task.value?.products.find(
-    (item) =>
-      item.task_type_product_id === group.id ||
-      (item.product_type_id != null && item.product_type_id === group.product_type_id),
-  )
-}
-
-function groupLabel(group: TaskTypeProduct): string {
-  const code = group.product_type?.code
-  return (code && PRODUCT_LABELS[code]) || group.product_type?.name || 'Комплектующая'
-}
-
-function slotFilled(group: TaskTypeProduct): boolean {
-  if (productForGroup(group)) return true
-  return isTonerGroup(group) && Boolean(task.value?.refill_started_at)
-}
-
-function slotRunning(group: TaskTypeProduct): boolean {
-  return isTonerGroup(group) && refillActive.value
-}
-
-function slotCaption(group: TaskTypeProduct): string {
-  const product = productForGroup(group)
-  if (product) {
-    return product.quantity > 1
-      ? `${product.product_name} × ${product.quantity}`
-      : product.product_name
-  }
-  if (isTonerGroup(group) && task.value?.refill_started_at) {
-    return refillActive.value ? 'Заправка идёт' : 'Заправка завершена'
-  }
-  return 'Не установлено'
 }
 
 async function ensureCatalog(): Promise<Product[]> {
   if (catalogLoaded.value) return productCatalog.value
   if (!catalogPromise) {
-    catalogLoading.value = true
     catalogPromise = (async () => {
       const items: Product[] = []
       let page = 1
@@ -390,7 +332,6 @@ async function ensureCatalog(): Promise<Product[]> {
       return items
     })().finally(() => {
       catalogPromise = null
-      catalogLoading.value = false
     })
   }
   return catalogPromise
@@ -416,12 +357,19 @@ function formatDuration(totalSeconds: number): string {
 async function load(silent = false): Promise<void> {
   if (!silent) {
     loading.value = true
-    error.value = ''
   }
   try {
     const loaded = await tasksApi.get(taskId.value)
     task.value = loaded
-    error.value = ''
+    if (loaded.status === 'in_progress' && loaded.work_started_at) {
+      const startedAt = new Date(loaded.work_started_at).getTime()
+      if (Number.isFinite(startedAt)) {
+        scanCooldownUntil.value = Math.max(
+          scanCooldownUntil.value,
+          startedAt + SCAN_START_COOLDOWN_MS,
+        )
+      }
+    }
     if (!silent || !taskType.value || taskType.value.id !== loaded.task_type_id) {
       taskType.value = null
       if (loaded.task_type_id) {
@@ -443,7 +391,7 @@ async function load(silent = false): Promise<void> {
   } catch (caught) {
     if (!silent) {
       task.value = null
-      error.value = errorText(caught, 'Не удалось загрузить задачу')
+      message.error(errorText(caught, 'Не удалось загрузить задачу'))
     }
   } finally {
     if (!silent) loading.value = false
@@ -453,10 +401,18 @@ async function load(silent = false): Promise<void> {
 async function processScan(rawCode: string): Promise<boolean> {
   const code = rawCode.trim()
   if (!code || !task.value || scanning.value) return false
+  if (Date.now() < scanCooldownUntil.value) {
+    const seconds = Math.max(1, Math.ceil((scanCooldownUntil.value - Date.now()) / 1000))
+    message.info(`Повторное сканирование будет доступно через ${seconds} сек`)
+    return false
+  }
   scanning.value = true
   try {
     const result = await tasksApi.scan(task.value.id, code)
     task.value = result.task
+    if (result.action === 'task_started') {
+      scanCooldownUntil.value = Date.now() + SCAN_START_COOLDOWN_MS
+    }
     message.success(result.message)
     if (result.action === 'task_completed') {
       closeTaskPage()
@@ -496,49 +452,8 @@ async function runRefillAction(): Promise<void> {
   }
 }
 
-async function openProductPicker(group: TaskTypeProduct): Promise<void> {
-  pickerGroup.value = group
-  selectedProductId.value = ''
-  pickerError.value = ''
-  showProductPicker.value = true
-  try {
-    await ensureCatalog()
-  } catch (caught) {
-    pickerError.value = errorText(caught, 'Не удалось загрузить комплектующие')
-  }
-}
-
-async function installSelectedProduct(): Promise<void> {
-  const product = productCatalog.value.find((item) => item.id === selectedProductId.value)
-  if (!product?.barcode) {
-    pickerError.value = 'Выберите комплектующую'
-    return
-  }
-  if (await processScan(product.barcode)) {
-    showProductPicker.value = false
-  }
-}
-
-async function removeGroupProduct(group: TaskTypeProduct): Promise<void> {
-  const item = productForGroup(group)
-  if (!item) return
-  try {
-    const products = await ensureCatalog()
-    let product = products.find((entry) => entry.id === item.product_id)
-    if (!product) product = await productsApi.get(item.product_id)
-    if (!product.barcode) {
-      message.error('У товара не указан штрихкод')
-      return
-    }
-    await processScan(product.barcode)
-  } catch (caught) {
-    message.error(errorText(caught, 'Не удалось загрузить товар'))
-  }
-}
-
 function openDescriptionModal(): void {
   descriptionDraft.value = task.value?.client_comment ?? ''
-  descriptionError.value = ''
   showDescriptionModal.value = true
 }
 
@@ -547,19 +462,46 @@ async function saveDescription(): Promise<void> {
   if (!current) return
   const description = descriptionDraft.value.trim()
   if (!description) {
-    descriptionError.value = 'Укажите описание задачи'
+    message.error('Укажите описание задачи')
     return
   }
   descriptionSaving.value = true
-  descriptionError.value = ''
   try {
     task.value = await tasksApi.update(current.id, { comment: description })
     showDescriptionModal.value = false
     message.success('Описание задачи сохранено')
   } catch (caught) {
-    descriptionError.value = errorText(caught, 'Не удалось сохранить описание')
+    message.error(errorText(caught, 'Не удалось сохранить описание'))
   } finally {
     descriptionSaving.value = false
+  }
+}
+
+function openFieldsModal(): void {
+  fieldDraft.value = initTaskFieldValues(taskFields.value, task.value?.attributes)
+  showFieldsModal.value = true
+}
+
+async function saveTaskFields(): Promise<void> {
+  const current = task.value
+  if (!current) return
+  const errors = validateTaskFieldValuesAll(taskFields.value, fieldDraft.value)
+  if (errors.length) {
+    showErrors(errors)
+    return
+  }
+  fieldsSaving.value = true
+  try {
+    task.value = await tasksApi.update(current.id, {
+      attributes: { ...(current.attributes ?? {}), ...fieldDraft.value },
+    })
+    showFieldsModal.value = false
+    await loadHistory()
+    message.success('Реквизиты сохранены')
+  } catch (caught) {
+    message.error(errorText(caught, 'Не удалось сохранить реквизиты'))
+  } finally {
+    fieldsSaving.value = false
   }
 }
 
@@ -567,7 +509,6 @@ function openServicesModal(): void {
   selectedServiceIds.value = (task.value?.services ?? [])
     .map((item) => item.task_type_service_id)
     .filter((id): id is string => Boolean(id))
-  servicesError.value = ''
   showServicesModal.value = true
 }
 
@@ -579,20 +520,19 @@ async function saveServices(): Promise<void> {
   for (const serviceId of selectedServiceIds.value) {
     const template = templates.find((item) => item.id === serviceId)
     if (!template) {
-      servicesError.value = 'Выбрана недоступная услуга'
+      message.error('Выбрана недоступная услуга')
       return
     }
     services.push({ task_type_service_id: template.id, service_id: template.service_id })
   }
   servicesSaving.value = true
-  servicesError.value = ''
   try {
     task.value = await tasksApi.updateComposition(current.id, { services })
     showServicesModal.value = false
     await loadHistory()
     message.success('Услуги задачи сохранены')
   } catch (caught) {
-    servicesError.value = errorText(caught, 'Не удалось сохранить услуги')
+    message.error(errorText(caught, 'Не удалось сохранить услуги'))
   } finally {
     servicesSaving.value = false
   }
@@ -623,7 +563,6 @@ async function handleOrdinaryStatusAction(target: TaskStatus): Promise<void> {
   ordinaryStatusTarget.value = target
   ordinaryStatusReason.value = ''
   ordinaryStatusWorkDone.value = ''
-  ordinaryStatusError.value = ''
   showOrdinaryStatusModal.value = true
 }
 
@@ -633,16 +572,18 @@ async function submitOrdinaryStatus(): Promise<void> {
   if (!current || !target) return
   const reason = ordinaryStatusReason.value.trim()
   const workDone = ordinaryStatusWorkDone.value.trim()
+  const errors: string[] = []
   if (target === 'postponed' && !reason) {
-    ordinaryStatusError.value = 'Укажите причину, по которой задача отложена'
-    return
+    errors.push('Укажите причину, по которой задача отложена')
   }
   if (target === 'done' && !workDone) {
-    ordinaryStatusError.value = 'Опишите, что сделано по задаче'
+    errors.push('Опишите, что сделано по задаче')
+  }
+  if (errors.length) {
+    showErrors(errors)
     return
   }
   ordinaryStatusSaving.value = true
-  ordinaryStatusError.value = ''
   try {
     const updated = await tasksApi.update(current.id, {
       status: target,
@@ -658,7 +599,7 @@ async function submitOrdinaryStatus(): Promise<void> {
     }
     await loadHistory()
   } catch (caught) {
-    ordinaryStatusError.value = errorText(caught, 'Не удалось изменить статус задачи')
+    message.error(errorText(caught, 'Не удалось изменить статус задачи'))
   } finally {
     ordinaryStatusSaving.value = false
   }
@@ -702,15 +643,16 @@ onMounted(() => {
 
 const hasOpenTaskDialog = computed(() =>
   Boolean(
-    loading.value ||
+      loading.value ||
       scanning.value ||
-      showProductPicker.value ||
       showDescriptionModal.value ||
       showServicesModal.value ||
       showOrdinaryStatusModal.value ||
+      showFieldsModal.value ||
       descriptionSaving.value ||
       servicesSaving.value ||
       ordinaryStatusSaving.value ||
+      fieldsSaving.value ||
       ordinaryActionSaving.value,
   ),
 )
@@ -725,7 +667,10 @@ onUnmounted(() => {
 })
 
 watch(taskId, (value) => {
-  if (value) void load()
+  if (value) {
+    scanCooldownUntil.value = 0
+    void load()
+  }
 })
 </script>
 
@@ -733,9 +678,9 @@ watch(taskId, (value) => {
   <div>
     <PageHeader
       :title="task ? task.task_type_name : 'Задача'"
-      :description="isImported ? 'Импортированная задача' : ''"
     >
       <template #actions>
+        <AppBadge v-if="task?.order_is_asap" tone="danger">Срочно</AppBadge>
         <AppBadge v-if="statusMeta" :tone="statusMeta.tone">{{ statusMeta.label }}</AppBadge>
         <AppButton to="/tasks" variant="ghost">
           <template #icon><AppIcon name="arrow-left" class="size-4" /></template>
@@ -752,12 +697,25 @@ watch(taskId, (value) => {
       v-else-if="!task"
       class="rounded-xl border border-red-200 bg-red-50 px-5 py-6 text-sm text-red-700"
     >
-      {{ error || 'Задача не найдена' }}
+      Задача не найдена
       <AppButton variant="secondary" class="mt-3" @click="load">Повторить</AppButton>
     </div>
 
     <div v-else class="space-y-4">
-      <section class="rounded-2xl border border-slate-200 bg-white px-4 py-3">
+      <section
+        v-if="!isOrdinaryTask && task.client_comment"
+        class="rounded-2xl border border-slate-200 bg-white px-4 py-3"
+      >
+        <p class="text-xs text-slate-400">Комментарий</p>
+        <p class="mt-1 whitespace-pre-line text-base font-medium leading-relaxed text-slate-900 sm:text-lg">
+          {{ task.client_comment }}
+        </p>
+      </section>
+
+      <section
+        v-if="isOrdinaryTask"
+        class="rounded-2xl border border-slate-200 bg-white px-4 py-3"
+      >
         <p class="mb-2 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
           Сведения
         </p>
@@ -838,6 +796,29 @@ watch(taskId, (value) => {
           <div v-if="task.work_done" class="sm:col-span-2 lg:col-span-4">
             <dt class="text-slate-400">Что сделано</dt>
             <dd class="mt-0.5 text-slate-800">{{ task.work_done }}</dd>
+          </div>
+        </dl>
+      </section>
+
+      <section
+        v-if="requisiteRows.length"
+        class="rounded-2xl border border-slate-200 bg-white p-4"
+      >
+        <div class="flex items-center justify-between gap-2">
+          <h3 class="text-sm font-semibold text-slate-900">Реквизиты</h3>
+          <AppButton
+            v-if="canEditTaskFields"
+            size="sm"
+            variant="ghost"
+            @click="openFieldsModal"
+          >
+            Изменить
+          </AppButton>
+        </div>
+        <dl class="mt-3 grid gap-x-6 gap-y-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
+          <div v-for="(row, index) in requisiteRows" :key="index">
+            <dt class="text-xs text-slate-400">{{ row.label }}</dt>
+            <dd class="mt-0.5 whitespace-pre-line text-slate-800">{{ row.value }}</dd>
           </div>
         </dl>
       </section>
@@ -955,60 +936,13 @@ watch(taskId, (value) => {
         </section>
 
         <section
-          v-if="isOrdinaryTask ? task.products.length > 0 : visibleProductGroups.length || task.products.length"
+          v-if="task.products.length"
           class="rounded-2xl border border-slate-200 bg-white p-5"
         >
-          <div class="flex items-center justify-between gap-3">
-            <h3 class="text-sm font-semibold text-slate-900">
-              {{ isOrdinaryTask ? 'Товары' : 'Комплектующие' }}
-            </h3>
-            <span v-if="!isOrdinaryTask" class="text-xs text-slate-400">
-              {{
-                visibleProductGroups.length
-                  ? `${filledVisibleSlotCount} / ${visibleProductGroupsCount}`
-                  : task.products.length
-              }}
-            </span>
-          </div>
-          <div
-            v-if="!isOrdinaryTask && visibleProductGroups.length"
-            class="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5"
-          >
-            <ComponentSlot
-              v-for="group in visibleProductGroups"
-              :key="group.id"
-              :code="group.product_type?.code"
-              :label="groupLabel(group)"
-              :caption="slotCaption(group)"
-              :filled="slotFilled(group)"
-              :running="slotRunning(group)"
-              :show-action="canToggleComponents && group.product_type?.code !== 'toner'"
-            >
-              <template #action>
-                <AppButton
-                  v-if="productForGroup(group)"
-                  size="sm"
-                  variant="secondary"
-                  block
-                  :disabled="scanning"
-                  @click="removeGroupProduct(group)"
-                >
-                  Снять
-                </AppButton>
-                <AppButton
-                  v-else
-                  size="sm"
-                  variant="secondary"
-                  block
-                  :disabled="scanning"
-                  @click="openProductPicker(group)"
-                >
-                  Установить
-                </AppButton>
-              </template>
-            </ComponentSlot>
-          </div>
-          <div v-else-if="task.products.length" class="mt-3 grid gap-2 sm:grid-cols-2">
+          <h3 class="text-sm font-semibold text-slate-900">
+            {{ isOrdinaryTask ? 'Товары' : 'Комплектующие' }}
+          </h3>
+          <div class="mt-3 grid gap-2 sm:grid-cols-2">
             <div
               v-for="product in task.products"
               :key="product.id"
@@ -1018,9 +952,6 @@ watch(taskId, (value) => {
               <span class="text-xs text-slate-400">× {{ product.quantity }}</span>
             </div>
           </div>
-          <p v-else class="mt-2 text-sm text-slate-500">
-            Комплектующие не предусмотрены.
-          </p>
         </section>
 
         <section
@@ -1045,46 +976,8 @@ watch(taskId, (value) => {
     </div>
 
     <AppModal
-      v-if="showProductPicker && pickerGroup"
-      title="Установить комплектующую"
-      :description="groupLabel(pickerGroup)"
-      @close="showProductPicker = false"
-    >
-      <div class="space-y-3">
-        <label class="mb-1.5 block text-sm font-medium text-slate-700">Комплектующая</label>
-        <a-select
-          v-model:value="selectedProductId"
-          :options="pickerOptions"
-          :loading="catalogLoading"
-          placeholder="Выберите комплектующую"
-          show-search
-          option-filter-prop="label"
-          class="w-full"
-        />
-        <p
-          v-if="catalogLoaded && !catalogLoading && pickerOptions.length === 0"
-          class="text-sm text-slate-500"
-        >
-          В справочнике нет комплектующих этого типа.
-        </p>
-        <p v-if="pickerError" class="text-sm text-red-600">{{ pickerError }}</p>
-      </div>
-      <template #footer>
-        <AppButton variant="secondary" @click="showProductPicker = false">Отмена</AppButton>
-        <AppButton
-          :loading="scanning"
-          :disabled="!selectedProductId || scanning"
-          @click="installSelectedProduct"
-        >
-          Установить
-        </AppButton>
-      </template>
-    </AppModal>
-
-    <AppModal
       v-if="showDescriptionModal"
       title="Описание задачи"
-      description="Что нужно сделать по этой задаче."
       @close="showDescriptionModal = false"
     >
       <div class="space-y-3">
@@ -1093,9 +986,7 @@ watch(taskId, (value) => {
           label="Описание"
           :rows="6"
           :maxlength="2000"
-          placeholder="Опишите задачу"
         />
-        <p v-if="descriptionError" class="text-sm text-red-600">{{ descriptionError }}</p>
       </div>
       <template #footer>
         <AppButton variant="secondary" @click="showDescriptionModal = false">Отмена</AppButton>
@@ -1104,9 +995,22 @@ watch(taskId, (value) => {
     </AppModal>
 
     <AppModal
+      v-if="showFieldsModal"
+      title="Реквизиты"
+      @close="showFieldsModal = false"
+    >
+      <div class="space-y-4">
+        <TaskFieldInputs v-model="fieldDraft" :fields="taskFields" />
+      </div>
+      <template #footer>
+        <AppButton variant="secondary" @click="showFieldsModal = false">Отмена</AppButton>
+        <AppButton :loading="fieldsSaving" @click="saveTaskFields">Сохранить</AppButton>
+      </template>
+    </AppModal>
+
+    <AppModal
       v-if="showServicesModal"
       title="Услуги задачи"
-      description="Выберите услуги, которые относятся к этой задаче."
       @close="showServicesModal = false"
     >
       <div v-if="ordinaryServiceOptions.length" class="space-y-3">
@@ -1117,14 +1021,12 @@ watch(taskId, (value) => {
           mode="multiple"
           size="large"
           allow-clear
-          placeholder="Выберите услуги"
           class="w-full"
         />
       </div>
       <p v-else class="text-sm text-slate-500">
-        В типе задачи пока нет доступных услуг.
+        Услуг нет.
       </p>
-      <p v-if="servicesError" class="mt-3 text-sm text-red-600">{{ servicesError }}</p>
       <template #footer>
         <AppButton variant="secondary" @click="showServicesModal = false">Отмена</AppButton>
         <AppButton
@@ -1149,7 +1051,6 @@ watch(taskId, (value) => {
           label="Причина откладывания"
           :rows="3"
           :maxlength="2000"
-          placeholder="Укажите причину"
         />
         <AppTextarea
           v-else-if="ordinaryStatusTarget === 'done'"
@@ -1157,9 +1058,7 @@ watch(taskId, (value) => {
           label="Что сделано"
           :rows="4"
           :maxlength="2000"
-          placeholder="Опишите результат работы"
         />
-        <p v-if="ordinaryStatusError" class="text-sm text-red-600">{{ ordinaryStatusError }}</p>
       </div>
       <template #footer>
         <AppButton variant="secondary" @click="showOrdinaryStatusModal = false">Отмена</AppButton>

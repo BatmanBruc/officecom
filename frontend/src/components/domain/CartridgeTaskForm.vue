@@ -1,30 +1,30 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { message } from 'antdv-next'
 
 import { clientEquipmentApi } from '@/api/clientEquipment'
-import { equipmentApi } from '@/api/equipment'
 import { productsApi } from '@/api/products'
 import { taskTypesApi } from '@/api/taskTypes'
 import { useBarcodeContext } from '@/composables/barcodeContext'
-import EntitySelect from '@/components/ui/EntitySelect.vue'
+import ClientEquipmentField from '@/components/domain/ClientEquipmentField.vue'
+import CashRegisterTaskForm from '@/components/domain/CashRegisterTaskForm.vue'
+import TaskFieldInputs from '@/components/domain/TaskFieldInputs.vue'
 import AppSelect from '@/components/ui/AppSelect.vue'
-import BarcodeField from '@/components/ui/BarcodeField.vue'
 import { useAuthStore } from '@/stores/auth'
 import type {
   ClientEquipment,
-  EquipmentType,
-  EquipmentTypeField,
   OrderTaskPayload,
   Product,
   TaskType,
   User,
 } from '@/types'
-import { apiErrorText } from '@/utils/errors'
+import { apiErrorText, showErrors } from '@/utils/errors'
 import { formatPersonName } from '@/utils/format'
+import { initTaskFieldValues, validateTaskFieldValuesAll } from '@/utils/taskFields'
 
 const props = defineProps<{
   clientId: string
+  clientPhone?: string
   taskTypeId: string
   initialTask?: OrderTaskPayload
   engineers?: User[]
@@ -58,12 +58,11 @@ const equipmentRequired = computed(() =>
   (taskType.value?.equipment ?? []).some((item) => item.min_quantity > 0),
 )
 const isOrdinary = computed(() => taskType.value?.code === 'ordinary')
-const equipmentType = ref<EquipmentType | null>(null)
-const equipment = ref<ClientEquipment[]>([])
+const fieldValues = ref<Record<string, unknown>>({})
 const equipmentCache = ref(new Map<number, ClientEquipment>())
-const equipmentSearchLoading = ref(false)
 const products = ref<Product[]>([])
-const equipmentToAdd = ref<string | undefined>()
+const equipmentToAdd = ref('')
+const equipmentFieldRef = ref<{ openCreate: (barcode?: string) => void } | null>(null)
 const selectedEquipmentIds = ref<string[]>([])
 const selectedServices = reactive<Record<string, string[]>>({})
 const selectedProducts = reactive<Record<string, string>>({})
@@ -77,57 +76,10 @@ const engineerOptions = computed(() => [
   })),
 ])
 
-const showAddEquipment = ref(false)
-const newName = ref('')
-const newBarcode = ref('')
-const newAttributes = reactive<Record<string, unknown>>({})
-const newError = ref('')
-const newSaving = ref(false)
-const newBarcodeValid = ref(true)
-const newEquipmentTypeId = ref('')
-
 const requiredEquipmentTypeId = computed(
   () => taskType.value?.equipment[0]?.equipment_type_id ?? null,
 )
-const allowedEquipmentTypeIds = computed(
-  () => new Set((taskType.value?.equipment ?? []).map((item) => item.equipment_type_id)),
-)
-const allowedEquipmentTypes = computed(() =>
-  (taskType.value?.equipment ?? [])
-    .map((item) => ({
-      id: item.equipment_type_id,
-      name: item.equipment_type?.name || 'Оборудование',
-    }))
-    .sort((left, right) => left.id - right.id),
-)
-
-const equipmentFields = computed(() =>
-  (equipmentType.value?.fields ?? [])
-    .filter((field) => field.is_active)
-    .sort((a, b) => a.sort_order - b.sort_order),
-)
-
-const equipmentOptions = computed(() => {
-  const items = [...equipment.value]
-  for (const id of selectedEquipmentIds.value) {
-    const cached = equipmentCache.value.get(Number(id))
-    if (cached && !items.some((item) => item.id === cached.id)) {
-      items.push(cached)
-    }
-  }
-  return items
-    .filter(
-      (item) =>
-        allowedEquipmentTypeIds.value.size === 0 ||
-        (item.equipment?.type_id != null &&
-          allowedEquipmentTypeIds.value.has(item.equipment.type_id)),
-    )
-    .filter((item) => item.equipment?.owner_type !== 'company')
-    .map((item) => ({
-      value: String(item.id),
-      label: item.equipment?.name || item.name,
-    }))
-})
+const taskFields = computed(() => taskType.value?.fields ?? [])
 
 const selectedEquipment = computed(() =>
   selectedEquipmentIds.value
@@ -176,112 +128,7 @@ function setSingleService(groupId: string, serviceId?: string): void {
   selectedServices[groupId] = serviceId ? [serviceId] : []
 }
 
-function productsForGroup(productTypeId: number) {
-  return products.value
-    .filter((item) => item.product_type_id === productTypeId)
-    .map((item) => ({ value: item.id, label: item.name }))
-}
-
-const availableProductGroups = computed(() =>
-  isOrdinary.value
-    ? []
-    : (taskType.value?.products ?? []).filter(
-        (group) => productsForGroup(group.product_type_id).length > 0,
-      ),
-)
-
-watch(newEquipmentTypeId, async (value) => {
-  if (!value) {
-    equipmentType.value = null
-    return
-  }
-  if (equipmentType.value?.id === Number(value)) return
-  try {
-    equipmentType.value = await equipmentApi.getType(Number(value))
-  } catch (caught) {
-    equipmentType.value = null
-    newError.value = apiErrorText(caught, 'Не удалось загрузить тип оборудования')
-  }
-})
-
-function fieldValue(field: EquipmentTypeField): string {
-  const value = newAttributes[field.field_key]
-  return value == null ? '' : String(value)
-}
-
-function setField(field: EquipmentTypeField, value: unknown): void {
-  if (value === '' || value === undefined || value === null) {
-    delete newAttributes[field.field_key]
-    return
-  }
-  newAttributes[field.field_key] = value
-}
-
-function fieldOptions(field: EquipmentTypeField) {
-  return (field.options ?? [])
-    .filter((option) => option.is_active)
-    .map((option) => ({ value: option.value, label: option.label }))
-}
-
-function openAddEquipment(barcode = ''): void {
-  newName.value = ''
-  newBarcode.value = barcode
-  newBarcodeValid.value = true
-  if (!newEquipmentTypeId.value && requiredEquipmentTypeId.value) {
-    newEquipmentTypeId.value = String(requiredEquipmentTypeId.value)
-  }
-  for (const key of Object.keys(newAttributes)) delete newAttributes[key]
-  newError.value = ''
-  showAddEquipment.value = true
-}
-
-let equipmentSearchTimer: ReturnType<typeof setTimeout> | undefined
-
-async function searchEquipment(query: string): Promise<void> {
-  if (equipmentSearchTimer) clearTimeout(equipmentSearchTimer)
-  const value = query.trim()
-  if (!value) {
-    equipment.value = []
-    equipmentSearchLoading.value = false
-    return
-  }
-  equipmentSearchTimer = setTimeout(async () => {
-    equipmentSearchLoading.value = true
-    try {
-      const page = await clientEquipmentApi.list({
-        ...(props.clientId ? { client_id: props.clientId } : {}),
-        search: value,
-        limit: 5,
-      })
-      equipment.value = page.items
-      const next = new Map(equipmentCache.value)
-      for (const item of page.items) next.set(item.id, item)
-      equipmentCache.value = next
-    } catch {
-      equipment.value = []
-    } finally {
-      equipmentSearchLoading.value = false
-    }
-  }, 300)
-}
-
-watch(equipmentToAdd, (value) => {
-  if (!value) return
-  if (!selectedEquipmentIds.value.includes(value)) {
-    selectedEquipmentIds.value = [...selectedEquipmentIds.value, value]
-  }
-  equipmentToAdd.value = undefined
-})
-
-onUnmounted(() => {
-  if (equipmentSearchTimer) clearTimeout(equipmentSearchTimer)
-})
-
 watch(error, (value) => {
-  if (value) message.error(value)
-})
-
-watch(newError, (value) => {
   if (value) message.error(value)
 })
 
@@ -289,58 +136,14 @@ function removeEquipment(id: string): void {
   selectedEquipmentIds.value = selectedEquipmentIds.value.filter((item) => item !== id)
 }
 
-async function attachEquipment(): Promise<void> {
-  newError.value = ''
-  const equipmentTypeID = Number(newEquipmentTypeId.value)
-  if (!equipmentTypeID) {
-    newError.value = 'У типа задачи не задан тип оборудования'
-    return
-  }
-  if (!props.clientId) {
-    newError.value = 'Сначала выберите клиента'
-    return
-  }
-  if (!newBarcode.value.trim()) {
-    newError.value = 'Укажите штрихкод'
-    return
-  }
-  if (!newBarcodeValid.value) {
-    newError.value = 'Введите корректный EAN-13 или сгенерируйте новый'
-    return
-  }
-  const barcode = newBarcode.value.trim()
-  const attributes = { ...newAttributes }
-  const name = newName.value.trim()
-  newSaving.value = true
-  try {
-    const existing = await clientEquipmentApi.list({ search: barcode, limit: 1 })
-    if (existing.total > 0) {
-      newError.value = `Штрихкод ${barcode} уже используется`
-      return
-    }
-    const createdEquipment = await equipmentApi.create({
-      type_id: equipmentTypeID,
-      ...(name ? { name } : {}),
-      barcode,
-      owner_type: 'client',
-      attributes,
-    })
-    const created = await clientEquipmentApi.create({
-      name,
-      barcode,
-      equipment_id: createdEquipment.id,
-      client_id: props.clientId,
-    })
-    equipment.value = [...equipment.value, created]
-    const next = new Map(equipmentCache.value)
-    next.set(created.id, created)
-    equipmentCache.value = next
-    selectedEquipmentIds.value = [...selectedEquipmentIds.value, String(created.id)]
-    showAddEquipment.value = false
-  } catch (caught) {
-    newError.value = apiErrorText(caught, 'Не удалось добавить оборудование')
-  } finally {
-    newSaving.value = false
+function handleEquipmentSelected(item: ClientEquipment | undefined): void {
+  if (!item) return
+  const next = new Map(equipmentCache.value)
+  next.set(item.id, item)
+  equipmentCache.value = next
+  const id = String(item.id)
+  if (!selectedEquipmentIds.value.includes(id)) {
+    selectedEquipmentIds.value = [...selectedEquipmentIds.value, id]
   }
 }
 
@@ -354,13 +157,8 @@ async function load(): Promise<void> {
   try {
     const type = await taskTypesApi.get(props.taskTypeId)
     taskType.value = type
-    const equipmentTypeID = type.equipment[0]?.equipment_type_id
-    const [typeDetails, productPage] = await Promise.all([
-      equipmentTypeID ? equipmentApi.getType(equipmentTypeID) : Promise.resolve(null),
-      productsApi.list({ limit: 100 }),
-    ])
-    equipmentType.value = typeDetails
-    newEquipmentTypeId.value = equipmentTypeID ? String(equipmentTypeID) : ''
+    fieldValues.value = initTaskFieldValues(type.fields, props.initialTask?.attributes)
+    const productPage = await productsApi.list({ limit: 100 })
     products.value = productPage.items
     for (const group of type.service_groups) {
       const options = serviceOptions(group.id)
@@ -458,7 +256,7 @@ async function selectScannedCartridge(code: string): Promise<void> {
         message.error('Картридж не привязан к клиенту')
         return
       }
-      openAddEquipment(code)
+      equipmentFieldRef.value?.openCreate(code)
       return
     }
     if (found.equipment?.owner_type === 'company') {
@@ -527,33 +325,29 @@ useBarcodeContext({
 
 function save(): void {
   if (!taskType.value) return
+  const errors: string[] = []
   if (equipmentRequired.value && selectedEquipmentIds.value.length === 0) {
-    error.value = isOrdinary.value ? 'Добавьте оборудование' : 'Добавьте хотя бы один картридж'
-    return
+    errors.push(isOrdinary.value ? 'Добавьте оборудование' : 'Добавьте хотя бы один картридж')
   }
   for (const group of taskType.value.service_groups) {
     const selectedCount = selectedServices[group.id]?.length ?? 0
     if (selectedCount < group.min_select) {
-      error.value =
+      errors.push(
         group.min_select === 1
           ? `Выберите услугу: ${group.name}`
-          : `Выберите не менее ${group.min_select} услуг: ${group.name}`
-      return
+          : `Выберите не менее ${group.min_select} услуг: ${group.name}`,
+      )
     }
     if (selectedCount > group.max_select) {
-      error.value = `Можно выбрать не более ${group.max_select} услуг: ${group.name}`
-      return
-    }
-  }
-  for (const group of taskType.value.products) {
-    if (isOrdinary.value) break
-    if (group.required && !selectedProducts[group.id]) {
-      error.value = `Выберите товар: ${group.product_type?.name ?? 'Товар'}`
-      return
+      errors.push(`Можно выбрать не более ${group.max_select} услуг: ${group.name}`)
     }
   }
   if (isOrdinary.value && !comment.value.trim()) {
-    error.value = 'Укажите описание задачи'
+    errors.push('Укажите описание задачи')
+  }
+  errors.push(...validateTaskFieldValuesAll(taskFields.value, fieldValues.value))
+  if (errors.length) {
+    showErrors(errors)
     return
   }
   const serviceSelections = selectedServiceItems.value.map((item) => ({
@@ -579,6 +373,7 @@ function save(): void {
     service_selections: serviceSelections,
     product_selections: productSelections,
     ...(comment.value.trim() ? { comment: comment.value.trim() } : {}),
+    ...(taskFields.value.length ? { attributes: { ...fieldValues.value } } : {}),
   }
   const equipmentNames = selectedEquipment.value
     .map((item) => item.equipment?.name || item.name)
@@ -619,23 +414,35 @@ function save(): void {
     <a-spin v-if="loading" class="block w-full py-8 text-center" />
 
     <template v-else-if="taskType">
+      <CashRegisterTaskForm
+        v-if="taskType.code === 'cash_register_registration'"
+        :task-type="taskType"
+        :client-id="clientId"
+        :client-phone="clientPhone"
+        :initial-task="initialTask"
+        :submit-label="submitLabel"
+        @saved="emit('saved', $event)"
+        @cancel="emit('cancel')"
+      />
+
+      <template v-else>
+      <section v-if="taskFields.length" class="space-y-3">
+        <h3 class="text-sm font-semibold text-slate-900">Реквизиты</h3>
+        <TaskFieldInputs v-model="fieldValues" :fields="taskFields" />
+      </section>
+
       <template v-if="requiresEquipment">
-        <EntitySelect
+        <ClientEquipmentField
           v-if="!lockEquipment"
           v-model="equipmentToAdd"
+          ref="equipmentFieldRef"
+          :client-id="clientId"
           :label="isOrdinary ? 'Оборудование' : 'Картридж клиента'"
-          :options="equipmentOptions"
-          :loading="equipmentSearchLoading"
-          remote
-          placeholder="Начните вводить название или штрихкод"
-          :empty-text="
-            isOrdinary
-              ? 'Введите название или штрихкод оборудования'
-              : 'Введите название или штрихкод'
-          "
+          :default-type-id="requiredEquipmentTypeId"
+          :list-height="144"
           :create-label="isOrdinary ? 'Добавить оборудование' : 'Добавить картридж'"
-          @search="searchEquipment"
-          @create="openAddEquipment"
+          clear-on-select
+          @select="handleEquipmentSelected"
         />
 
         <div v-if="selectedEquipment.length" class="flex flex-wrap gap-2">
@@ -679,26 +486,6 @@ function save(): void {
         />
       </a-form-item>
 
-      <div v-if="availableProductGroups.length" class="space-y-3 border-t border-slate-100 pt-4">
-        <p class="text-sm font-semibold text-slate-900">Товары</p>
-        <a-form-item
-          v-for="group in availableProductGroups"
-          :key="group.id"
-          :label="group.product_type?.name || 'Товар'"
-        >
-          <a-select
-            v-model:value="selectedProducts[group.id]"
-            :options="productsForGroup(group.product_type_id)"
-            allow-clear
-            show-search
-            option-filter-prop="label"
-            size="large"
-            placeholder="Не выбран"
-            class="w-full"
-          />
-        </a-form-item>
-      </div>
-
       <AppSelect
         v-if="engineers?.length"
         v-model="engineerId"
@@ -711,7 +498,6 @@ function save(): void {
         <a-textarea
           v-model:value="comment"
           :rows="isOrdinary ? 5 : 3"
-          :placeholder="isOrdinary ? 'Опишите, что нужно сделать' : 'Например: не печатает'"
         />
       </a-form-item>
 
@@ -725,78 +511,7 @@ function save(): void {
           {{ submitLabel || 'Добавить задачи' }}
         </a-button>
       </div>
+      </template>
     </template>
   </a-form>
-
-  <a-modal
-    :open="showAddEquipment"
-    title="Новое оборудование"
-    width="620px"
-    centered
-    :mask-closable="false"
-    @cancel="showAddEquipment = false"
-  >
-    <a-form layout="vertical">
-      <AppSelect
-        v-if="allowedEquipmentTypes.length > 1"
-        v-model="newEquipmentTypeId"
-        label="Тип оборудования"
-        :options="
-          allowedEquipmentTypes.map((item) => ({
-            value: String(item.id),
-            label: item.name,
-          }))
-        "
-        placeholder="Выберите тип"
-      />
-      <p class="mb-4 text-sm text-slate-500">
-        Поля из типа «{{ equipmentType?.name || 'Картридж' }}». Обязателен только штрихкод.
-      </p>
-
-      <a-row :gutter="12">
-        <a-col :xs="24" :sm="12">
-          <a-form-item label="Наименование">
-            <a-input v-model:value="newName" placeholder="Оставьте пустым для автоматического" />
-          </a-form-item>
-        </a-col>
-        <a-col :xs="24" :sm="12">
-          <BarcodeField
-            v-model="newBarcode"
-            barcode-type="cartridge"
-            hint="13 цифр EAN-13 или сгенерируйте новый"
-            @validity="newBarcodeValid = $event"
-          />
-        </a-col>
-      </a-row>
-
-      <a-row v-if="equipmentFields.length" :gutter="12">
-        <a-col v-for="field in equipmentFields" :key="field.id" :xs="24" :sm="12">
-          <a-form-item :label="field.label">
-            <a-select
-              v-if="field.options?.length"
-              :value="fieldValue(field) || undefined"
-              :options="fieldOptions(field)"
-              allow-clear
-              @update:value="(value: string) => setField(field, value)"
-            />
-            <a-input
-              v-else
-              :value="fieldValue(field)"
-              :type="field.data_type === 'date' ? 'date' : field.data_type === 'text' ? 'text' : 'number'"
-              @update:value="(value: string) => setField(field, value)"
-            />
-          </a-form-item>
-        </a-col>
-      </a-row>
-    </a-form>
-
-    <template #footer>
-      <a-space>
-        <a-button @click="showAddEquipment = false">Отмена</a-button>
-        <a-button type="primary" :loading="newSaving" @click="attachEquipment">
-          Создать и привязать
-        </a-button>
-      </a-space>
-    </template>
-  </a-modal>
 </template>

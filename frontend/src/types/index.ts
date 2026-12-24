@@ -1,4 +1,5 @@
 export type Role = 'client' | 'engineer' | 'manager' | 'admin'
+export type ClientType = 'individual' | 'organization'
 
 export type OrderStatus =
   | 'new'
@@ -15,6 +16,8 @@ export type FulfillmentType = 'pickup' | 'remote' | 'delivery'
 export interface User {
   id: string
   role: Role
+  client_type?: ClientType
+  organization_name?: string
   last_name: string
   first_name: string
   middle_name: string
@@ -79,6 +82,7 @@ export interface Service {
   name: string
   description: string
   technical_doc_url: string
+  external_id: string
   base_price: number
   without_price: boolean
   currency: string
@@ -89,6 +93,8 @@ export interface Service {
 
 export interface OrderParticipant {
   id: string
+  client_type?: ClientType
+  organization_name?: string
   last_name: string
   first_name: string
   middle_name: string
@@ -131,6 +137,8 @@ export interface OrderEquipment {
   barcode: string
   serial_number: string
   comment: string
+  type_id?: number | null
+  type?: EquipmentType | null
   created_at: string
   updated_at: string
 }
@@ -232,6 +240,7 @@ export interface OrderTask {
   work_paused_seconds?: number
   refill_started_at?: string | null
   refill_finished_at?: string | null
+  attributes?: Record<string, unknown>
   equipment: TaskEquipment[]
   services: TaskServiceItem[]
   products: TaskProductItem[]
@@ -239,6 +248,7 @@ export interface OrderTask {
   updated_at: string
   order_status?: OrderStatus
   order_payment_status?: PaymentStatus
+  order_is_asap?: boolean
 }
 
 export type TaskScanAction =
@@ -363,6 +373,7 @@ export interface OrderEquipmentPayload {
   barcode: string
   serial_number?: string
   comment?: string
+  type_id?: number | null
 }
 
 export interface CreateOrderProductPayload {
@@ -372,6 +383,8 @@ export interface CreateOrderProductPayload {
 }
 
 export interface CreateOrderPayload {
+  draft?: boolean
+  draft_id?: string
   items?: CreateOrderItemPayload[]
   tasks?: OrderTaskPayload[]
   products?: CreateOrderProductPayload[]
@@ -432,6 +445,7 @@ export interface PagedSearchParams {
 }
 
 export type EquipmentDataType = 'text' | 'int' | 'number' | 'date' | 'bool'
+export type EquipmentFieldScope = 'equipment' | 'product' | 'both'
 
 export interface EquipmentFieldOption {
   id: number
@@ -450,6 +464,8 @@ export interface EquipmentTypeField {
   field_key: string
   label: string
   data_type: EquipmentDataType
+  scope: EquipmentFieldScope
+  options_kind: string
   required: boolean
   allow_custom: boolean
   sort_order: number
@@ -463,8 +479,32 @@ export interface EquipmentType {
   code: string
   name: string
   description: string
+  external_id: string
   fields?: EquipmentTypeField[]
   created_at: string
+}
+
+export interface DictionaryKind {
+  id: number
+  slug: string
+  name: string
+  description: string
+  is_active: boolean
+  created_at: string
+  updated_at: string
+}
+
+export interface DictionaryItem {
+  id: number
+  kind_id: number
+  parent_id?: number | null
+  value: string
+  label: string
+  sort_order: number
+  is_active: boolean
+  meta: Record<string, unknown>
+  created_at: string
+  updated_at: string
 }
 
 export interface EquipmentItem {
@@ -499,6 +539,19 @@ export interface ClientEquipment {
   client?: User | null
   client_name: string
   client_phone: string
+  created_at: string
+  updated_at: string
+}
+
+export interface CashRegisterModel {
+  id: number
+  name: string
+  manufacturer: string
+  manufacturer_inn: string
+  version: string
+  is_active: boolean
+  excluded_at: string | null
+  excluded_reason: string
   created_at: string
   updated_at: string
 }
@@ -546,6 +599,39 @@ export interface TaskTypeProduct {
   sort_order: number
 }
 
+export type TaskFieldDataType =
+  | 'text'
+  | 'select'
+  | 'bool'
+  | 'number'
+  | 'date'
+  | 'cash_register_model'
+  | 'phone'
+
+export interface TaskTypeFieldOption {
+  id: string
+  field_id: string
+  value: string
+  label: string
+  sort_order: number
+  is_active: boolean
+  created_at: string
+}
+
+export interface TaskTypeField {
+  id: string
+  task_type_id: string
+  field_key: string
+  label: string
+  data_type: TaskFieldDataType
+  required: boolean
+  sort_order: number
+  is_active: boolean
+  options: TaskTypeFieldOption[]
+  created_at: string
+  updated_at: string
+}
+
 export interface TaskType {
   id: string
   code: string
@@ -556,6 +642,7 @@ export interface TaskType {
   service_groups: TaskTypeServiceGroup[]
   services: TaskTypeService[]
   products: TaskTypeProduct[]
+  fields: TaskTypeField[]
   created_at: string
   updated_at: string
 }
@@ -578,6 +665,7 @@ export interface OrderTaskPayload {
   product_selections: OrderTaskProductSelection[]
   comment?: string
   due_date?: string | null
+  attributes?: Record<string, unknown>
 }
 
 export interface Product {
@@ -587,6 +675,8 @@ export interface Product {
   price: number
   manufacturer: string | null
   vendor: string | null
+  external_id: string
+  external_barcode: string
   attributes: Record<string, unknown>
   product_type_id?: number | null
   product_type?: ProductType | null

@@ -17,8 +17,10 @@ type Repositories struct {
 	Products            ProductRepository
 	Actions             ActionRepository
 	EquipmentTypes      EquipmentTypeRepository
+	CashRegisterModels  CashRegisterModelRepository
 	Equipment           EquipmentRepository
 	ClientEquipment     ClientEquipmentRepository
+	Dictionaries        DictionaryRepository
 	Tasks               TaskRepository
 	TaskEvents          TaskEventRepository
 	TaskTypes           TaskTypeRepository
@@ -40,8 +42,10 @@ func New(db *gorm.DB) *Repositories {
 		Products:            newProductRepository(db),
 		Actions:             newActionRepository(db),
 		EquipmentTypes:      newEquipmentTypeRepository(db),
+		CashRegisterModels:  newCashRegisterModelRepository(db),
 		Equipment:           newEquipmentRepository(db),
 		ClientEquipment:     newClientEquipmentRepository(db),
+		Dictionaries:        newDictionaryRepository(db),
 		Tasks:               newTaskRepository(db),
 		TaskEvents:          newTaskEventRepository(db),
 		TaskTypes:           newTaskTypeRepository(db),

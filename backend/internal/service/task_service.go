@@ -38,6 +38,7 @@ type CreateTaskInput struct {
 	ProductSelections []TaskProductSelection
 	Comment           string
 	DueDate           *time.Time
+	Attributes        map[string]any
 }
 
 // CreateStandaloneTaskInput — отдельная задача без заказа.
@@ -51,6 +52,7 @@ type CreateStandaloneTaskInput struct {
 	ProductSelections []TaskProductSelection
 	Comment           string
 	DueDate           *time.Time
+	Attributes        map[string]any
 }
 
 // UpdateTaskInput — изменение статуса и исполнителя задачи.
@@ -69,6 +71,7 @@ type UpdateTaskInput struct {
 	RefundFinal    *bool
 	Comment        *string
 	DueDate        *time.Time
+	Attributes     *map[string]any
 }
 
 // ChangeTaskServiceInput — замена выбранной услуги из группы.
@@ -207,6 +210,10 @@ func (s *TaskManagement) CreateStandaloneTask(
 	if err != nil {
 		return nil, err
 	}
+	attributes, err := normalizeTaskTypeAttributes(taskType, input.Attributes)
+	if err != nil {
+		return nil, err
+	}
 	task := &domain.Task{
 		ID:            uuid.New(),
 		TaskTypeID:    &taskType.ID,
@@ -216,6 +223,7 @@ func (s *TaskManagement) CreateStandaloneTask(
 		Equipment:     equipment,
 		Services:      services,
 		Products:      products,
+		Attributes:    attributes,
 		ClientComment: comment,
 		DueDate:       input.DueDate,
 	}
@@ -262,6 +270,10 @@ func (s *TaskManagement) Build(
 	if err != nil {
 		return nil, err
 	}
+	attributes, err := normalizeTaskTypeAttributes(taskType, input.Attributes)
+	if err != nil {
+		return nil, err
+	}
 
 	task := &domain.Task{
 		ID:            uuid.New(),
@@ -275,6 +287,7 @@ func (s *TaskManagement) Build(
 		Equipment:     equipment,
 		Services:      services,
 		Products:      products,
+		Attributes:    attributes,
 	}
 	return task, nil
 }
@@ -399,6 +412,24 @@ func (s *TaskManagement) Update(ctx context.Context, input UpdateTaskInput) (*do
 	if input.ActorRole == domain.RoleEngineer &&
 		(input.ReturnReason != nil || input.RefundAmount != nil || input.RefundFinal != nil) {
 		return nil, fmt.Errorf("%w: инженер не может менять данные возврата", ErrForbidden)
+	}
+	if input.Attributes != nil {
+		if task.TaskTypeID == nil {
+			if len(*input.Attributes) > 0 {
+				return nil, invalid("у задачи нет типа для кастомных полей")
+			}
+			task.Attributes = domain.JSONB(`{}`)
+		} else {
+			taskType, err := s.taskTypes.FindByID(ctx, *task.TaskTypeID)
+			if err != nil {
+				return nil, mapRepositoryError(err)
+			}
+			attributes, err := normalizeTaskTypeAttributes(taskType, *input.Attributes)
+			if err != nil {
+				return nil, err
+			}
+			task.Attributes = attributes
+		}
 	}
 
 	oldStatus := task.Status
@@ -1080,9 +1111,6 @@ func (s *TaskManagement) buildEquipment(
 			return nil, invalid("у оборудования не указан тип")
 		}
 		counts[item.Equipment.TypeID]++
-		if _, ok := requirements[item.Equipment.TypeID]; !ok {
-			return nil, invalid("тип оборудования не предусмотрен типом задачи")
-		}
 		active, err := s.tasks.CountActiveOrdersForEquipment(ctx, equipmentID, order.ID)
 		if err != nil {
 			return nil, mapRepositoryError(err)

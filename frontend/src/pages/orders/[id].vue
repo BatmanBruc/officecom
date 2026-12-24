@@ -5,7 +5,7 @@ definePage({
   meta: { layout: 'app', requiresAuth: true, title: 'Заказ' },
 })
 
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { message } from 'antdv-next'
 import { useRoute, useRouter } from 'vue-router'
 
@@ -21,6 +21,7 @@ import { useAutoRefresh } from '@/composables/autoRefresh'
 import { useBarcodeContext } from '@/composables/barcodeContext'
 import CartridgeTaskForm from '@/components/domain/CartridgeTaskForm.vue'
 import DetailRow from '@/components/domain/DetailRow.vue'
+import NewCompanyEquipmentModal from '@/components/domain/NewCompanyEquipmentModal.vue'
 import OrderSketchCard from '@/components/domain/OrderSketchCard.vue'
 import ServiceOptionsFields from '@/components/domain/ServiceOptionsFields.vue'
 import AppBadge from '@/components/ui/AppBadge.vue'
@@ -28,6 +29,10 @@ import AppButton from '@/components/ui/AppButton.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import AppInput from '@/components/ui/AppInput.vue'
 import AppModal from '@/components/ui/AppModal.vue'
+import BaseModal from '@/components/ui/BaseModal.vue'
+import AppPhoneInput from '@/components/ui/AppPhoneInput.vue'
+import BarcodeField from '@/components/ui/BarcodeField.vue'
+import EntitySelect from '@/components/ui/EntitySelect.vue'
 import AppSelect from '@/components/ui/AppSelect.vue'
 import AppTextarea from '@/components/ui/AppTextarea.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
@@ -44,6 +49,7 @@ import type {
   ClientEquipment,
   Order,
   EquipmentItem,
+  EquipmentType,
   OrderItem,
   OrderReturn,
   OrderStatus,
@@ -56,8 +62,9 @@ import type {
   TaskType,
   User,
 } from '@/types'
-import { errorText } from '@/utils/errors'
-import { printBarcodeLabel } from '@/utils/barcode'
+import { errorText, showErrors } from '@/utils/errors'
+import { isPhoneComplete } from '@/utils/phone'
+import { printBarcodeLabel, printQrLabel, qrCodeSvg } from '@/utils/barcode'
 import { formatDate, formatDateTime, formatPersonName, formatPrice, shortId } from '@/utils/format'
 
 const props = defineProps<{ id: string }>()
@@ -72,13 +79,11 @@ const products = ref<Product[]>([])
 const engineers = ref<User[]>([])
 const loading = ref(true)
 const actionLoading = ref(false)
-const error = ref('')
 const purchasedEquipment = ref<ClientEquipment[]>([])
 const showPurchasedEquipmentModal = ref(false)
 
 const showEditOrderModal = ref(false)
 const editOrderSaving = ref(false)
-const editOrderError = ref('')
 const editOrderForm = ref<EditOrderForm>({
   clientId: '',
   engineerId: '',
@@ -95,14 +100,35 @@ const showProductModal = ref(false)
 const selectedProductId = ref('')
 const productQuantity = ref(1)
 const productSaving = ref(false)
-const productError = ref('')
 
 const showEquipmentModal = ref(false)
+const showNewEquipmentModal = ref(false)
 const saleEquipment = ref<EquipmentItem[]>([])
 const selectedEquipmentId = ref('')
 const equipmentLoading = ref(false)
 const equipmentSaving = ref(false)
-const equipmentError = ref('')
+const showManualEquipmentModal = ref(false)
+const manualEquipmentSaving = ref(false)
+const manualEquipmentBarcodeValid = ref(true)
+const equipmentTypes = ref<EquipmentType[]>([])
+const equipmentTypesLoading = ref(false)
+const manualEquipmentForm = reactive({
+  typeId: '',
+  name: '',
+  model: '',
+  barcode: '',
+  serialNumber: '',
+  comment: '',
+})
+const manualEquipmentTypeOptions = computed(() =>
+  equipmentTypes.value.map((type) => ({ value: String(type.id), label: type.name })),
+)
+const manualEquipmentBarcodeType = computed<'cartridge' | 'equipment'>(() => {
+  const type = equipmentTypes.value.find(
+    (item) => String(item.id) === manualEquipmentForm.typeId,
+  )
+  return type?.code === 'cartridge' ? 'cartridge' : 'equipment'
+})
 
 const showReturnModal = ref(false)
 const returnProductId = ref('')
@@ -111,8 +137,6 @@ const returnAmount = ref<number | null>(null)
 const returnReason = ref('')
 const returnFinal = ref(false)
 const returnSaving = ref(false)
-const returnError = ref('')
-const finalizingReturnId = ref('')
 
 const showTaskDetailsModal = ref(false)
 const detailsTask = ref<OrderTask | null>(null)
@@ -122,7 +146,6 @@ const taskReturnReason = ref('')
 const taskReturnAmount = ref<number | null>(null)
 const taskReturnFinal = ref(false)
 const taskReturnSaving = ref(false)
-const taskReturnError = ref('')
 
 const showTaskStatusModal = ref(false)
 const taskStatusTask = ref<OrderTask | null>(null)
@@ -130,50 +153,43 @@ const taskStatusTarget = ref<TaskStatus | null>(null)
 const taskStatusReason = ref('')
 const taskStatusWorkDone = ref('')
 const taskStatusSaving = ref(false)
-const taskStatusError = ref('')
 
 const showTaskModal = ref(false)
 const taskTypes = ref<TaskType[]>([])
 const defaultTaskTypeId = computed(
   () =>
-    taskTypes.value.find((type) => type.code === 'cartridge_work')?.id ??
+    taskTypes.value.find((type) => type.code === 'ordinary')?.id ??
     taskTypes.value[0]?.id ??
     '',
 )
 const selectedTaskTypeId = ref('')
 const taskAdding = ref(false)
-const taskError = ref('')
 
 const showEditTaskModal = ref(false)
 const editingTask = ref<OrderTask | null>(null)
 const editTaskPayload = ref<OrderTaskPayload | null>(null)
 const editTaskSaving = ref(false)
-const editTaskError = ref('')
 
 const showItemsEditor = ref(false)
 const editorItems = ref<EditableItem[]>([])
 const editorServiceId = ref('')
 const editorOptions = ref<Record<string, string>>({})
 const editorQuantity = ref(1)
-const editorError = ref('')
 const editorSaving = ref(false)
 
 const completingItem = ref<OrderItem | null>(null)
 const workDone = ref('')
 const itemSaving = ref(false)
-const itemError = ref('')
 
 const priceItem = ref<OrderItem | null>(null)
 const newItemPrice = ref('')
 const priceComment = ref('')
 const priceSaving = ref(false)
-const priceError = ref('')
 
 const showStatusModal = ref(false)
 const statusValue = ref<OrderStatus>('new')
 const statusComment = ref('')
 const statusSaving = ref(false)
-const statusError = ref('')
 
 interface EditableItem {
   key: string
@@ -190,6 +206,7 @@ interface DisplayEquipment {
   barcode: string
   serial_number: string
   comment: string
+  typeName?: string
 }
 
 const EVENT_LABELS: Record<string, string> = {
@@ -222,6 +239,9 @@ const canManage = computed(() => auth.role === 'manager' || auth.role === 'admin
 const isAdmin = computed(() => auth.role === 'admin')
 const isClient = computed(() => auth.role === 'client')
 const isEngineer = computed(() => auth.role === 'engineer')
+const orderQrSvg = computed(() =>
+  order.value?.number ? qrCodeSvg(order.value.number) : '',
+)
 const canDeleteOrder = computed(() => {
   if (!isAdmin.value || !order.value) return false
   return order.value.payment_status === 'unpaid' && order.value.paid_amount === 0
@@ -253,11 +273,6 @@ const editClientOptions = computed(() => {
   }
   return options
 })
-const hasNonFinalTaskReturn = computed(() =>
-  (order.value?.returns ?? []).some(
-    (item) => item.target_type === 'task' && !item.final,
-  ),
-)
 const canMarkItems = computed(
   () => order.value?.status === 'formed' && canManage.value,
 )
@@ -331,8 +346,85 @@ const manualEquipment = computed<DisplayEquipment[]>(() => {
       barcode: item.barcode,
       serial_number: item.serial_number,
       comment: item.comment,
+      typeName: item.type?.name ?? '',
     }))
 })
+
+async function loadEquipmentTypes(): Promise<void> {
+  if (equipmentTypes.value.length > 0) return
+  equipmentTypesLoading.value = true
+  try {
+    equipmentTypes.value = await equipmentApi.listTypes()
+  } catch (caught) {
+    message.error(errorText(caught, 'Не удалось загрузить типы оборудования'))
+  } finally {
+    equipmentTypesLoading.value = false
+  }
+}
+
+function openManualEquipmentModal(): void {
+  manualEquipmentForm.typeId = ''
+  manualEquipmentForm.name = ''
+  manualEquipmentForm.model = ''
+  manualEquipmentForm.barcode = ''
+  manualEquipmentForm.serialNumber = ''
+  manualEquipmentForm.comment = ''
+  manualEquipmentBarcodeValid.value = true
+  showManualEquipmentModal.value = true
+  void loadEquipmentTypes()
+}
+
+async function saveManualEquipment(): Promise<void> {
+  const current = order.value
+  if (!current) return
+  const name = manualEquipmentForm.name.trim()
+  const barcode = manualEquipmentForm.barcode.trim()
+  const errors: string[] = []
+  if (!manualEquipmentForm.typeId) {
+    errors.push('Выберите тип оборудования')
+  }
+  if (!name) {
+    errors.push('Укажите название оборудования')
+  }
+  if (!barcode) {
+    errors.push('Укажите штрихкод оборудования')
+  } else if (!manualEquipmentBarcodeValid.value) {
+    errors.push('Введите корректный штрихкод EAN-13')
+  }
+  if ((current.equipment ?? []).some((item) => item.barcode.trim() === barcode)) {
+    errors.push('Оборудование с таким штрихкодом уже есть в заказе')
+  }
+  if (errors.length) {
+    showErrors(errors)
+    return
+  }
+  manualEquipmentSaving.value = true
+  try {
+    const equipment = (current.equipment ?? []).map((item) => ({
+      name: item.name,
+      model: item.model,
+      barcode: item.barcode,
+      serial_number: item.serial_number,
+      comment: item.comment,
+      ...(item.type_id ? { type_id: item.type_id } : {}),
+    }))
+    equipment.push({
+      name,
+      model: manualEquipmentForm.model.trim(),
+      barcode,
+      serial_number: manualEquipmentForm.serialNumber.trim(),
+      comment: manualEquipmentForm.comment.trim(),
+      type_id: Number(manualEquipmentForm.typeId),
+    })
+    order.value = await ordersApi.update(current.id, { equipment })
+    showManualEquipmentModal.value = false
+    message.success('Оборудование добавлено')
+  } catch (caught) {
+    message.error(errorText(caught, 'Не удалось добавить оборудование'))
+  } finally {
+    manualEquipmentSaving.value = false
+  }
+}
 
 interface DisplayProduct {
   id: string
@@ -362,19 +454,21 @@ const canAddProducts = computed(
 async function load(silent = false): Promise<void> {
   if (!silent) {
     loading.value = true
-    error.value = ''
   }
   try {
     const loaded = await ordersApi.get(props.id)
     order.value = loaded
-    error.value = ''
+    if (canManage.value && loaded.status === 'new') {
+      await router.replace({ name: 'order-new', query: { draft: loaded.id } })
+      return
+    }
     if (detailsTask.value) {
       const updated = loaded.tasks?.find((task) => task.id === detailsTask.value?.id)
       if (updated) detailsTask.value = updated
     }
   } catch (e) {
     if (!silent) {
-      error.value = errorText(e, 'Не удалось загрузить заказ')
+      message.error(errorText(e, 'Не удалось загрузить заказ'))
     }
   } finally {
     if (!silent) loading.value = false
@@ -477,7 +571,6 @@ function openEditOrder(): void {
     isAsap: order.value.is_asap,
     dueDate: toDateTimeLocal(order.value.due_date),
   }
-  editOrderError.value = ''
   showEditOrderModal.value = true
   void loadClients()
 }
@@ -485,21 +578,24 @@ function openEditOrder(): void {
 async function saveOrderEdit(): Promise<void> {
   if (!order.value) return
   const form = editOrderForm.value
+  const errors: string[] = []
   if (!form.contactName.trim()) {
-    editOrderError.value = 'Укажите контактное лицо'
-    return
+    errors.push('Укажите контактное лицо')
   }
   if (!form.contactPhone.trim()) {
-    editOrderError.value = 'Укажите телефон'
-    return
+    errors.push('Укажите телефон')
+  } else if (!isPhoneComplete(form.contactPhone)) {
+    errors.push('Телефон должен содержать 11 цифр в формате +7')
   }
   if (form.fulfillment === 'delivery' && !form.address.trim()) {
-    editOrderError.value = 'Для выезда нужен адрес'
+    errors.push('Для выезда нужен адрес')
+  }
+  if (errors.length) {
+    showErrors(errors)
     return
   }
 
   editOrderSaving.value = true
-  editOrderError.value = ''
   try {
     const previousEngineerId = order.value.engineer_id ?? ''
     let updated = await ordersApi.update(order.value.id, {
@@ -520,7 +616,7 @@ async function saveOrderEdit(): Promise<void> {
     showEditOrderModal.value = false
     message.success('Заказ сохранён')
   } catch (caught) {
-    editOrderError.value = errorText(caught, 'Не удалось сохранить заказ')
+    message.error(errorText(caught, 'Не удалось сохранить заказ'))
   } finally {
     editOrderSaving.value = false
   }
@@ -531,8 +627,8 @@ function openTaskModal(): void {
     message.error('Добавлять задачи может менеджер или администратор')
     return
   }
+  if (!order.value?.client?.id) return
   selectedTaskTypeId.value = defaultTaskTypeId.value
-  taskError.value = ''
   showTaskModal.value = true
   if (taskTypes.value.length === 0) void loadTaskTypes()
 }
@@ -542,7 +638,6 @@ async function saveTask(value: {
 }): Promise<void> {
   if (!order.value) return
   taskAdding.value = true
-  taskError.value = ''
   try {
     for (const item of value.tasks) {
       await tasksApi.create(order.value.id, item.payload)
@@ -551,7 +646,7 @@ async function saveTask(value: {
     await load()
     message.success('Задача добавлена')
   } catch (caught) {
-    taskError.value = errorText(caught, 'Не удалось добавить задачу')
+    message.error(errorText(caught, 'Не удалось добавить задачу'))
   } finally {
     taskAdding.value = false
   }
@@ -585,8 +680,8 @@ function openEditTask(key: string): void {
     ...(task.engineer_id ? { engineer_id: task.engineer_id } : {}),
     ...(task.client_comment ? { comment: task.client_comment } : {}),
     ...(task.due_date ? { due_date: task.due_date } : {}),
+    ...(task.attributes ? { attributes: { ...task.attributes } } : {}),
   }
-  editTaskError.value = ''
   showEditTaskModal.value = true
 }
 
@@ -598,7 +693,6 @@ async function saveEditedTask(value: {
   if (!payload) return
 
   editTaskSaving.value = true
-  editTaskError.value = ''
   try {
     await tasksApi.updateComposition(editingTask.value.id, {
       services: payload.service_selections,
@@ -609,6 +703,7 @@ async function saveEditedTask(value: {
         ? { engineer_id: payload.engineer_id }
         : { clear_engineer: true }),
       ...(payload.comment !== undefined ? { comment: payload.comment } : {}),
+      ...(payload.attributes ? { attributes: payload.attributes } : {}),
     })
     showEditTaskModal.value = false
     editingTask.value = null
@@ -616,7 +711,7 @@ async function saveEditedTask(value: {
     await load()
     message.success('Задача изменена')
   } catch (caught) {
-    editTaskError.value = errorText(caught, 'Не удалось изменить задачу')
+    message.error(errorText(caught, 'Не удалось изменить задачу'))
   } finally {
     editTaskSaving.value = false
   }
@@ -626,20 +721,17 @@ function closeEditTask(): void {
   showEditTaskModal.value = false
   editingTask.value = null
   editTaskPayload.value = null
-  editTaskError.value = ''
 }
 
 function openProductModal(): void {
   selectedProductId.value = ''
   productQuantity.value = 1
-  productError.value = ''
   showProductModal.value = true
   if (products.value.length === 0) void loadProducts()
 }
 
 async function openEquipmentModal(): Promise<void> {
   selectedEquipmentId.value = ''
-  equipmentError.value = ''
   showEquipmentModal.value = true
   equipmentLoading.value = true
   try {
@@ -649,7 +741,7 @@ async function openEquipmentModal(): Promise<void> {
     )
   } catch (caught) {
     saleEquipment.value = []
-    equipmentError.value = errorText(caught, 'Не удалось загрузить оборудование')
+    message.error(errorText(caught, 'Не удалось загрузить оборудование'))
   } finally {
     equipmentLoading.value = false
   }
@@ -657,11 +749,10 @@ async function openEquipmentModal(): Promise<void> {
 
 async function saveEquipment(): Promise<void> {
   if (!order.value || !selectedEquipmentId.value) {
-    equipmentError.value = 'Выберите оборудование'
+    message.error('Выберите оборудование')
     return
   }
   equipmentSaving.value = true
-  equipmentError.value = ''
   try {
     order.value = await ordersApi.addEquipment(
       order.value.id,
@@ -670,19 +761,25 @@ async function saveEquipment(): Promise<void> {
     showEquipmentModal.value = false
     message.success('Оборудование добавлено')
   } catch (caught) {
-    equipmentError.value = errorText(caught, 'Не удалось добавить оборудование')
+    message.error(errorText(caught, 'Не удалось добавить оборудование'))
   } finally {
     equipmentSaving.value = false
   }
 }
 
+function onCompanyEquipmentCreated(equipment: EquipmentItem): void {
+  saleEquipment.value = [...saleEquipment.value, equipment]
+  selectedEquipmentId.value = String(equipment.id)
+  showNewEquipmentModal.value = false
+  void saveEquipment()
+}
+
 async function saveProduct(): Promise<void> {
   if (!order.value || !selectedProductId.value) {
-    productError.value = 'Выберите товар'
+    message.error('Выберите товар')
     return
   }
   productSaving.value = true
-  productError.value = ''
   try {
     order.value = await ordersApi.addProduct(
       order.value.id,
@@ -691,7 +788,7 @@ async function saveProduct(): Promise<void> {
     )
     showProductModal.value = false
   } catch (e) {
-    productError.value = errorText(e, 'Не удалось добавить товар')
+    message.error(errorText(e, 'Не удалось добавить товар'))
   } finally {
     productSaving.value = false
   }
@@ -705,7 +802,9 @@ async function addProductByBarcode(code: string): Promise<void> {
   }
   try {
     const page = await productsApi.list({ search: code, limit: 5 })
-    const product = page.items.find((item) => item.barcode === code)
+    const product = page.items.find(
+      (item) => item.barcode === code || item.external_barcode === code,
+    )
     if (!product) {
       message.error(`Товар со штрихкодом ${code} не найден`)
       return
@@ -810,24 +909,25 @@ function openProductReturn(product: DisplayProduct): void {
   returnAmount.value = product.totalPrice ?? 0
   returnReason.value = ''
   returnFinal.value = false
-  returnError.value = ''
   showReturnModal.value = true
 }
 
 async function saveProductReturn(): Promise<void> {
   if (!order.value) return
   const reason = returnReason.value.trim()
+  const errors: string[] = []
   if (!reason) {
-    returnError.value = 'Укажите причину возврата'
-    return
+    errors.push('Укажите причину возврата')
   }
   const amount = returnAmount.value ?? 0
   if (amount <= 0) {
-    returnError.value = 'Укажите сумму возврата'
+    errors.push('Укажите сумму возврата')
+  }
+  if (errors.length) {
+    showErrors(errors)
     return
   }
   returnSaving.value = true
-  returnError.value = ''
   try {
     order.value = await ordersApi.createReturn(order.value.id, {
       target_type: 'product',
@@ -839,7 +939,7 @@ async function saveProductReturn(): Promise<void> {
     showReturnModal.value = false
     message.success('Возврат оформлен')
   } catch (caught) {
-    returnError.value = errorText(caught, 'Не удалось оформить возврат')
+    message.error(errorText(caught, 'Не удалось оформить возврат'))
   } finally {
     returnSaving.value = false
   }
@@ -852,23 +952,6 @@ function returnTargetName(item: OrderReturn): string {
   }
   const product = order.value?.products?.find((entry) => entry.id === item.order_product_id)
   return product?.product_name || 'Товар'
-}
-
-async function finalizeReturn(item: OrderReturn): Promise<void> {
-  if (!order.value) return
-  finalizingReturnId.value = item.id
-  try {
-    order.value = await ordersApi.updateReturn(order.value.id, item.id, { final: true })
-    message.success('Возврат стал окончательным')
-  } catch (caught) {
-    message.error(errorText(caught, 'Не удалось изменить возврат'))
-  } finally {
-    finalizingReturnId.value = ''
-  }
-}
-
-function canFinalizeReturn(item: OrderReturn): boolean {
-  return orderPaidAndCompleted.value
 }
 
 function taskValue(task: OrderTask): number {
@@ -915,30 +998,29 @@ function openTaskReturn(task: OrderTask): void {
   taskReturnReason.value = ''
   taskReturnAmount.value = taskValue(task)
   taskReturnFinal.value = false
-  taskReturnError.value = ''
   showTaskReturnModal.value = true
 }
 
 async function saveTaskReturn(): Promise<void> {
   if (!order.value || !returnTask.value) return
   const reason = taskReturnReason.value.trim()
+  const errors: string[] = []
   if (!reason) {
-    taskReturnError.value = 'Укажите причину возврата'
-    return
+    errors.push('Укажите причину возврата')
   }
   const amount = taskReturnAmount.value ?? 0
   if (amount <= 0) {
-    taskReturnError.value = 'Укажите сумму возврата'
-    return
+    errors.push('Укажите сумму возврата')
   }
   if (taskReturnFinal.value && !orderPaidAndCompleted.value) {
-    taskReturnError.value =
-      'Окончательный отказ доступен только после оплаты и завершения заказа'
+    errors.push('Окончательный отказ доступен только после оплаты и завершения заказа')
+  }
+  if (errors.length) {
+    showErrors(errors)
     return
   }
 
   taskReturnSaving.value = true
-  taskReturnError.value = ''
   try {
     await tasksApi.update(returnTask.value.id, {
       status: 'returned',
@@ -950,7 +1032,7 @@ async function saveTaskReturn(): Promise<void> {
     await load()
     message.success('Возврат оформлен')
   } catch (caught) {
-    taskReturnError.value = errorText(caught, 'Не удалось оформить возврат')
+    message.error(errorText(caught, 'Не удалось оформить возврат'))
   } finally {
     taskReturnSaving.value = false
   }
@@ -989,7 +1071,6 @@ function openTaskStatusModal(task: OrderTask, target: TaskStatus): void {
   taskStatusTarget.value = target
   taskStatusReason.value = ''
   taskStatusWorkDone.value = ''
-  taskStatusError.value = ''
   showTaskStatusModal.value = true
 }
 
@@ -1003,21 +1084,22 @@ async function saveTaskStatus(): Promise<void> {
   const task = taskStatusTask.value
   const reason = taskStatusReason.value.trim()
   const workDone = taskStatusWorkDone.value.trim()
+  const errors: string[] = []
   if (target === 'postponed' && !reason) {
-    taskStatusError.value = 'Укажите причину откладывания'
-    return
+    errors.push('Укажите причину откладывания')
   }
   if (target === 'done' && !workDone) {
-    taskStatusError.value = 'Опишите, что сделано'
-    return
+    errors.push('Опишите, что сделано')
   }
   if (target === 'refused' && !reason) {
-    taskStatusError.value = 'Укажите причину отказа'
+    errors.push('Укажите причину отказа')
+  }
+  if (errors.length) {
+    showErrors(errors)
     return
   }
 
   taskStatusSaving.value = true
-  taskStatusError.value = ''
   try {
     await tasksApi.update(task.id, {
       status: target,
@@ -1029,7 +1111,7 @@ async function saveTaskStatus(): Promise<void> {
     await load()
     message.success(`Статус задачи: ${TASK_STATUS_META[target].label}`)
   } catch (caught) {
-    taskStatusError.value = errorText(caught, 'Не удалось изменить статус задачи')
+    message.error(errorText(caught, 'Не удалось изменить статус задачи'))
   } finally {
     taskStatusSaving.value = false
   }
@@ -1100,6 +1182,8 @@ const hasOpenOrderDialog = computed(() =>
       showPurchasedEquipmentModal.value ||
       showProductModal.value ||
       showEquipmentModal.value ||
+      showManualEquipmentModal.value ||
+      manualEquipmentSaving.value ||
       showReturnModal.value ||
       showTaskDetailsModal.value ||
       showTaskReturnModal.value ||
@@ -1134,11 +1218,10 @@ watch(
 async function runAction(action: () => Promise<Order>): Promise<void> {
   if (!order.value) return
   actionLoading.value = true
-  error.value = ''
   try {
     order.value = await action()
   } catch (e) {
-    error.value = errorText(e, 'Не удалось выполнить действие')
+    message.error(errorText(e, 'Не удалось выполнить действие'))
   } finally {
     actionLoading.value = false
   }
@@ -1153,14 +1236,12 @@ function openStatusModal(): void {
   }
   statusValue.value = options[0].value
   statusComment.value = ''
-  statusError.value = ''
   showStatusModal.value = true
 }
 
 async function saveStatus(): Promise<void> {
   if (!order.value) return
   statusSaving.value = true
-  statusError.value = ''
   try {
     order.value = await ordersApi.setStatus(
       order.value.id,
@@ -1169,7 +1250,7 @@ async function saveStatus(): Promise<void> {
     )
     showStatusModal.value = false
   } catch (e) {
-    statusError.value = errorText(e, 'Не удалось изменить статус')
+    message.error(errorText(e, 'Не удалось изменить статус'))
   } finally {
     statusSaving.value = false
   }
@@ -1179,19 +1260,17 @@ function openPriceItem(item: OrderItem): void {
   priceItem.value = item
   newItemPrice.value = item.unit_price.toString()
   priceComment.value = ''
-  priceError.value = ''
 }
 
 async function saveItemPrice(): Promise<void> {
   if (!order.value || !priceItem.value) return
   const price = Number(newItemPrice.value.replace(',', '.'))
   if (!Number.isFinite(price) || price <= priceItem.value.unit_price) {
-    priceError.value = 'Новая цена должна быть выше текущей'
+    message.error('Новая цена должна быть выше текущей')
     return
   }
 
   priceSaving.value = true
-  priceError.value = ''
   try {
     order.value = await ordersApi.updateItemPrice(
       order.value.id,
@@ -1201,7 +1280,7 @@ async function saveItemPrice(): Promise<void> {
     )
     priceItem.value = null
   } catch (e) {
-    priceError.value = errorText(e, 'Не удалось изменить цену')
+    message.error(errorText(e, 'Не удалось изменить цену'))
   } finally {
     priceSaving.value = false
   }
@@ -1210,18 +1289,16 @@ async function saveItemPrice(): Promise<void> {
 function openCompleteItem(item: OrderItem): void {
   completingItem.value = item
   workDone.value = ''
-  itemError.value = ''
 }
 
 async function saveItemCompletion(): Promise<void> {
   if (!order.value || !completingItem.value) return
   const value = workDone.value.trim()
   if (!value) {
-    itemError.value = 'Заполните, что сделано по услуге'
+    message.error('Заполните, что сделано по услуге')
     return
   }
   itemSaving.value = true
-  itemError.value = ''
   try {
     order.value = await ordersApi.completeItem(
       order.value.id,
@@ -1231,7 +1308,7 @@ async function saveItemCompletion(): Promise<void> {
     completingItem.value = null
     workDone.value = ''
   } catch (e) {
-    itemError.value = errorText(e, 'Не удалось отметить услугу')
+    message.error(errorText(e, 'Не удалось отметить услугу'))
   } finally {
     itemSaving.value = false
   }
@@ -1241,7 +1318,6 @@ async function confirmPayment(): Promise<void> {
   const current = order.value
   if (!current) return
   actionLoading.value = true
-  error.value = ''
   try {
     const updated = await ordersApi.confirmPayment(current.id)
     order.value = updated
@@ -1253,7 +1329,7 @@ async function confirmPayment(): Promise<void> {
       message.success('Оплата подтверждена')
     }
   } catch (caught) {
-    error.value = errorText(caught, 'Не удалось подтвердить оплату')
+    message.error(errorText(caught, 'Не удалось подтвердить оплату'))
   } finally {
     actionLoading.value = false
   }
@@ -1262,6 +1338,17 @@ async function confirmPayment(): Promise<void> {
 function printPurchasedBarcode(item: ClientEquipment): void {
   if (!printBarcodeLabel(item.barcode)) {
     message.error('Разрешите всплывающие окна для печати штрихкода')
+  }
+}
+
+function printOrderQr(): void {
+  const number = order.value?.number
+  if (!number) {
+    message.error('У заказа нет номера')
+    return
+  }
+  if (!printQrLabel(number, `Заказ № ${number}`)) {
+    message.error('Разрешите всплывающие окна для печати QR-кода')
   }
 }
 
@@ -1279,7 +1366,7 @@ async function deleteOrder(): Promise<void> {
     message.success('Заказ удалён')
     await router.push('/orders')
   } catch (caught) {
-    error.value = errorText(caught, 'Не удалось удалить заказ')
+    message.error(errorText(caught, 'Не удалось удалить заказ'))
   } finally {
     orderDeleting.value = false
   }
@@ -1312,7 +1399,6 @@ const editorTotal = computed(() =>
 
 watch(editorServiceId, () => {
   editorOptions.value = {}
-  editorError.value = ''
 })
 
 function serviceFallback(item: Order['items'][number]): Service {
@@ -1322,6 +1408,7 @@ function serviceFallback(item: Order['items'][number]): Service {
     name: item.service_name,
     description: '',
     technical_doc_url: item.technical_doc_url,
+    external_id: '',
     base_price: item.unit_price,
     without_price: false,
     currency: order.value?.currency ?? 'RUB',
@@ -1374,29 +1461,32 @@ async function openItemsEditor(): Promise<void> {
   editorServiceId.value = services.value[0]?.id ?? ''
   editorOptions.value = {}
   editorQuantity.value = 1
-  editorError.value = ''
   showItemsEditor.value = true
 }
 
 function addEditorItem(): void {
-  editorError.value = ''
   const service = editorService.value
+  const errors: string[] = []
   if (!service) {
-    editorError.value = 'Выберите услугу'
-    return
+    errors.push('Выберите услугу')
   }
   const quantity = Number(editorQuantity.value)
   if (!Number.isInteger(quantity) || quantity < 1 || quantity > 1000) {
-    editorError.value = 'Количество должно быть от 1 до 1000'
-    return
+    errors.push('Количество должно быть от 1 до 1000')
   }
-  for (const option of service.options) {
-    const value = editorOptions.value[option.key]?.trim() ?? ''
-    if (option.required && !value) {
-      editorError.value = `Заполните опцию «${option.label}»`
-      return
+  if (service) {
+    for (const option of service.options) {
+      const value = editorOptions.value[option.key]?.trim() ?? ''
+      if (option.required && !value) {
+        errors.push(`Заполните опцию «${option.label}»`)
+      }
     }
   }
+  if (errors.length) {
+    showErrors(errors)
+    return
+  }
+  if (!service) return
   editorItems.value.push({
     key: `${service.id}-${Date.now()}`,
     service,
@@ -1415,11 +1505,10 @@ function removeEditorItem(key: string): void {
 async function saveItems(): Promise<void> {
   if (!order.value) return
   if (editorItems.value.length === 0) {
-    editorError.value = 'В заказе должна остаться хотя бы одна услуга'
+    message.error('В заказе должна остаться хотя бы одна услуга')
     return
   }
   editorSaving.value = true
-  editorError.value = ''
   try {
     order.value = await ordersApi.update(order.value.id, {
       items: editorItems.value.map((item) => ({
@@ -1430,7 +1519,7 @@ async function saveItems(): Promise<void> {
     })
     showItemsEditor.value = false
   } catch (e) {
-    editorError.value = errorText(e, 'Не удалось изменить состав заказа')
+    message.error(errorText(e, 'Не удалось изменить состав заказа'))
   } finally {
     editorSaving.value = false
   }
@@ -1442,7 +1531,6 @@ async function saveItems(): Promise<void> {
   <div>
     <PageHeader
       :title="order ? `Заказ #${order.number || order.external_id || shortId(order.id)}` : `Заказ #${shortId(props.id)}`"
-      description="Состав заказа, оборудование, оплата и история."
       eyebrow="Заказ"
     >
       <template #actions>
@@ -1472,9 +1560,9 @@ async function saveItems(): Promise<void> {
           <template #icon><AppIcon name="link" class="size-4" /></template>
           Ссылка
         </AppButton>
-        <AppButton to="/orders" variant="ghost">
+        <AppButton :to="isEngineer ? '/tasks' : '/orders'" variant="ghost">
           <template #icon><AppIcon name="arrow-left" class="size-4" /></template>
-          К списку
+          {{ isEngineer ? 'К задачам' : 'К списку' }}
         </AppButton>
         <a-button
           v-if="canDeleteOrder"
@@ -1493,14 +1581,30 @@ async function saveItems(): Promise<void> {
     </div>
 
     <div v-else-if="!order" class="rounded-xl border border-red-200 bg-red-50 px-5 py-6 text-sm text-red-700">
-      {{ error || 'Заказ не найден' }}
+      Заказ не найден
       <AppButton variant="secondary" class="mt-3" @click="load">Повторить</AppButton>
     </div>
 
     <div v-else class="space-y-6">
-      <p v-if="error" class="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-700">
-        {{ error }}
-      </p>
+      <div
+        v-if="order.number && !isEngineer"
+        class="flex flex-wrap items-center gap-4 rounded-2xl border border-slate-200 bg-white p-5"
+      >
+        <div
+          class="w-28 shrink-0 [&_svg]:block [&_svg]:h-full [&_svg]:w-full"
+          v-html="orderQrSvg"
+        ></div>
+        <div class="min-w-0 flex-1">
+          <p class="text-xs uppercase tracking-wide text-slate-400">Номер заказа</p>
+          <p class="mt-0.5 font-mono text-2xl font-semibold text-slate-900">
+            {{ order.number }}
+          </p>
+          <AppButton class="mt-3" variant="secondary" @click="printOrderQr">
+            <template #icon><AppIcon name="printer" class="size-4" /></template>
+            Печать QR
+          </AppButton>
+        </div>
+      </div>
 
       <OrderSketchCard
         :order="order"
@@ -1513,6 +1617,7 @@ async function saveItems(): Promise<void> {
             v-if="canManage && order.status !== 'completed'"
             size="sm"
             variant="secondary"
+            :disabled="!order.client"
             @click="openTaskModal"
           >
             <template #icon><AppIcon name="plus" class="size-4" /></template>
@@ -1653,21 +1758,39 @@ async function saveItems(): Promise<void> {
                 </DetailRow>
               </div>
             </section>
-            <section v-if="manualEquipment.length" class="space-y-2 border-t border-slate-100 pt-3">
-              <h3 class="text-sm font-semibold text-slate-900">Оборудование вне задач</h3>
-              <div class="grid gap-2">
+            <section
+              v-if="manualEquipment.length || (canManage && order.status !== 'completed')"
+              class="space-y-2 border-t border-slate-100 pt-3"
+            >
+              <div class="flex items-center justify-between gap-2">
+                <h3 class="text-sm font-semibold text-slate-900">Оборудование вне задач</h3>
+                <AppButton
+                  v-if="canManage && order.status !== 'completed'"
+                  size="sm"
+                  variant="secondary"
+                  @click="openManualEquipmentModal"
+                >
+                  <template #icon><AppIcon name="plus" class="size-4" /></template>
+                  Добавить
+                </AppButton>
+              </div>
+              <div v-if="manualEquipment.length" class="grid gap-2">
                 <div
                   v-for="item in manualEquipment"
                   :key="item.key"
                   class="rounded-xl border border-slate-200 p-3"
                 >
                   <p class="text-sm font-medium text-slate-900">{{ item.name }}</p>
+                  <p v-if="item.typeName" class="mt-0.5 text-xs text-slate-500">
+                    Тип: {{ item.typeName }}
+                  </p>
                   <p v-if="item.model" class="mt-0.5 text-xs text-slate-500">Модель: {{ item.model }}</p>
                   <p v-if="item.serial_number" class="mt-0.5 text-xs text-slate-500">Серийный номер: {{ item.serial_number }}</p>
                   <p v-if="item.barcode" class="mt-0.5 font-mono text-xs text-slate-400">{{ item.barcode }}</p>
                   <p v-if="item.comment" class="mt-1 text-xs text-slate-600">{{ item.comment }}</p>
                 </div>
               </div>
+              <p v-else class="text-sm text-slate-500">Оборудования вне задач нет.</p>
             </section>
             <section v-if="order.returns?.length" class="space-y-2 border-t border-slate-100 pt-3">
               <h3 class="text-sm font-semibold text-slate-900">Возвраты</h3>
@@ -1679,7 +1802,7 @@ async function saveItems(): Promise<void> {
                 >
                   <div class="flex items-start justify-between gap-2">
                     <p class="min-w-0 text-sm font-medium text-slate-900">{{ returnTargetName(item) }}</p>
-                    <AppBadge :tone="item.final ? 'success' : 'warning'">
+                    <AppBadge :tone="item.final ? 'danger' : 'warning'">
                       {{ item.final ? 'Окончательный' : 'Не окончательный' }}
                     </AppBadge>
                   </div>
@@ -1689,25 +1812,8 @@ async function saveItems(): Promise<void> {
                   <p class="mt-1 text-xs text-slate-500">
                     Сумма: {{ formatPrice(item.amount, order.currency) }}
                   </p>
-                  <AppButton
-                    v-if="canManage && !item.final"
-                    class="mt-2"
-                    size="sm"
-                    variant="secondary"
-                    :disabled="!canFinalizeReturn(item)"
-                    :loading="finalizingReturnId === item.id"
-                    @click="finalizeReturn(item)"
-                  >
-                    Окончательный
-                  </AppButton>
                 </div>
               </div>
-              <p
-                v-if="hasNonFinalTaskReturn && !orderPaidAndCompleted"
-                class="text-xs text-slate-500"
-              >
-                Окончательный отказ по задаче доступен только после оплаты и завершения заказа.
-              </p>
             </section>
           </div>
         </template>
@@ -1778,7 +1884,6 @@ async function saveItems(): Promise<void> {
     <AppModal
       v-if="showEditOrderModal && order"
       title="Редактировать заказ"
-      description="Измените клиента, ответственного, контакты, способ получения и дополнительные условия."
       @close="showEditOrderModal = false"
     >
       <div class="space-y-4">
@@ -1789,7 +1894,6 @@ async function saveItems(): Promise<void> {
             :options="editClientOptions"
             show-search
             option-filter-prop="label"
-            placeholder="Выберите клиента"
             class="w-full"
           />
         </div>
@@ -1805,10 +1909,9 @@ async function saveItems(): Promise<void> {
           size="middle"
           required
         />
-        <AppInput
+        <AppPhoneInput
           v-model="editOrderForm.contactPhone"
           label="Телефон"
-          type="tel"
           size="middle"
           required
         />
@@ -1849,7 +1952,6 @@ async function saveItems(): Promise<void> {
             class="w-full"
           />
         </div>
-        <p v-if="editOrderError" class="text-sm text-red-600">{{ editOrderError }}</p>
       </div>
       <template #footer>
         <AppButton variant="secondary" @click="showEditOrderModal = false">Отмена</AppButton>
@@ -1860,7 +1962,6 @@ async function saveItems(): Promise<void> {
     <AppModal
       v-if="showPurchasedEquipmentModal"
       title="Оборудование клиента"
-      description="Купленные картриджи добавлены в оборудование клиента. QR-коды можно распечатать."
       @close="showPurchasedEquipmentModal = false"
     >
       <div class="space-y-2">
@@ -1887,7 +1988,6 @@ async function saveItems(): Promise<void> {
     <AppModal
       v-if="showStatusModal && order"
       title="Статус заказа"
-      description="Выберите новый статус и при необходимости добавьте комментарий."
       @close="showStatusModal = false"
     >
       <div class="space-y-4">
@@ -1899,13 +1999,9 @@ async function saveItems(): Promise<void> {
         <AppTextarea
           v-model="statusComment"
           label="Комментарий"
-          placeholder="Необязательно"
           :rows="3"
           :maxlength="2000"
         />
-        <p v-if="statusError" class="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
-          {{ statusError }}
-        </p>
       </div>
 
       <template #footer>
@@ -1918,12 +2014,11 @@ async function saveItems(): Promise<void> {
       v-if="showItemsEditor && order"
       wide
       title="Состав заказа"
-      description="Можно удалить позиции, изменить количество и добавить услуги."
       @close="showItemsEditor = false"
     >
       <div class="space-y-4">
         <div v-if="editorItems.length === 0" class="rounded-xl border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500">
-          В заказе не осталось услуг. Добавьте хотя бы одну.
+          Услуг нет.
         </div>
 
         <div v-else class="space-y-2">
@@ -2007,9 +2102,6 @@ async function saveItems(): Promise<void> {
           </span>
         </div>
 
-        <p v-if="editorError" class="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
-          {{ editorError }}
-        </p>
       </div>
 
       <template #footer>
@@ -2023,7 +2115,6 @@ async function saveItems(): Promise<void> {
     <AppModal
       v-if="completingItem && order"
       title="Завершение услуги"
-      description="Опишите, что именно сделано по этой услуге. Без описания отметить нельзя."
       @close="completingItem = null"
     >
       <div class="space-y-4">
@@ -2037,11 +2128,8 @@ async function saveItems(): Promise<void> {
         <AppTextarea
           v-model="workDone"
           label="Что сделано"
-          placeholder="Например: заменил картридж, прочистил печатающую головку, проверил тестовую печать"
           :rows="5"
           :maxlength="2000"
-          :error="itemError"
-          hint="Обязательное поле, до 2000 символов."
         />
       </div>
 
@@ -2061,7 +2149,6 @@ async function saveItems(): Promise<void> {
     <AppModal
       v-if="priceItem && order"
       title="Изменение стоимости услуги"
-      description="Новая цена должна быть выше начальной. Укажите причину изменения."
       @close="priceItem = null"
     >
       <div class="space-y-4">
@@ -2079,14 +2166,12 @@ async function saveItems(): Promise<void> {
           v-model="newItemPrice"
           label="Новая цена, ₽"
           type="number"
-          :error="priceError"
         />
 
         <AppTextarea
           v-model="priceComment"
           label="Причина изменения"
           :rows="3"
-          placeholder="Например: потребовалась замена дополнительного узла"
         />
       </div>
 
@@ -2097,13 +2182,12 @@ async function saveItems(): Promise<void> {
         </AppButton>
       </template>
     </AppModal>
-    <a-modal
-      :open="showTaskModal"
+    <BaseModal
+      v-if="showTaskModal"
       title="Новая задача"
-      :footer="null"
       width="720px"
       :mask-closable="false"
-      @cancel="showTaskModal = false"
+      @close="showTaskModal = false"
     >
       <div class="space-y-4">
         <AppSelect
@@ -2116,22 +2200,21 @@ async function saveItems(): Promise<void> {
           v-if="selectedTaskTypeId"
           :key="selectedTaskTypeId"
           :client-id="order?.client?.id || ''"
+          :client-phone="order?.contact_phone || order?.client?.phone || ''"
           :task-type-id="selectedTaskTypeId"
           :engineers="engineers"
           @saved="saveTask"
           @cancel="showTaskModal = false"
         />
-        <p v-if="taskError" class="text-sm text-red-600">{{ taskError }}</p>
       </div>
-    </a-modal>
+    </BaseModal>
 
-    <a-modal
-      :open="showEditTaskModal"
+    <BaseModal
+      v-if="showEditTaskModal"
       title="Изменить задачу"
-      :footer="null"
       width="720px"
       :mask-closable="false"
-      @cancel="closeEditTask"
+      @close="closeEditTask"
     >
       <div v-if="!order?.client" class="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
         Для задачи нужен клиент заказа.
@@ -2144,6 +2227,7 @@ async function saveItems(): Promise<void> {
           <CartridgeTaskForm
             :key="editingTask.id"
             :client-id="order?.client?.id || ''"
+            :client-phone="order?.contact_phone || order?.client?.phone || ''"
             :task-type-id="editingTask.task_type_id || ''"
             :initial-task="editTaskPayload"
             :engineers="engineers"
@@ -2153,9 +2237,8 @@ async function saveItems(): Promise<void> {
             @cancel="closeEditTask"
           />
         </a-spin>
-        <p v-if="editTaskError" class="text-sm text-red-600">{{ editTaskError }}</p>
       </div>
-    </a-modal>
+    </BaseModal>
 
     <a-modal
       :open="showProductModal"
@@ -2176,7 +2259,6 @@ async function saveItems(): Promise<void> {
         <a-form-item label="Количество">
           <a-input-number v-model:value="productQuantity" :min="1" :max="1000" class="w-full" />
         </a-form-item>
-        <p v-if="productError" class="text-sm text-red-600">{{ productError }}</p>
         <a-space class="flex justify-end">
           <a-button @click="showProductModal = false">Отмена</a-button>
           <a-button type="primary" :loading="productSaving" @click="saveProduct">
@@ -2199,7 +2281,6 @@ async function saveItems(): Promise<void> {
           label="Причина"
           :rows="3"
           :maxlength="2000"
-          placeholder="Укажите причину возврата"
         />
         <div>
           <label class="mb-1.5 block text-sm font-medium text-slate-700">Сумма, ₽</label>
@@ -2213,10 +2294,6 @@ async function saveItems(): Promise<void> {
         <a-checkbox v-model:checked="returnFinal">
           Окончательно
         </a-checkbox>
-        <p class="text-xs text-slate-500">
-          Если возврат не окончательный, товар можно заменить — сумма из заказа не вычитается.
-        </p>
-        <p v-if="returnError" class="text-sm text-red-600">{{ returnError }}</p>
         <a-space class="flex justify-end">
           <a-button @click="showReturnModal = false">Отмена</a-button>
           <a-button type="primary" :loading="returnSaving" @click="saveProductReturn">
@@ -2226,43 +2303,71 @@ async function saveItems(): Promise<void> {
       </div>
     </a-modal>
 
-    <a-modal
-      :open="showEquipmentModal"
+    <BaseModal
+      v-if="showEquipmentModal"
       title="Добавить оборудование"
-      :footer="null"
-      @cancel="showEquipmentModal = false"
+      @close="showEquipmentModal = false"
     >
-      <a-form layout="vertical">
-        <a-form-item label="Оборудование">
-          <a-select
-            v-model:value="selectedEquipmentId"
-            :options="equipmentSaleOptions"
-            :loading="equipmentLoading"
-            placeholder="Выберите оборудование"
-            show-search
-            option-filter-prop="label"
-          />
-        </a-form-item>
-        <p
-          v-if="!equipmentLoading && equipmentSaleOptions.length === 0"
-          class="text-sm text-slate-500"
+      <EntitySelect
+        v-model="selectedEquipmentId"
+        label="Оборудование"
+        :options="equipmentSaleOptions"
+        :loading="equipmentLoading"
+        :disabled="equipmentLoading"
+        placeholder="Выберите оборудование"
+        create-label="Создать оборудование"
+        @create="showNewEquipmentModal = true"
+      />
+      <template #footer>
+        <AppButton variant="secondary" @click="showEquipmentModal = false">Отмена</AppButton>
+        <AppButton
+          variant="primary"
+          :loading="equipmentSaving"
+          :disabled="equipmentLoading || !selectedEquipmentId"
+          @click="saveEquipment"
         >
-          Нет оборудования компании с ценой продажи.
-        </p>
-        <p v-if="equipmentError" class="text-sm text-red-600">{{ equipmentError }}</p>
-        <a-space class="flex justify-end">
-          <a-button @click="showEquipmentModal = false">Отмена</a-button>
-          <a-button
-            type="primary"
-            :loading="equipmentSaving"
-            :disabled="!selectedEquipmentId"
-            @click="saveEquipment"
-          >
-            Добавить
-          </a-button>
-        </a-space>
-      </a-form>
-    </a-modal>
+          Добавить
+        </AppButton>
+      </template>
+    </BaseModal>
+
+    <NewCompanyEquipmentModal
+      :open="showNewEquipmentModal"
+      @close="showNewEquipmentModal = false"
+      @created="onCompanyEquipmentCreated"
+    />
+
+    <AppModal
+      v-if="showManualEquipmentModal"
+      title="Оборудование вне задач"
+      @close="showManualEquipmentModal = false"
+    >
+      <div class="space-y-4">
+        <AppSelect
+          v-model="manualEquipmentForm.typeId"
+          label="Тип оборудования"
+          :options="manualEquipmentTypeOptions"
+          :disabled="equipmentTypesLoading"
+          required
+        />
+        <AppInput v-model="manualEquipmentForm.name" label="Название" required />
+        <BarcodeField
+          v-model="manualEquipmentForm.barcode"
+          label="Штрихкод"
+          :barcode-type="manualEquipmentBarcodeType"
+          required
+          @validity="manualEquipmentBarcodeValid = $event"
+        />
+      </div>
+      <template #footer>
+        <AppButton variant="secondary" @click="showManualEquipmentModal = false">
+          Отмена
+        </AppButton>
+        <AppButton :loading="manualEquipmentSaving" @click="saveManualEquipment">
+          Добавить
+        </AppButton>
+      </template>
+    </AppModal>
 
     <a-modal
       :open="showTaskDetailsModal"
@@ -2390,12 +2495,6 @@ async function saveItems(): Promise<void> {
         </div>
 
         <div class="flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-4">
-          <p
-            v-if="canManage && !(orderPaidAndCompleted && detailsTask.status === 'done')"
-            class="mr-auto text-xs text-slate-500"
-          >
-            Возврат доступен после выполнения задачи, оплаты и завершения заказа.
-          </p>
           <AppButton variant="secondary" @click="closeTaskDetails">Закрыть</AppButton>
           <AppButton
             v-if="canManage"
@@ -2426,7 +2525,6 @@ async function saveItems(): Promise<void> {
           label="Причина"
           :rows="3"
           :maxlength="2000"
-          placeholder="Укажите причину возврата"
         />
         <div>
           <label class="mb-1.5 block text-sm font-medium text-slate-700">Сумма, ₽</label>
@@ -2440,16 +2538,6 @@ async function saveItems(): Promise<void> {
         <a-checkbox v-model:checked="taskReturnFinal" :disabled="!orderPaidAndCompleted">
           Окончательно
         </a-checkbox>
-        <p class="text-xs text-slate-500">
-          <template v-if="orderPaidAndCompleted">
-            Если возврат не окончательный, задача вернётся в «Возвращен» и сумму
-            можно не вычитать. Окончательный возврат переводит задачу в «Отказ».
-          </template>
-          <template v-else>
-            Окончательный отказ доступен только после оплаты и завершения заказа.
-          </template>
-        </p>
-        <p v-if="taskReturnError" class="text-sm text-red-600">{{ taskReturnError }}</p>
         <a-space class="flex justify-end">
           <a-button @click="showTaskReturnModal = false">Отмена</a-button>
           <a-button type="primary" :loading="taskReturnSaving" @click="saveTaskReturn">
@@ -2479,7 +2567,6 @@ async function saveItems(): Promise<void> {
           label="Причина откладывания"
           :rows="3"
           :maxlength="2000"
-          placeholder="Например: ожидаем запчасти"
         />
         <AppTextarea
           v-if="taskStatusTarget === 'done'"
@@ -2487,7 +2574,6 @@ async function saveItems(): Promise<void> {
           label="Что сделано"
           :rows="4"
           :maxlength="2000"
-          placeholder="Опишите результат работы"
         />
         <AppTextarea
           v-if="taskStatusTarget === 'refused'"
@@ -2495,9 +2581,7 @@ async function saveItems(): Promise<void> {
           label="Причина отказа"
           :rows="3"
           :maxlength="2000"
-          placeholder="Укажите причину отказа"
         />
-        <p v-if="taskStatusError" class="text-sm text-red-600">{{ taskStatusError }}</p>
         <a-space class="flex justify-end">
           <a-button @click="showTaskStatusModal = false">Отмена</a-button>
           <a-button type="primary" :loading="taskStatusSaving" @click="saveTaskStatus">

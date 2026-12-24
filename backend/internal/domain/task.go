@@ -101,6 +101,8 @@ type Task struct {
 	RefillStartedAt   *time.Time `json:"refill_started_at,omitempty"`
 	RefillFinishedAt  *time.Time `json:"refill_finished_at,omitempty"`
 
+	Attributes JSONB `gorm:"type:jsonb;not null;default:'{}'" json:"attributes"`
+
 	Equipment []TaskEquipment   `gorm:"foreignKey:TaskID" json:"equipment"`
 	Services  []TaskServiceItem `gorm:"foreignKey:TaskID" json:"services"`
 	Products  []TaskProductItem `gorm:"foreignKey:TaskID" json:"products"`
@@ -109,6 +111,7 @@ type Task struct {
 	// Read-only поля заказа для проверок на фронтенде (список задач).
 	OrderStatus        OrderStatus   `gorm:"->;column:order_status" json:"order_status,omitempty"`
 	OrderPaymentStatus PaymentStatus `gorm:"->;column:order_payment_status" json:"order_payment_status,omitempty"`
+	OrderIsAsap        bool          `gorm:"->;column:order_is_asap" json:"order_is_asap,omitempty"`
 
 	Position int `gorm:"not null;default:0" json:"position"`
 

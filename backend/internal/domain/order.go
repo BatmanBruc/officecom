@@ -150,11 +150,13 @@ type OrderEquipment struct {
 	ID      uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
 	OrderID uuid.UUID `gorm:"type:uuid;not null;index" json:"-"`
 
-	Name         string `gorm:"size:200;not null" json:"name"`
-	Model        string `gorm:"size:200" json:"model"`
-	Barcode      string `gorm:"size:200;not null" json:"barcode"`
-	SerialNumber string `gorm:"size:200" json:"serial_number"`
-	Comment      string `gorm:"size:500" json:"comment"`
+	Name         string         `gorm:"size:200;not null" json:"name"`
+	Model        string         `gorm:"size:200" json:"model"`
+	Barcode      string         `gorm:"size:200;not null" json:"barcode"`
+	SerialNumber string         `gorm:"size:200" json:"serial_number"`
+	Comment      string         `gorm:"size:500" json:"comment"`
+	TypeID       *uint64        `gorm:"column:type_id" json:"type_id"`
+	Type         *EquipmentType `gorm:"foreignKey:TypeID" json:"type,omitempty"`
 
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`

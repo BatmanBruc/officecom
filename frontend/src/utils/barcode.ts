@@ -17,7 +17,7 @@ export function isValidEan13(raw: string): boolean {
 
 export function qrCodeSvg(code: string): string {
   const qr = qrcode(0, 'M')
-  qr.addData(code, 'Numeric')
+  qr.addData(code)
   qr.make()
 
   const margin = 2
@@ -34,25 +34,42 @@ export function qrCodeSvg(code: string): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" width="${size * 4}" height="${size * 4}" shape-rendering="crispEdges"><rect width="${size}" height="${size}" fill="#fff"/><path d="${parts.join('')}" fill="#000"/></svg>`
 }
 
-export function printBarcodeLabel(code: string): boolean {
-  if (!isValidEan13(code)) return false
+function escapeHtml(value: string): string {
+  return value.replace(
+    /[&<>"']/g,
+    (char) =>
+      ({
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;',
+      })[char] ?? char,
+  )
+}
+
+function printQrWindow(data: string, caption = ''): boolean {
+  const text = caption.trim()
+  const hasCaption = text !== ''
   const win = window.open('', '_blank', 'width=420,height=320')
   if (!win) return false
   win.document.write(`<!doctype html>
 <html lang="ru">
 <head>
 <meta charset="utf-8">
-<title>QR-код ${code}</title>
+<title>QR-код ${data}</title>
 <style>
-  @page { size: 58mm 40mm; margin: 2mm; }
+  @page { size: 58mm ${hasCaption ? '48mm' : '40mm'}; margin: 2mm; }
   body { margin: 0; font-family: sans-serif; display: flex; align-items: center; justify-content: center; }
   .label { text-align: center; }
-  .label svg { width: 36mm; height: 36mm; }
+  .label svg { width: ${hasCaption ? '32mm' : '36mm'}; height: ${hasCaption ? '32mm' : '36mm'}; }
+  .caption { margin-top: 1.5mm; font-size: 11px; font-weight: 700; white-space: nowrap; }
 </style>
 </head>
 <body>
   <div class="label">
-    ${qrCodeSvg(code)}
+    ${qrCodeSvg(data)}
+    ${hasCaption ? `<div class="caption">${escapeHtml(text)}</div>` : ''}
   </div>
   <script>window.onload = () => { window.print(); }<\/script>
 </body>
@@ -60,4 +77,14 @@ export function printBarcodeLabel(code: string): boolean {
   win.document.close()
   win.focus()
   return true
+}
+
+export function printBarcodeLabel(code: string): boolean {
+  if (!isValidEan13(code)) return false
+  return printQrWindow(code)
+}
+
+export function printQrLabel(data: string, caption = ''): boolean {
+  if (!data.trim()) return false
+  return printQrWindow(data.trim(), caption)
 }

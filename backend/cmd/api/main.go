@@ -50,12 +50,15 @@ func run() error {
 	productService := service.NewProductService(repos.Products, repos.EquipmentTypes)
 	actionService := service.NewActionService(repos.Actions)
 	equipmentService := service.NewEquipmentService(repos.EquipmentTypes, repos.Equipment).
-		WithClientEquipment(repos.ClientEquipment)
+		WithClientEquipment(repos.ClientEquipment).
+		WithDictionaries(repos.Dictionaries)
 	clientEquipmentService := service.NewClientEquipmentService(
 		repos.ClientEquipment,
 		repos.Equipment,
 		repos.Users,
 	)
+	cashRegisterModelService := service.NewCashRegisterModelService(repos.CashRegisterModels)
+	dictionaryService := service.NewDictionaryService(repos.Dictionaries)
 	taskService := service.NewTaskService(
 		repos.Tasks,
 		repos.Orders,
@@ -105,23 +108,33 @@ func run() error {
 
 	uploadImporter := importer.New(db, cfg.UploadOrdersURL, cfg.UploadInterval, log)
 	go uploadImporter.Run(ctx)
+	nomenclatureImporter := importer.NewNomenclature(
+		db,
+		cfg.UploadNomenclatureURL,
+		cfg.UploadNomenclatureInterval,
+		log,
+		barcodeService,
+	)
+	go nomenclatureImporter.Run(ctx)
 
 	srv := &http.Server{
 		Addr: cfg.HTTPAddr,
 		Handler: router.New(cfg, db, log, router.Dependencies{
-			Auth:            tokens,
-			AuthService:     userService,
-			UserManagement:  userService,
-			Catalog:         catalogService,
-			Orders:          orderService,
-			OrderClaim:      orderService,
-			Products:        productService,
-			Actions:         actionService,
-			Equipment:       equipmentService,
-			ClientEquipment: clientEquipmentService,
-			Tasks:           taskService,
-			TaskTypes:       taskTypeService,
-			Barcodes:        barcodeService,
+			Auth:               tokens,
+			AuthService:        userService,
+			UserManagement:     userService,
+			Catalog:            catalogService,
+			Orders:             orderService,
+			OrderClaim:         orderService,
+			Products:           productService,
+			Actions:            actionService,
+			Equipment:          equipmentService,
+			Dictionaries:       dictionaryService,
+			CashRegisterModels: cashRegisterModelService,
+			ClientEquipment:    clientEquipmentService,
+			Tasks:              taskService,
+			TaskTypes:          taskTypeService,
+			Barcodes:           barcodeService,
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,

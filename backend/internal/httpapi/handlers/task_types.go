@@ -12,6 +12,7 @@ import (
 	"officecom/backend/internal/domain"
 	"officecom/backend/internal/httpapi/middleware"
 	"officecom/backend/internal/httpapi/response"
+	"officecom/backend/internal/service"
 )
 
 // TaskTypeManagementService — операции с шаблонами задач.
@@ -20,6 +21,10 @@ type TaskTypeManagementService interface {
 	Get(ctx context.Context, role domain.Role, id uuid.UUID) (*domain.TaskType, error)
 	Create(ctx context.Context, role domain.Role, input domain.TaskType) (*domain.TaskType, error)
 	Update(ctx context.Context, role domain.Role, id uuid.UUID, input domain.TaskType) (*domain.TaskType, error)
+	UpdateMeta(ctx context.Context, role domain.Role, id uuid.UUID, input service.UpdateTaskTypeMetaInput) (*domain.TaskType, error)
+	CreateField(ctx context.Context, role domain.Role, taskTypeID uuid.UUID, input service.CreateTaskTypeFieldInput) (*domain.TaskTypeField, error)
+	SetFieldActive(ctx context.Context, role domain.Role, taskTypeID, fieldID uuid.UUID, active bool) error
+	CreateFieldOption(ctx context.Context, role domain.Role, taskTypeID, fieldID uuid.UUID, input service.CreateTaskTypeFieldOptionInput) (*domain.TaskTypeFieldOption, error)
 }
 
 // TaskTypeHandler — HTTP-обработчики типов задач.
@@ -107,4 +112,172 @@ func (h *TaskTypeHandler) Update(c *gin.Context) {
 		return
 	}
 	response.JSON(c, http.StatusOK, item)
+}
+
+type updateTaskTypeMetaRequest struct {
+	Code        string `json:"code"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	IsActive    bool   `json:"is_active"`
+}
+
+// UpdateMeta — PATCH /task-types/:taskTypeID/meta.
+func (h *TaskTypeHandler) UpdateMeta(c *gin.Context) {
+	claims, ok := middleware.CurrentClaims(c)
+	if !ok {
+		response.Error(c, http.StatusUnauthorized, "unauthorized", "Требуется авторизация")
+		return
+	}
+	id, err := uuid.Parse(c.Param("taskTypeID"))
+	if err != nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "taskTypeID должен быть UUID")
+		return
+	}
+	var request updateTaskTypeMetaRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "Некорректный JSON запроса")
+		return
+	}
+	item, err := h.types.UpdateMeta(c.Request.Context(), claims.Role, id, service.UpdateTaskTypeMetaInput{
+		Code:        request.Code,
+		Name:        request.Name,
+		Description: request.Description,
+		IsActive:    request.IsActive,
+	})
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	response.JSON(c, http.StatusOK, item)
+}
+
+type createTaskTypeFieldRequest struct {
+	FieldKey  string `json:"field_key"`
+	Label     string `json:"label"`
+	DataType  string `json:"data_type"`
+	Required  bool   `json:"required"`
+	SortOrder int    `json:"sort_order"`
+	Options   []struct {
+		Value     string `json:"value"`
+		Label     string `json:"label"`
+		SortOrder int    `json:"sort_order"`
+	} `json:"options"`
+}
+
+// CreateField — POST /task-types/:taskTypeID/fields.
+func (h *TaskTypeHandler) CreateField(c *gin.Context) {
+	claims, ok := middleware.CurrentClaims(c)
+	if !ok {
+		response.Error(c, http.StatusUnauthorized, "unauthorized", "Требуется авторизация")
+		return
+	}
+	id, err := uuid.Parse(c.Param("taskTypeID"))
+	if err != nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "taskTypeID должен быть UUID")
+		return
+	}
+	var request createTaskTypeFieldRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "Некорректный JSON запроса")
+		return
+	}
+	options := make([]service.CreateTaskTypeFieldOptionInput, 0, len(request.Options))
+	for _, item := range request.Options {
+		options = append(options, service.CreateTaskTypeFieldOptionInput{
+			Value:     item.Value,
+			Label:     item.Label,
+			SortOrder: item.SortOrder,
+		})
+	}
+	field, err := h.types.CreateField(c.Request.Context(), claims.Role, id, service.CreateTaskTypeFieldInput{
+		FieldKey:  request.FieldKey,
+		Label:     request.Label,
+		DataType:  request.DataType,
+		Required:  request.Required,
+		SortOrder: request.SortOrder,
+		Options:   options,
+	})
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	response.JSON(c, http.StatusCreated, field)
+}
+
+type setTaskTypeFieldActiveRequest struct {
+	IsActive bool `json:"is_active"`
+}
+
+// SetFieldActive — PATCH /task-types/:taskTypeID/fields/:fieldID.
+func (h *TaskTypeHandler) SetFieldActive(c *gin.Context) {
+	claims, ok := middleware.CurrentClaims(c)
+	if !ok {
+		response.Error(c, http.StatusUnauthorized, "unauthorized", "Требуется авторизация")
+		return
+	}
+	taskTypeID, err := uuid.Parse(c.Param("taskTypeID"))
+	if err != nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "taskTypeID должен быть UUID")
+		return
+	}
+	fieldID, err := uuid.Parse(c.Param("fieldID"))
+	if err != nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "fieldID должен быть UUID")
+		return
+	}
+	var request setTaskTypeFieldActiveRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "Некорректный JSON запроса")
+		return
+	}
+	if err := h.types.SetFieldActive(
+		c.Request.Context(), claims.Role, taskTypeID, fieldID, request.IsActive,
+	); err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	response.JSON(c, http.StatusOK, gin.H{"is_active": request.IsActive})
+}
+
+type createTaskTypeFieldOptionRequest struct {
+	Value     string `json:"value"`
+	Label     string `json:"label"`
+	SortOrder int    `json:"sort_order"`
+}
+
+// CreateFieldOption — POST /task-types/:taskTypeID/fields/:fieldID/options.
+func (h *TaskTypeHandler) CreateFieldOption(c *gin.Context) {
+	claims, ok := middleware.CurrentClaims(c)
+	if !ok {
+		response.Error(c, http.StatusUnauthorized, "unauthorized", "Требуется авторизация")
+		return
+	}
+	taskTypeID, err := uuid.Parse(c.Param("taskTypeID"))
+	if err != nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "taskTypeID должен быть UUID")
+		return
+	}
+	fieldID, err := uuid.Parse(c.Param("fieldID"))
+	if err != nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "fieldID должен быть UUID")
+		return
+	}
+	var request createTaskTypeFieldOptionRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "Некорректный JSON запроса")
+		return
+	}
+	option, err := h.types.CreateFieldOption(
+		c.Request.Context(), claims.Role, taskTypeID, fieldID,
+		service.CreateTaskTypeFieldOptionInput{
+			Value:     request.Value,
+			Label:     request.Label,
+			SortOrder: request.SortOrder,
+		},
+	)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	response.JSON(c, http.StatusCreated, option)
 }

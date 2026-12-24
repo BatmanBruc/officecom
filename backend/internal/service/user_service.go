@@ -73,13 +73,15 @@ type UpdateUserInput struct {
 	ActorRole domain.Role
 	UserID    uuid.UUID
 
-	LastName   *string
-	FirstName  *string
-	MiddleName *string
-	Email      *string
-	Phone      *string
-	Role       *domain.Role
-	IsActive   *bool
+	LastName         *string
+	FirstName        *string
+	MiddleName       *string
+	Email            *string
+	Phone            *string
+	ClientType       *domain.ClientType
+	OrganizationName *string
+	Role             *domain.Role
+	IsActive         *bool
 }
 
 // UpdateCompetenciesInput — замена набора типов задач инженера.
@@ -159,6 +161,7 @@ func (s *UserService) Register(
 	user := &domain.User{
 		ID:           uuid.New(),
 		Role:         domain.RoleClient,
+		ClientType:   domain.ClientTypeIndividual,
 		LastName:     lastName,
 		FirstName:    firstName,
 		MiddleName:   middleName,
@@ -180,13 +183,15 @@ func (s *UserService) Register(
 
 // CreateUserInput — создание пользователя менеджером или администратором.
 type CreateUserInput struct {
-	LastName   string
-	FirstName  string
-	MiddleName string
-	Email      string
-	Phone      string
-	Password   string
-	Role       domain.Role
+	LastName         string
+	FirstName        string
+	MiddleName       string
+	Email            string
+	Phone            string
+	ClientType       domain.ClientType
+	OrganizationName string
+	Password         string
+	Role             domain.Role
 }
 
 // CreateUser создаёт клиента, менеджера или инженера.
@@ -214,11 +219,42 @@ func (s *UserService) CreateUser(
 	if err != nil {
 		return nil, err
 	}
-	lastName, firstName, middleName, err := normalizePersonName(
-		input.LastName,
-		input.FirstName,
-		input.MiddleName,
-	)
+	lastName := strings.TrimSpace(input.LastName)
+	firstName := strings.TrimSpace(input.FirstName)
+	middleName := strings.TrimSpace(input.MiddleName)
+	clientType := domain.ClientTypeIndividual
+	organizationName := ""
+	if input.Role == domain.RoleClient {
+		if input.ClientType != "" {
+			clientType = input.ClientType
+		}
+		if !clientType.Valid() {
+			return nil, invalid("вид клиента должен быть individual или organization")
+		}
+		if clientType == domain.ClientTypeOrganization {
+			if err := validateOptionalPersonName(lastName, firstName, middleName); err != nil {
+				return nil, err
+			}
+			organizationName, err = normalizeOrganizationName(input.OrganizationName)
+			if err != nil {
+				return nil, err
+			}
+		} else {
+			lastName, firstName, middleName, err = normalizePersonName(
+				lastName, firstName, middleName,
+			)
+			if err != nil {
+				return nil, err
+			}
+		}
+	} else {
+		lastName, firstName, middleName, err = normalizePersonName(
+			lastName, firstName, middleName,
+		)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -239,15 +275,17 @@ func (s *UserService) CreateUser(
 	}
 
 	user := &domain.User{
-		ID:           uuid.New(),
-		Role:         input.Role,
-		LastName:     lastName,
-		FirstName:    firstName,
-		MiddleName:   middleName,
-		Email:        email,
-		Phone:        phone,
-		PasswordHash: passwordHash,
-		IsActive:     true,
+		ID:               uuid.New(),
+		Role:             input.Role,
+		ClientType:       clientType,
+		OrganizationName: organizationName,
+		LastName:         lastName,
+		FirstName:        firstName,
+		MiddleName:       middleName,
+		Email:            email,
+		Phone:            phone,
+		PasswordHash:     passwordHash,
+		IsActive:         true,
 	}
 
 	if err := s.users.Create(ctx, user); err != nil {
@@ -335,6 +373,7 @@ func (s *UserService) UpdateUser(
 
 	if input.LastName == nil && input.FirstName == nil && input.MiddleName == nil &&
 		input.Email == nil && input.Phone == nil &&
+		input.ClientType == nil && input.OrganizationName == nil &&
 		input.Role == nil && input.IsActive == nil {
 		return nil, invalid("нет полей для изменения")
 	}
@@ -348,11 +387,48 @@ func (s *UserService) UpdateUser(
 	if input.MiddleName != nil {
 		user.MiddleName = strings.TrimSpace(*input.MiddleName)
 	}
-	if input.LastName != nil || input.FirstName != nil || input.MiddleName != nil {
+	if user.Role == domain.RoleClient {
+		if input.ClientType != nil {
+			if !input.ClientType.Valid() {
+				return nil, invalid("вид клиента должен быть individual или organization")
+			}
+			user.ClientType = *input.ClientType
+		}
+		if user.ClientType == "" {
+			user.ClientType = domain.ClientTypeIndividual
+		}
+		if input.OrganizationName != nil {
+			user.OrganizationName = strings.TrimSpace(*input.OrganizationName)
+		}
+		if user.ClientType == domain.ClientTypeOrganization {
+			if err := validateOptionalPersonName(
+				user.LastName, user.FirstName, user.MiddleName,
+			); err != nil {
+				return nil, err
+			}
+			organizationName, err := normalizeOrganizationName(user.OrganizationName)
+			if err != nil {
+				return nil, err
+			}
+			user.OrganizationName = organizationName
+		} else {
+			if input.LastName != nil || input.FirstName != nil || input.MiddleName != nil ||
+				input.ClientType != nil {
+				lastName, firstName, middleName, err := normalizePersonName(
+					user.LastName, user.FirstName, user.MiddleName,
+				)
+				if err != nil {
+					return nil, err
+				}
+				user.LastName = lastName
+				user.FirstName = firstName
+				user.MiddleName = middleName
+			}
+			user.OrganizationName = ""
+		}
+	} else if input.LastName != nil || input.FirstName != nil || input.MiddleName != nil {
 		lastName, firstName, middleName, err := normalizePersonName(
-			user.LastName,
-			user.FirstName,
-			user.MiddleName,
+			user.LastName, user.FirstName, user.MiddleName,
 		)
 		if err != nil {
 			return nil, err
@@ -717,6 +793,21 @@ func normalizePersonName(lastName, firstName, middleName string) (string, string
 		return "", "", "", invalid("отчество не должно превышать 100 символов")
 	}
 	return lastName, firstName, middleName, nil
+}
+
+func validateOptionalPersonName(lastName, firstName, middleName string) error {
+	if len(lastName) > 100 || len(firstName) > 100 || len(middleName) > 100 {
+		return invalid("ФИО не должно превышать 100 символов в каждом поле")
+	}
+	return nil
+}
+
+func normalizeOrganizationName(raw string) (string, error) {
+	name := strings.TrimSpace(raw)
+	if name == "" || len(name) > 255 {
+		return "", invalid("название организации обязательно и не должно превышать 255 символов")
+	}
+	return name, nil
 }
 
 func normalizeEmail(raw string) (string, error) {

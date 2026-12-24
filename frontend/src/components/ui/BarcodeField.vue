@@ -9,7 +9,6 @@ import { isValidEan13, printBarcodeLabel } from '@/utils/barcode'
 const props = withDefaults(
   defineProps<{
     label?: string
-    hint?: string
     required?: boolean
     disabled?: boolean
     barcodeType?: 'product' | 'action' | 'cartridge' | 'equipment'
@@ -92,7 +91,6 @@ function printBarcode(): void {
       data-barcode-field="true"
       :disabled="disabled"
       :status="error ? 'error' : undefined"
-      placeholder="13 цифр EAN-13"
       inputmode="numeric"
       size="large"
       class="w-full"
@@ -103,7 +101,6 @@ function printBarcode(): void {
             type="button"
             class="inline-flex size-7 items-center justify-center rounded-md text-slate-500 transition hover:bg-slate-100 hover:text-brand-700 disabled:opacity-40"
             :disabled="generating || disabled"
-            :title="value ? 'Сгенерировать новый штрихкод' : 'Сгенерировать штрихкод'"
             @click="generate"
           >
             <AppIcon name="refresh" :class="generating ? 'size-4 animate-spin' : 'size-4'" />
@@ -112,7 +109,6 @@ function printBarcode(): void {
             v-if="isPrintable"
             type="button"
             class="inline-flex size-7 items-center justify-center rounded-md text-slate-500 transition hover:bg-slate-100 hover:text-brand-700"
-            title="Печать QR-кода"
             @click="printBarcode"
           >
             <AppIcon name="printer" class="size-4" />
@@ -121,8 +117,5 @@ function printBarcode(): void {
       </template>
     </a-input>
 
-    <p v-if="error" class="mt-1.5 text-xs text-red-600">{{ error }}</p>
-    <p v-else-if="hint" class="mt-1.5 text-xs text-slate-500">{{ hint }}</p>
-    <p v-else-if="isPrintable" class="mt-1.5 text-xs text-emerald-600">Корректный EAN-13</p>
   </div>
 </template>

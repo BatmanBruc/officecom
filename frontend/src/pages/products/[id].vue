@@ -21,7 +21,8 @@ import AppIcon from '@/components/ui/AppIcon.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import { useAuthStore } from '@/stores/auth'
 import type { EquipmentType, EquipmentTypeField, Product } from '@/types'
-import { apiErrorText, showApiError } from '@/utils/errors'
+import { showApiError } from '@/utils/errors'
+import { fieldAppliesTo } from '@/utils/equipmentFields'
 import { formatPrice } from '@/utils/format'
 
 const route = useRoute()
@@ -30,7 +31,6 @@ const auth = useAuthStore()
 const product = ref<Product | null>(null)
 const productType = ref<EquipmentType | null>(null)
 const loading = ref(false)
-const error = ref('')
 const showEdit = ref(false)
 const canManageProducts = computed(
   () => auth.role === 'manager' || auth.role === 'admin',
@@ -39,7 +39,7 @@ const canManageProducts = computed(
 const productId = computed(() => String((route.params as { id?: string | string[] }).id ?? ''))
 const fields = computed(() =>
   (productType.value?.fields ?? [])
-    .filter((field) => field.is_active)
+    .filter((field) => field.is_active && fieldAppliesTo(field, 'product'))
     .sort((left, right) => left.sort_order - right.sort_order),
 )
 
@@ -58,14 +58,12 @@ function fieldLabel(field: EquipmentTypeField): string {
 
 async function load(): Promise<void> {
   loading.value = true
-  error.value = ''
   try {
     product.value = await productsApi.get(productId.value)
     productType.value = product.value.product_type_id
       ? await equipmentApi.getType(product.value.product_type_id)
       : null
   } catch (caught) {
-    error.value = apiErrorText(caught, 'Не удалось загрузить товар')
     showApiError(caught, 'Не удалось загрузить товар')
   } finally {
     loading.value = false
@@ -86,7 +84,6 @@ function onProductSaved(saved: Product): void {
   <div>
     <PageHeader
       title="Товар"
-      :description="product ? product.name : ''"
     >
       <template #actions>
         <AppButton v-if="canManageProducts && product" @click="showEdit = true">
@@ -100,14 +97,6 @@ function onProductSaved(saved: Product): void {
     </PageHeader>
 
     <div class="space-y-5">
-      <p
-        v-if="error"
-        class="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-700"
-        role="alert"
-      >
-        {{ error }}
-      </p>
-
       <div
         v-if="loading && !product"
         class="rounded-2xl border border-slate-200/80 bg-white px-5 py-10 text-center text-sm text-slate-500"
@@ -157,6 +146,18 @@ function onProductSaved(saved: Product): void {
             <dt class="text-sm text-slate-500">Вендор</dt>
             <dd class="mt-0.5 text-sm font-medium text-slate-900">
               {{ product.vendor || '—' }}
+            </dd>
+          </div>
+          <div>
+            <dt class="text-sm text-slate-500">Внешний ID</dt>
+            <dd class="mt-0.5 text-sm font-medium text-slate-900">
+              {{ product.external_id || '—' }}
+            </dd>
+          </div>
+          <div>
+            <dt class="text-sm text-slate-500">Штрихкод 1С</dt>
+            <dd class="mt-0.5 text-sm font-medium text-slate-900">
+              {{ product.external_barcode || '—' }}
             </dd>
           </div>
         </dl>

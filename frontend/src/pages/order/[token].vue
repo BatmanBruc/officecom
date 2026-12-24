@@ -6,6 +6,7 @@ definePage({
 })
 
 import { onMounted, ref } from 'vue'
+import { message } from 'antdv-next'
 
 import { ordersApi } from '@/api/orders'
 import DetailRow from '@/components/domain/DetailRow.vue'
@@ -14,7 +15,6 @@ import AppBadge from '@/components/ui/AppBadge.vue'
 import AppBrand from '@/components/ui/AppBrand.vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppCard from '@/components/ui/AppCard.vue'
-import AppIcon from '@/components/ui/AppIcon.vue'
 import {
   FULFILLMENT_LABELS,
   PAYMENT_STATUS_META,
@@ -28,15 +28,13 @@ const props = defineProps<{ token: string }>()
 
 const order = ref<PublicOrder | null>(null)
 const loading = ref(true)
-const error = ref('')
 
 async function load(): Promise<void> {
   loading.value = true
-  error.value = ''
   try {
     order.value = await ordersApi.publicGet(props.token)
   } catch (e) {
-    error.value = errorText(e, 'Не удалось загрузить заказ')
+    message.error(errorText(e, 'Не удалось загрузить заказ'))
   } finally {
     loading.value = false
   }
@@ -60,9 +58,6 @@ onMounted(load)
         <h1 class="mt-1 text-2xl font-semibold tracking-tight text-slate-900 sm:text-3xl">
           Статус заказа
         </h1>
-        <p class="mt-1.5 text-sm text-slate-500">
-          Ссылка доступна без регистрации. Показана только информация о заказе.
-        </p>
       </div>
 
       <div v-if="loading" class="rounded-2xl border border-slate-200 bg-white px-5 py-12 text-center text-sm text-slate-500">
@@ -70,7 +65,7 @@ onMounted(load)
       </div>
 
       <div v-else-if="!order" class="rounded-2xl border border-red-200 bg-red-50 px-5 py-6 text-sm text-red-700">
-        {{ error || 'Заказ не найден' }}
+        Заказ не найден
         <AppButton variant="secondary" class="mt-3" @click="load">Повторить</AppButton>
       </div>
 
@@ -176,14 +171,6 @@ onMounted(load)
           </ol>
         </AppCard>
 
-        <div class="mt-4 rounded-2xl border border-slate-200 bg-white p-5">
-          <div class="flex items-center gap-3">
-            <AppIcon name="info" class="size-5 shrink-0 text-slate-400" />
-            <p class="text-xs leading-relaxed text-slate-500">
-              Если у вас есть вопросы по заказу, свяжитесь с менеджером, который отправил ссылку.
-            </p>
-          </div>
-        </div>
       </template>
     </main>
   </div>

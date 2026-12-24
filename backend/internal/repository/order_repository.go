@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/google/uuid"
@@ -38,6 +39,49 @@ func newOrderRepository(db *gorm.DB) *orderRepository {
 }
 
 func (r *orderRepository) Create(ctx context.Context, order *domain.Order) error {
+	return wrapError("create order", r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return r.createOrderTx(tx, order)
+	}))
+}
+
+func (r *orderRepository) NextOrderNumber(ctx context.Context) (string, error) {
+	var sequence int64
+	if err := r.db.WithContext(ctx).
+		Raw("SELECT nextval('order_number_seq')").
+		Scan(&sequence).
+		Error; err != nil {
+		return "", wrapError("next order number", err)
+	}
+	return fmt.Sprintf("ORD-%06d", sequence), nil
+}
+
+func (r *orderRepository) ReplaceDraft(
+	ctx context.Context,
+	draftID uuid.UUID,
+	order *domain.Order,
+) error {
+	return wrapError("replace draft order", r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("order_id = ?", draftID).Delete(&domain.OrderItem{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("order_id = ?", draftID).Delete(&domain.OrderEquipment{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("order_id = ?", draftID).Delete(&domain.OrderProduct{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("order_id = ?", draftID).Delete(&domain.Task{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Delete(&domain.Order{}, "id = ?", draftID).Error; err != nil {
+			return err
+		}
+		order.ID = draftID
+		return r.createOrderTx(tx, order)
+	}))
+}
+
+func (r *orderRepository) createOrderTx(tx *gorm.DB, order *domain.Order) error {
 	if order.ID == uuid.Nil {
 		order.ID = uuid.New()
 	}
@@ -51,46 +95,44 @@ func (r *orderRepository) Create(ctx context.Context, order *domain.Order) error
 		order.StatusHistory[index].OrderID = order.ID
 	}
 
-	return wrapError("create order", r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	if err := tx.
+		Omit("Client", "Manager", "Engineer", "Items.Service", "Equipment", "Products", "Tasks", "Returns", "StatusHistory").
+		Create(order).
+		Error; err != nil {
+		return err
+	}
+	for index := range order.StatusHistory {
+		order.StatusHistory[index].OrderID = order.ID
+		if err := tx.Omit("ChangedBy").Create(&order.StatusHistory[index]).Error; err != nil {
+			return err
+		}
+	}
+	for index := range order.Equipment {
+		order.Equipment[index].OrderID = order.ID
+		if err := tx.Create(&order.Equipment[index]).Error; err != nil {
+			return err
+		}
+	}
+	for index := range order.Products {
+		order.Products[index].OrderID = order.ID
+		if err := tx.Create(&order.Products[index]).Error; err != nil {
+			return err
+		}
+	}
+	for index := range order.Tasks {
+		task := &order.Tasks[index]
+		task.OrderID = &order.ID
 		if err := tx.
-			Omit("Client", "Manager", "Engineer", "Items.Service", "Equipment", "Products", "Tasks", "Returns", "StatusHistory").
-			Create(order).
+			Omit("Order", "Engineer", "Equipment", "Services", "Products").
+			Create(task).
 			Error; err != nil {
 			return err
 		}
-		for index := range order.StatusHistory {
-			order.StatusHistory[index].OrderID = order.ID
-			if err := tx.Omit("ChangedBy").Create(&order.StatusHistory[index]).Error; err != nil {
-				return err
-			}
+		if err := createTaskLinks(tx, task); err != nil {
+			return err
 		}
-		for index := range order.Equipment {
-			order.Equipment[index].OrderID = order.ID
-			if err := tx.Create(&order.Equipment[index]).Error; err != nil {
-				return err
-			}
-		}
-		for index := range order.Products {
-			order.Products[index].OrderID = order.ID
-			if err := tx.Create(&order.Products[index]).Error; err != nil {
-				return err
-			}
-		}
-		for index := range order.Tasks {
-			task := &order.Tasks[index]
-			task.OrderID = &order.ID
-			if err := tx.
-				Omit("Order", "Engineer", "Equipment", "Services", "Products").
-				Create(task).
-				Error; err != nil {
-				return err
-			}
-			if err := createTaskLinks(tx, task); err != nil {
-				return err
-			}
-		}
-		return recalculateOrderTotal(tx, order.ID)
-	}))
+	}
+	return recalculateOrderTotal(tx, order.ID)
 }
 
 func (r *orderRepository) Update(ctx context.Context, order *domain.Order) error {
@@ -389,6 +431,7 @@ func (r *orderRepository) List(ctx context.Context, filter OrderFilter) ([]domai
 			return db.Order("position ASC")
 		}).
 		Preload("Equipment").
+		Preload("Equipment.Type").
 		Order("created_at DESC").
 		Limit(limit).
 		Offset(offset).
@@ -421,6 +464,7 @@ func (r *orderRepository) orderWithDetails(db *gorm.DB) *gorm.DB {
 		Preload("Tasks.Services").
 		Preload("Tasks.Products").
 		Preload("Equipment").
+		Preload("Equipment.Type").
 		Preload("Products").
 		Preload("Products.Product").
 		Preload("Products.Equipment").
@@ -428,7 +472,7 @@ func (r *orderRepository) orderWithDetails(db *gorm.DB) *gorm.DB {
 			return query.Order("created_at DESC")
 		}).
 		Preload("StatusHistory", func(query *gorm.DB) *gorm.DB {
-			return query.Order("created_at ASC")
+			return query.Order("created_at DESC")
 		}).
 		Preload("StatusHistory.ChangedBy")
 }

@@ -1,5 +1,6 @@
 import type {
   EquipmentFieldOption,
+  EquipmentFieldScope,
   EquipmentItem,
   EquipmentType,
   EquipmentTypeField,
@@ -24,8 +25,21 @@ export const equipmentApi = {
     return data
   },
 
-  async createType(payload: { code: string; name: string; description?: string }): Promise<EquipmentType> {
+  async createType(payload: {
+    code: string
+    name: string
+    description?: string
+    external_id?: string
+  }): Promise<EquipmentType> {
     const { data } = await http.post<EquipmentType>('/equipment-types', payload)
+    return data
+  },
+
+  async updateType(
+    id: number,
+    payload: { name: string; description?: string; external_id?: string },
+  ): Promise<EquipmentType> {
+    const { data } = await http.patch<EquipmentType>(`/equipment-types/${id}`, payload)
     return data
   },
 
@@ -35,6 +49,8 @@ export const equipmentApi = {
       field_key: string
       label: string
       data_type: string
+      scope?: EquipmentFieldScope
+      options_kind?: string
       required?: boolean
       allow_custom?: boolean
       sort_order?: number
@@ -56,6 +72,18 @@ export const equipmentApi = {
     const { data } = await http.patch<EquipmentTypeField>(
       `/equipment-types/${typeId}/fields/${fieldId}`,
       { is_active: isActive },
+    )
+    return data
+  },
+
+  async updateField(
+    typeId: number,
+    fieldId: number,
+    payload: { scope?: EquipmentFieldScope; options_kind?: string; is_active?: boolean },
+  ): Promise<EquipmentTypeField> {
+    const { data } = await http.patch<EquipmentTypeField>(
+      `/equipment-types/${typeId}/fields/${fieldId}`,
+      payload,
     )
     return data
   },

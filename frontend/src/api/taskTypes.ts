@@ -1,16 +1,97 @@
-import type { TaskType } from '@/types'
+import type { TaskType, TaskTypeField, TaskTypeFieldOption } from '@/types'
 import { http } from './client'
+import {
+  cacheItemKey,
+  cacheKey,
+  withOfflineCache,
+  writeOfflineCache,
+} from './offlineCache'
+
+export interface CreateTaskTypePayload {
+  code: string
+  name: string
+  description?: string
+  is_active?: boolean
+}
+
+export interface UpdateTaskTypeMetaPayload {
+  code: string
+  name: string
+  description?: string
+  is_active: boolean
+}
+
+export interface CreateTaskTypeFieldPayload {
+  field_key: string
+  label: string
+  data_type: string
+  required?: boolean
+  sort_order?: number
+  options?: {
+    value: string
+    label: string
+    sort_order?: number
+  }[]
+}
 
 export const taskTypesApi = {
   async list(includeInactive = false): Promise<TaskType[]> {
-    const { data } = await http.get<{ items: TaskType[] }>('/task-types', {
-      params: includeInactive ? { include_inactive: true } : undefined,
-    })
-    return data.items
+    const items = await withOfflineCache(
+      cacheKey('task-types:list', { includeInactive }),
+      async () => {
+        const { data } = await http.get<{ items: TaskType[] }>('/task-types', {
+          params: includeInactive ? { include_inactive: true } : undefined,
+        })
+        return data.items
+      },
+    )
+    for (const item of items) {
+      writeOfflineCache(cacheItemKey('task-types:get', item.id), item)
+    }
+    return items
   },
 
   async get(id: string): Promise<TaskType> {
-    const { data } = await http.get<TaskType>(`/task-types/${id}`)
+    return withOfflineCache(cacheItemKey('task-types:get', id), async () => {
+      const { data } = await http.get<TaskType>(`/task-types/${id}`)
+      return data
+    })
+  },
+
+  async create(payload: CreateTaskTypePayload): Promise<TaskType> {
+    const { data } = await http.post<TaskType>('/task-types', payload)
+    return data
+  },
+
+  async updateMeta(id: string, payload: UpdateTaskTypeMetaPayload): Promise<TaskType> {
+    const { data } = await http.patch<TaskType>(`/task-types/${id}/meta`, payload)
+    return data
+  },
+
+  async createField(
+    typeId: string,
+    payload: CreateTaskTypeFieldPayload,
+  ): Promise<TaskTypeField> {
+    const { data } = await http.post<TaskTypeField>(
+      `/task-types/${typeId}/fields`,
+      payload,
+    )
+    return data
+  },
+
+  async setFieldActive(typeId: string, fieldId: string, isActive: boolean): Promise<void> {
+    await http.patch(`/task-types/${typeId}/fields/${fieldId}`, { is_active: isActive })
+  },
+
+  async createOption(
+    typeId: string,
+    fieldId: string,
+    payload: { value: string; label: string; sort_order?: number },
+  ): Promise<TaskTypeFieldOption> {
+    const { data } = await http.post<TaskTypeFieldOption>(
+      `/task-types/${typeId}/fields/${fieldId}/options`,
+      payload,
+    )
     return data
   },
 }

@@ -7,6 +7,7 @@ export type ServiceWritePayload = Pick<Service, 'name' | 'slug'> &
       Service,
       | 'description'
       | 'technical_doc_url'
+      | 'external_id'
       | 'base_price'
       | 'without_price'
       | 'currency'

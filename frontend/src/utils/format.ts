@@ -51,6 +51,8 @@ export function plural(count: number, one: string, few: string, many: string): s
 }
 
 export interface PersonName {
+  client_type?: string
+  organization_name?: string
   last_name?: string
   first_name?: string
   middle_name?: string
@@ -59,6 +61,9 @@ export interface PersonName {
 /** Собирает ФИО из отдельных полей. */
 export function formatPersonName(person?: PersonName | null): string {
   if (!person) return ''
+  if (person.client_type === 'organization' && person.organization_name?.trim()) {
+    return person.organization_name.trim()
+  }
   return [person.last_name, person.first_name, person.middle_name]
     .map((part) => part?.trim() ?? '')
     .filter(Boolean)
@@ -68,6 +73,13 @@ export function formatPersonName(person?: PersonName | null): string {
 /** Инициалы для аватара: фамилия + имя. */
 export function personInitials(person?: PersonName | null): string {
   if (!person) return 'OC'
+  if (person.client_type === 'organization' && person.organization_name?.trim()) {
+    const words = person.organization_name.trim().split(/\s+/).filter(Boolean)
+    return words
+      .slice(0, 2)
+      .map((word) => word[0]?.toUpperCase() ?? '')
+      .join('') || 'OC'
+  }
   const parts = [person.last_name, person.first_name]
     .map((part) => part?.trim() ?? '')
     .filter(Boolean)

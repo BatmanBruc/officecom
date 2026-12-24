@@ -33,6 +33,8 @@ services:
       CORS_ORIGINS: http://77.34.74.118:5557,http://77.34.74.118:5556,http://77.34.74.118:5173,http://localhost:5173,http://127.0.0.1:5173,http://localhost:5175,http://127.0.0.1:5175,http://localhost,https://localhost
       UPLOAD_ORDERS_URL: http://host.docker.internal:8282/uploadOrders
       UPLOAD_INTERVAL: 30s
+      UPLOAD_NOMENCLATURE_URL: http://host.docker.internal:8282/uploadNomenclature
+      UPLOAD_NOMENCLATURE_INTERVAL: 5m
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:

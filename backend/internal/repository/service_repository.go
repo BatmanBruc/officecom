@@ -57,7 +57,10 @@ func (r *serviceRepository) List(ctx context.Context, filter ServiceFilter) ([]d
 		}
 		if search := strings.TrimSpace(filter.Search); search != "" {
 			pattern := "%" + search + "%"
-			query = query.Where("(name ILIKE ? OR description ILIKE ?)", pattern, pattern)
+			query = query.Where(
+				"(name ILIKE ? OR description ILIKE ? OR external_id ILIKE ?)",
+				pattern, pattern, pattern,
+			)
 		}
 		return query
 	}

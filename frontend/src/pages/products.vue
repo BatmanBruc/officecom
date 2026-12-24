@@ -22,7 +22,7 @@ import AppInput from '@/components/ui/AppInput.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import { useAuthStore } from '@/stores/auth'
 import type { Product } from '@/types'
-import { apiErrorText, showApiError } from '@/utils/errors'
+import { showApiError } from '@/utils/errors'
 import { formatPrice } from '@/utils/format'
 
 const router = useRouter()
@@ -36,12 +36,10 @@ const total = ref(0)
 const page = ref(1)
 const limit = 20
 const loading = ref(false)
-const error = ref('')
 const showCreate = ref(false)
 
 async function load(): Promise<void> {
   loading.value = true
-  error.value = ''
   try {
     const data = await productsApi.list({
       page: page.value,
@@ -51,7 +49,6 @@ async function load(): Promise<void> {
     items.value = data.items
     total.value = data.total
   } catch (caught) {
-    error.value = apiErrorText(caught, 'Не удалось загрузить товары')
     showApiError(caught, 'Не удалось загрузить товары')
   } finally {
     loading.value = false
@@ -96,7 +93,6 @@ function onProductSaved(): void {
   <div>
     <PageHeader
       title="Товары"
-      description="Поиск по названию, штрихкоду, производителю и вендору."
     >
       <template #actions>
         <AppButton v-if="canManageProducts" variant="secondary" to="/equipment-types">
@@ -121,18 +117,9 @@ function onProductSaved(): void {
             type="search"
             label="Поиск"
             data-barcode-field="true"
-            placeholder="Например, Барабан или 2000000001029"
           />
         </div>
       </AppCard>
-
-      <p
-        v-if="error"
-        class="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-700"
-        role="alert"
-      >
-        {{ error }}
-      </p>
 
       <div
         v-if="loading"
@@ -145,7 +132,7 @@ function onProductSaved(): void {
         v-else-if="items.length === 0"
         class="rounded-2xl border border-slate-200/80 bg-white px-5 py-8"
       >
-        <AppEmptyState title="Товары не найдены" description="Измените поисковый запрос.">
+        <AppEmptyState title="Товары не найдены">
           <template #icon>
             <AppIcon name="catalog" class="size-6" />
           </template>
@@ -164,6 +151,9 @@ function onProductSaved(): void {
           <span class="mt-2 inline-flex rounded-md bg-slate-100 px-2 py-1 text-xs font-medium text-slate-600">
             {{ item.product_type?.name || 'Без типа' }}
           </span>
+          <p v-if="item.external_id" class="mt-2 text-xs text-slate-500">
+            Внешний ID: {{ item.external_id }}
+          </p>
 
           <div class="mt-4 flex items-center justify-between gap-3 border-t border-slate-100 pt-4">
             <div class="min-w-0 text-sm">

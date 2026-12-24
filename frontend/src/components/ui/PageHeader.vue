@@ -2,10 +2,9 @@
 withDefaults(
   defineProps<{
     title: string
-    description?: string
     eyebrow?: string
   }>(),
-  { description: '', eyebrow: '' },
+  { eyebrow: '' },
 )
 </script>
 
@@ -18,9 +17,6 @@ withDefaults(
       <h1 class="mt-1 text-2xl font-semibold tracking-tight text-slate-900 sm:text-3xl">
         {{ title }}
       </h1>
-      <p v-if="description" class="mt-1.5 max-w-2xl text-sm text-slate-500">
-        {{ description }}
-      </p>
     </div>
 
     <div v-if="$slots.actions" class="flex flex-wrap items-center gap-2">

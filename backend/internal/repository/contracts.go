@@ -98,15 +98,37 @@ type ClientEquipmentFilter struct {
 // EquipmentTypeRepository — доступ к типам оборудования и их схеме.
 type EquipmentTypeRepository interface {
 	CreateType(ctx context.Context, equipmentType *domain.EquipmentType) error
+	UpdateType(ctx context.Context, equipmentType *domain.EquipmentType) error
 	ListTypes(ctx context.Context) ([]domain.EquipmentType, error)
 	FindTypeByID(ctx context.Context, id uint64) (*domain.EquipmentType, error)
 	FindTypeByCode(ctx context.Context, code string) (*domain.EquipmentType, error)
 	CreateField(ctx context.Context, field *domain.EquipmentTypeField) error
 	FindFieldByID(ctx context.Context, id uint64) (*domain.EquipmentTypeField, error)
+	UpdateField(ctx context.Context, field *domain.EquipmentTypeField) error
 	SetFieldActive(ctx context.Context, id uint64, active bool) error
 	CreateOption(ctx context.Context, option *domain.EquipmentFieldOption) error
 	FindOptionByID(ctx context.Context, id uint64) (*domain.EquipmentFieldOption, error)
 	ListOptions(ctx context.Context, fieldID uint64, activeOnly bool) ([]domain.EquipmentFieldOption, error)
+}
+
+// DictionaryRepository — доступ к справочникам и их значениям.
+type DictionaryRepository interface {
+	CreateKind(ctx context.Context, kind *domain.DictionaryKind) error
+	UpdateKind(ctx context.Context, kind *domain.DictionaryKind) error
+	FindKindByID(ctx context.Context, id uint64) (*domain.DictionaryKind, error)
+	FindKindBySlug(ctx context.Context, slug string) (*domain.DictionaryKind, error)
+	ListKinds(ctx context.Context) ([]domain.DictionaryKind, error)
+
+	CreateItem(ctx context.Context, item *domain.DictionaryItem) error
+	UpdateItem(ctx context.Context, item *domain.DictionaryItem) error
+	FindItemByID(ctx context.Context, id uint64) (*domain.DictionaryItem, error)
+	FindItemByValue(ctx context.Context, kindID uint64, value string) (*domain.DictionaryItem, error)
+	ListItems(ctx context.Context, kindID uint64) ([]domain.DictionaryItem, error)
+}
+
+// CashRegisterModelRepository — доступ к справочнику моделей ККТ.
+type CashRegisterModelRepository interface {
+	List(ctx context.Context, search string, limit int) ([]domain.CashRegisterModel, int64, error)
 }
 
 // EquipmentRepository — доступ к экземплярам оборудования.
@@ -156,8 +178,12 @@ type TaskEventRepository interface {
 type TaskTypeRepository interface {
 	Create(ctx context.Context, taskType *domain.TaskType) error
 	Update(ctx context.Context, taskType *domain.TaskType) error
+	UpdateMeta(ctx context.Context, taskType *domain.TaskType) error
 	FindByID(ctx context.Context, id uuid.UUID) (*domain.TaskType, error)
 	List(ctx context.Context, activeOnly bool) ([]domain.TaskType, error)
+	CreateField(ctx context.Context, field *domain.TaskTypeField) error
+	SetFieldActive(ctx context.Context, taskTypeID, fieldID uuid.UUID, active bool) error
+	CreateOption(ctx context.Context, option *domain.TaskTypeFieldOption) error
 }
 
 // UserRepository — доступ к пользователям.
@@ -264,6 +290,7 @@ type ProductRepository interface {
 	Update(ctx context.Context, product *domain.Product) error
 	FindByID(ctx context.Context, id uuid.UUID) (*domain.Product, error)
 	FindByBarcode(ctx context.Context, barcode string) (*domain.Product, error)
+	FindByAnyBarcode(ctx context.Context, barcode string) (*domain.Product, error)
 	List(ctx context.Context, filter ProductFilter) ([]domain.Product, int64, error)
 	Delete(ctx context.Context, id uuid.UUID) error
 }

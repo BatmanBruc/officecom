@@ -61,6 +61,7 @@ type createTaskRequest struct {
 	ProductSelections []taskProductSelectionRequest `json:"product_selections"`
 	Comment           string                        `json:"comment"`
 	DueDate           *time.Time                    `json:"due_date"`
+	Attributes        map[string]any                `json:"attributes"`
 }
 
 type createStandaloneTaskRequest struct {
@@ -71,6 +72,7 @@ type createStandaloneTaskRequest struct {
 	ProductSelections []taskProductSelectionRequest `json:"product_selections"`
 	Comment           string                        `json:"comment"`
 	DueDate           *time.Time                    `json:"due_date"`
+	Attributes        map[string]any                `json:"attributes"`
 }
 
 // Create — POST /orders/:orderID/tasks.
@@ -114,6 +116,7 @@ func (h *TaskHandler) Create(c *gin.Context) {
 		ProductSelections: products,
 		Comment:           request.Comment,
 		DueDate:           request.DueDate,
+		Attributes:        request.Attributes,
 	})
 	if err != nil {
 		writeServiceError(c, err)
@@ -158,6 +161,7 @@ func (h *TaskHandler) CreateStandalone(c *gin.Context) {
 		ProductSelections: products,
 		Comment:           request.Comment,
 		DueDate:           request.DueDate,
+		Attributes:        request.Attributes,
 	})
 	if err != nil {
 		writeServiceError(c, err)
@@ -266,12 +270,13 @@ type updateTaskRequest struct {
 	WorkDone       *string            `json:"work_done"`
 	PostponeReason *string            `json:"postpone_reason"`
 	// WaitingReason — устаревшее имя postpone_reason, оставлено для совместимости.
-	WaitingReason *string    `json:"waiting_reason"`
-	ReturnReason  *string    `json:"return_reason"`
-	RefundAmount  *float64   `json:"refund_amount"`
-	RefundFinal   *bool      `json:"refund_final"`
-	Comment       *string    `json:"comment"`
-	DueDate       *time.Time `json:"due_date"`
+	WaitingReason *string         `json:"waiting_reason"`
+	ReturnReason  *string         `json:"return_reason"`
+	RefundAmount  *float64        `json:"refund_amount"`
+	RefundFinal   *bool           `json:"refund_final"`
+	Comment       *string         `json:"comment"`
+	DueDate       *time.Time      `json:"due_date"`
+	Attributes    *map[string]any `json:"attributes"`
 }
 
 // Update — PATCH /tasks/:taskID.
@@ -308,6 +313,7 @@ func (h *TaskHandler) Update(c *gin.Context) {
 		RefundFinal:    request.RefundFinal,
 		Comment:        request.Comment,
 		DueDate:        request.DueDate,
+		Attributes:     request.Attributes,
 	})
 	if err != nil {
 		writeServiceError(c, err)
