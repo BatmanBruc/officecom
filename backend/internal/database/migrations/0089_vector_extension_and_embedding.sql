@@ -1,0 +1,4 @@
+CREATE EXTENSION IF NOT EXISTS vector;
+
+ALTER TABLE equipment_types
+ADD COLUMN IF NOT EXISTS embedding vector;

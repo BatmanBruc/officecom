@@ -23,7 +23,10 @@ func (r *productRepository) Create(ctx context.Context, product *domain.Product)
 }
 
 func (r *productRepository) Update(ctx context.Context, product *domain.Product) error {
-	return wrapError("update product", r.db.WithContext(ctx).Save(product).Error)
+	return wrapError(
+		"update product",
+		r.db.WithContext(ctx).Omit("ProductType").Save(product).Error,
+	)
 }
 
 func (r *productRepository) FindByID(ctx context.Context, id uuid.UUID) (*domain.Product, error) {
@@ -79,6 +82,9 @@ func (r *productRepository) List(
 				pattern, pattern, pattern, pattern, pattern, pattern,
 			)
 		}
+		if filter.ProductTypeID != nil {
+			query = query.Where("product_type_id = ?", *filter.ProductTypeID)
+		}
 		return query
 	}
 
@@ -99,6 +105,36 @@ func (r *productRepository) List(
 		return nil, 0, wrapError("list products", err)
 	}
 	return products, total, nil
+}
+
+func (r *productRepository) AssignTypeByExternalIDs(
+	ctx context.Context,
+	externalIDs []string,
+	productTypeID uint64,
+) (matched, updated int64, err error) {
+	if len(externalIDs) == 0 {
+		return 0, 0, nil
+	}
+	err = r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&domain.Product{}).
+			Where("external_id IN ?", externalIDs).
+			Count(&matched).Error; err != nil {
+			return err
+		}
+		result := tx.Model(&domain.Product{}).
+			Where(
+				"external_id IN ? AND (product_type_id IS NULL OR product_type_id <> ?)",
+				externalIDs,
+				productTypeID,
+			).
+			Update("product_type_id", productTypeID)
+		if result.Error != nil {
+			return result.Error
+		}
+		updated = result.RowsAffected
+		return nil
+	})
+	return matched, updated, wrapError("assign product type by external IDs", err)
 }
 
 func (r *productRepository) Delete(ctx context.Context, id uuid.UUID) error {

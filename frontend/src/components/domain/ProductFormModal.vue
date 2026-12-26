@@ -32,7 +32,6 @@ const form = reactive({
   name: props.product?.name ?? '',
   price: props.product?.price ?? 0,
   manufacturer: props.product?.manufacturer ?? '',
-  vendor: props.product?.vendor ?? '',
   externalId: props.product?.external_id ?? '',
   externalBarcode: props.product?.external_barcode ?? '',
   productTypeId: props.product?.product_type_id ? String(props.product.product_type_id) : '',
@@ -146,7 +145,6 @@ async function save(): Promise<void> {
       name: form.name.trim(),
       price,
       manufacturer: form.manufacturer.trim(),
-      vendor: form.vendor.trim(),
       external_id: form.externalId.trim(),
       external_barcode: form.externalBarcode.trim(),
       product_type_id: Number(form.productTypeId),
@@ -198,6 +196,8 @@ async function save(): Promise<void> {
             label: type.name,
           }))
         "
+        show-search
+        option-filter-prop="label"
         required
       />
       <div v-if="selectedType && fields.length" class="grid gap-4 sm:grid-cols-2">
@@ -227,7 +227,6 @@ async function save(): Promise<void> {
         </div>
       </div>
       <AppInput v-model="form.manufacturer" label="Производитель" />
-      <AppInput v-model="form.vendor" label="Вендор" />
       <AppInput v-model="form.externalBarcode" label="Штрихкод 1С" />
       <AppInput v-model="form.externalId" label="Внешний ID" />
       <div class="flex justify-end gap-2 border-t border-slate-100 pt-4">

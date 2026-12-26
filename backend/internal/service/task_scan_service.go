@@ -16,6 +16,7 @@ import (
 const (
 	refillServiceSlug    = "cartridge-refill"
 	tonerProductTypeCode = "toner"
+	otherProductTypeCode = "other"
 	scanStartCooldown    = 10 * time.Second
 )
 
@@ -218,15 +219,18 @@ func (s *TaskManagement) scanTaskProduct(
 		return nil, mapRepositoryError(err)
 	}
 	template, found := taskProductTemplate(taskType, product.ProductTypeID)
-	if !found {
-		return nil, invalid("товар «%s» не предусмотрен типом задачи", product.Name)
-	}
 	refillTemplate, err := s.findRefillTemplate(ctx, taskType)
 	if err != nil {
 		return nil, err
 	}
 	if taskType.Code != "ordinary" && refillTemplate != nil && isTonerProduct(product, template) {
-		return s.scanToner(ctx, task, taskType, refillTemplate, input)
+		return s.scanToner(ctx, task, taskType, refillTemplate, template, product, input)
+	}
+	if !found {
+		template, found = taskProductTemplateByCode(taskType, otherProductTypeCode)
+	}
+	if !found {
+		return nil, invalid("товар «%s» не предусмотрен типом задачи", product.Name)
 	}
 	return s.toggleTaskProduct(ctx, task, taskType, template, input, product)
 }
@@ -236,6 +240,8 @@ func (s *TaskManagement) scanToner(
 	task *domain.Task,
 	taskType *domain.TaskType,
 	refillTemplate *domain.TaskTypeService,
+	productTemplate *domain.TaskTypeProduct,
+	product *domain.Product,
 	input ScanTaskInput,
 ) (*TaskScanResult, error) {
 	now := time.Now().UTC()
@@ -288,6 +294,7 @@ func (s *TaskManagement) scanToner(
 	}
 	changedTask.RefillStartedAt = &now
 	changedTask.RefillFinishedAt = nil
+	addTonerProductToTask(changedTask, productTemplate, product)
 	if err := s.tasks.Update(ctx, changedTask); err != nil {
 		return nil, mapRepositoryError(err)
 	}
@@ -295,12 +302,74 @@ func (s *TaskManagement) scanToner(
 	if err != nil {
 		return nil, mapRepositoryError(err)
 	}
-	s.recordWorkflowEvent(ctx, task.ID, input.ActorID, "refill_started", "Заправка начата")
+	s.recordWorkflowEvent(
+		ctx,
+		task.ID,
+		input.ActorID,
+		"refill_started",
+		fmt.Sprintf("Заправка начата: %s", product.Name),
+	)
 	return &TaskScanResult{
 		Task:    updated,
 		Action:  "refill_started",
 		Message: "Заправка начата",
 	}, nil
+}
+
+func addTonerProductToTask(
+	task *domain.Task,
+	template *domain.TaskTypeProduct,
+	product *domain.Product,
+) {
+	if task == nil || product == nil {
+		return
+	}
+	var taskTypeProductID *uuid.UUID
+	if template != nil {
+		id := template.ID
+		taskTypeProductID = &id
+	}
+	tonerItem := domain.TaskProductItem{
+		TaskTypeProductID: taskTypeProductID,
+		ProductID:         &product.ID,
+		ProductTypeID:     product.ProductTypeID,
+		ProductName:       product.Name,
+		Quantity:          1,
+	}
+	tonerItem.RecalculateTotal()
+
+	products := make([]domain.TaskProductItem, 0, len(task.Products)+1)
+	replaced := false
+	for _, item := range task.Products {
+		matches := false
+		if template != nil {
+			if item.TaskTypeProductID != nil && *item.TaskTypeProductID == template.ID {
+				matches = true
+			}
+			if !matches &&
+				item.TaskTypeProductID == nil &&
+				item.ProductTypeID != nil &&
+				*item.ProductTypeID == template.ProductTypeID {
+				matches = true
+			}
+		} else if product.ProductTypeID != nil &&
+			item.ProductTypeID != nil &&
+			*item.ProductTypeID == *product.ProductTypeID {
+			matches = true
+		}
+		if matches {
+			if !replaced {
+				products = append(products, tonerItem)
+				replaced = true
+			}
+			continue
+		}
+		products = append(products, item)
+	}
+	if !replaced {
+		products = append(products, tonerItem)
+	}
+	task.Products = products
 }
 
 func (s *TaskManagement) toggleTaskProduct(
@@ -421,11 +490,26 @@ func taskProductTemplate(
 	return nil, false
 }
 
+func taskProductTemplateByCode(
+	taskType *domain.TaskType,
+	productTypeCode string,
+) (*domain.TaskTypeProduct, bool) {
+	for index := range taskType.Products {
+		template := &taskType.Products[index]
+		if template.ProductType != nil && template.ProductType.Code == productTypeCode {
+			return template, true
+		}
+	}
+	return nil, false
+}
+
 func isTonerProduct(product *domain.Product, template *domain.TaskTypeProduct) bool {
 	if product.ProductType != nil && product.ProductType.Code == tonerProductTypeCode {
 		return true
 	}
-	return template.ProductType != nil && template.ProductType.Code == tonerProductTypeCode
+	return template != nil &&
+		template.ProductType != nil &&
+		template.ProductType.Code == tonerProductTypeCode
 }
 
 func serviceItemInGroup(task *domain.Task, groupID uuid.UUID) *domain.TaskServiceItem {
@@ -439,13 +523,6 @@ func serviceItemInGroup(task *domain.Task, groupID uuid.UUID) *domain.TaskServic
 }
 
 func (s *TaskManagement) scanCompletionText(ctx context.Context, task *domain.Task) string {
-	names := make([]string, 0, len(task.Services)+len(task.Products))
-	for _, item := range task.Services {
-		if name := strings.TrimSpace(item.ServiceName); name != "" {
-			names = append(names, name)
-		}
-	}
-
 	typeCodes := make(map[uint64]string)
 	if task.TaskTypeID != nil && s.taskTypes != nil {
 		if taskType, err := s.taskTypes.FindByID(ctx, *task.TaskTypeID); err == nil {
@@ -456,48 +533,52 @@ func (s *TaskManagement) scanCompletionText(ctx context.Context, task *domain.Ta
 			}
 		}
 	}
+
+	productActions := make([]string, 0, len(task.Products))
 	seen := make(map[string]struct{})
+	hasToner := false
 	for _, item := range task.Products {
-		action := ""
+		name := strings.TrimSpace(item.ProductName)
+		if name == "" {
+			continue
+		}
+		productTypeCode := ""
 		if item.ProductTypeID != nil {
-			action = productInstallAction(typeCodes[*item.ProductTypeID])
+			productTypeCode = typeCodes[*item.ProductTypeID]
 		}
-		if action == "" {
-			action = "установка: " + strings.TrimSpace(item.ProductName)
+		label := productCompletionActionLabel(productTypeCode)
+		if label == "Заправка" {
+			hasToner = true
 		}
+		action := fmt.Sprintf("%s: %s", label, name)
 		if _, exists := seen[action]; exists {
 			continue
 		}
 		seen[action] = struct{}{}
-		names = append(names, action)
+		productActions = append(productActions, action)
 	}
+
+	names := make([]string, 0, len(task.Services)+len(productActions))
+	for _, item := range task.Services {
+		name := strings.TrimSpace(item.ServiceName)
+		if name == "" {
+			continue
+		}
+		if hasToner && strings.Contains(strings.ToLower(name), "заправ") {
+			continue
+		}
+		names = append(names, name)
+	}
+	names = append(names, productActions...)
 	if len(names) == 0 {
 		return "Картридж обслужен"
 	}
 	return strings.Join(names, ", ")
 }
 
-func productInstallAction(productTypeCode string) string {
-	switch productTypeCode {
-	case "chip":
-		return "установка чипа"
-	case "toner":
-		return "установка тонера"
-	case "cartridge":
-		return "установка картриджа"
-	case "drum":
-		return "установка барабана"
-	case "photoreceptor":
-		return "установка фотовала"
-	case "roller":
-		return "установка ролика заряда"
-	case "blade":
-		return "установка ракеля"
-	case "doctor_blade":
-		return "установка дозирующего лезвия"
-	case "magnetic_shaft":
-		return "установка магнитного вала"
-	default:
-		return ""
+func productCompletionActionLabel(productTypeCode string) string {
+	if productTypeCode == tonerProductTypeCode {
+		return "Заправка"
 	}
+	return "Установка"
 }

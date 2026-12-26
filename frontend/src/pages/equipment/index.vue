@@ -490,6 +490,8 @@ function attributeSummary(item: EquipmentItem): string {
             v-model="typeFilter"
             label="Тип"
             :options="[{ value: '', label: 'Все типы' }, ...typeOptions]"
+            show-search
+            option-filter-prop="label"
           />
         </div>
         <div class="flex justify-end border-t border-slate-100 px-5 py-3">
@@ -545,6 +547,8 @@ function attributeSummary(item: EquipmentItem): string {
             v-model="form.type_id"
             label="Тип оборудования"
             :options="typeOptions"
+            show-search
+            option-filter-prop="label"
           />
           <AppInput v-model="form.name" label="Наименование" />
           <BarcodeField

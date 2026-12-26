@@ -208,10 +208,9 @@ func (s *EquipmentService) CreateField(
 	if label == "" {
 		return nil, invalid("название поля обязательно")
 	}
-	switch input.DataType {
-	case "text", "int", "number", "date", "bool":
-	default:
-		return nil, invalid("data_type должен быть text, int, number, date или bool")
+	dataType, err := normalizeEquipmentFieldDataType(input.DataType)
+	if err != nil {
+		return nil, err
 	}
 	scope, err := normalizeEquipmentFieldScope(input.Scope)
 	if err != nil {
@@ -238,7 +237,7 @@ func (s *EquipmentService) CreateField(
 		TypeID:           input.TypeID,
 		FieldKey:         fieldKey,
 		Label:            label,
-		DataType:         input.DataType,
+		DataType:         dataType,
 		Scope:            scope,
 		OptionsKind:      optionsKind,
 		Required:         input.Required,
@@ -253,7 +252,7 @@ func (s *EquipmentService) CreateField(
 	return s.types.FindFieldByID(ctx, field.ID)
 }
 
-// UpdateField изменяет область применения или активность поля.
+// UpdateField изменяет область применения, справочник или активность поля.
 func (s *EquipmentService) UpdateField(
 	ctx context.Context,
 	input UpdateEquipmentFieldInput,
@@ -289,6 +288,23 @@ func (s *EquipmentService) UpdateField(
 		return nil, mapRepositoryError(err)
 	}
 	return s.types.FindFieldByID(ctx, field.ID)
+}
+
+func (s *EquipmentService) DeleteField(ctx context.Context, fieldID uint64) error {
+	if err := s.types.DeleteField(ctx, fieldID); err != nil {
+		return mapRepositoryError(err)
+	}
+	return nil
+}
+
+func normalizeEquipmentFieldDataType(raw string) (string, error) {
+	dataType := strings.ToLower(strings.TrimSpace(raw))
+	switch dataType {
+	case "text", "int", "number", "date", "bool":
+		return dataType, nil
+	default:
+		return "", invalid("data_type должен быть text, int, number, date или bool")
+	}
 }
 
 func (s *EquipmentService) normalizeOptionsKind(

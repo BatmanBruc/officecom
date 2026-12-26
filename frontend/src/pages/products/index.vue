@@ -11,17 +11,21 @@ definePage({
 
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { message } from 'antdv-next'
 
+import { equipmentApi } from '@/api/equipment'
 import { productsApi } from '@/api/products'
+import { useBarcodeContext } from '@/composables/barcodeContext'
 import ProductFormModal from '@/components/domain/ProductFormModal.vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppCard from '@/components/ui/AppCard.vue'
 import AppEmptyState from '@/components/ui/AppEmptyState.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import AppInput from '@/components/ui/AppInput.vue'
+import AppSelect from '@/components/ui/AppSelect.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import { useAuthStore } from '@/stores/auth'
-import type { Product } from '@/types'
+import type { EquipmentType, Product } from '@/types'
 import { showApiError } from '@/utils/errors'
 import { formatPrice } from '@/utils/format'
 
@@ -31,12 +35,21 @@ const canManageProducts = computed(
   () => auth.role === 'manager' || auth.role === 'admin',
 )
 const search = ref('')
+const typeFilter = ref('')
+const productTypes = ref<EquipmentType[]>([])
 const items = ref<Product[]>([])
 const total = ref(0)
 const page = ref(1)
 const limit = 20
 const loading = ref(false)
 const showCreate = ref(false)
+const typeOptions = computed(() => [
+  { value: '', label: 'Все типы' },
+  ...productTypes.value.map((type) => ({
+    value: String(type.id),
+    label: type.name,
+  })),
+])
 
 async function load(): Promise<void> {
   loading.value = true
@@ -45,6 +58,7 @@ async function load(): Promise<void> {
       page: page.value,
       limit,
       ...(search.value.trim() ? { search: search.value.trim() } : {}),
+      ...(typeFilter.value ? { product_type_id: Number(typeFilter.value) } : {}),
     })
     items.value = data.items
     total.value = data.total
@@ -52,6 +66,17 @@ async function load(): Promise<void> {
     showApiError(caught, 'Не удалось загрузить товары')
   } finally {
     loading.value = false
+  }
+}
+
+async function loadTypes(): Promise<void> {
+  try {
+    const data = await equipmentApi.listTypes()
+    productTypes.value = [...data].sort((left, right) =>
+      left.name.localeCompare(right.name, 'ru'),
+    )
+  } catch (caught) {
+    showApiError(caught, 'Не удалось загрузить типы товаров')
   }
 }
 
@@ -65,8 +90,48 @@ watch(search, () => {
   }, 300)
 })
 
+watch(typeFilter, () => {
+  page.value = 1
+  void load()
+})
+
 onMounted(() => {
   void load()
+  void loadTypes()
+})
+
+async function openProductByBarcode(rawCode: string): Promise<void> {
+  const code = rawCode.trim()
+  if (!code) return
+  try {
+    const data = await productsApi.list({ search: code, limit: 100 })
+    const matches = data.items.filter(
+      (item) => item.barcode === code || item.external_barcode === code,
+    )
+    if (matches.length === 1) {
+      await router.push(`/products/${matches[0].id}`)
+      return
+    }
+    if (matches.length > 1) {
+      search.value = code
+      page.value = 1
+      await load()
+      return
+    }
+    message.error('Товар со штрихкодом не найден')
+  } catch (caught) {
+    showApiError(caught, 'Не удалось найти товар по штрихкоду')
+  }
+}
+
+useBarcodeContext({
+  id: 'products.open-by-barcode',
+  routes: ['products'],
+  isActive: () => !showCreate.value,
+  handle: (code) => {
+    void openProductByBarcode(code)
+    return true
+  },
 })
 
 onBeforeUnmount(() => {
@@ -76,10 +141,6 @@ onBeforeUnmount(() => {
 function onPageChange(next: number): void {
   page.value = next
   void load()
-}
-
-function openProduct(product: Product): void {
-  void router.push(`/products/${product.id}`)
 }
 
 function onProductSaved(): void {
@@ -111,12 +172,19 @@ function onProductSaved(): void {
 
     <div class="space-y-5">
       <AppCard>
-        <div class="px-5 py-4">
+        <div class="grid gap-3 px-5 py-4 sm:grid-cols-[minmax(0,1fr)_280px]">
           <AppInput
             v-model="search"
             type="search"
             label="Поиск"
-            data-barcode-field="true"
+          />
+          <AppSelect
+            v-model="typeFilter"
+            label="Тип товара"
+            :options="typeOptions"
+            show-search
+            option-filter-prop="label"
+            :list-height="280"
           />
         </div>
       </AppCard>
@@ -140,33 +208,32 @@ function onProductSaved(): void {
       </div>
 
       <div v-else class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-        <AppCard
+        <RouterLink
           v-for="item in items"
           :key="item.id"
-          class="min-w-0 cursor-pointer p-5 transition hover:border-brand-300 hover:shadow-card"
-          role="button"
-          tabindex="0"
+          :to="`/products/${item.id}`"
+          class="block min-w-0"
         >
-          <p class="truncate text-base font-semibold text-slate-900">{{ item.name }}</p>
-          <span class="mt-2 inline-flex rounded-md bg-slate-100 px-2 py-1 text-xs font-medium text-slate-600">
-            {{ item.product_type?.name || 'Без типа' }}
-          </span>
-          <p v-if="item.external_id" class="mt-2 text-xs text-slate-500">
-            Внешний ID: {{ item.external_id }}
-          </p>
-
-          <div class="mt-4 flex items-center justify-between gap-3 border-t border-slate-100 pt-4">
-            <div class="min-w-0 text-sm">
-              <p class="text-slate-500">Производитель</p>
-              <p class="truncate font-medium text-slate-800">{{ item.manufacturer || '—' }}</p>
-              <p class="mt-2 text-slate-500">Вендор</p>
-              <p class="truncate font-medium text-slate-800">{{ item.vendor || '—' }}</p>
-            </div>
-            <p class="shrink-0 text-lg font-semibold text-brand-700">
-              {{ formatPrice(item.price) }}
+          <AppCard class="min-w-0 cursor-pointer p-5 transition hover:border-brand-300 hover:shadow-card">
+            <p class="truncate text-base font-semibold text-slate-900">{{ item.name }}</p>
+            <span class="mt-2 inline-flex rounded-md bg-slate-100 px-2 py-1 text-xs font-medium text-slate-600">
+              {{ item.product_type?.name || 'Без типа' }}
+            </span>
+            <p v-if="item.external_id" class="mt-2 text-xs text-slate-500">
+              Внешний ID: {{ item.external_id }}
             </p>
-          </div>
-        </AppCard>
+
+            <div class="mt-4 flex items-center justify-between gap-3 border-t border-slate-100 pt-4">
+              <div class="min-w-0 text-sm">
+                <p class="text-slate-500">Производитель</p>
+                <p class="truncate font-medium text-slate-800">{{ item.manufacturer || '—' }}</p>
+              </div>
+              <p class="shrink-0 text-lg font-semibold text-brand-700">
+                {{ formatPrice(item.price) }}
+              </p>
+            </div>
+          </AppCard>
+        </RouterLink>
       </div>
 
       <div v-if="total > limit" class="flex flex-wrap items-center justify-between gap-3">

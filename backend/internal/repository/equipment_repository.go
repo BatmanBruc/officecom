@@ -245,6 +245,43 @@ func (r *equipmentTypeRepository) UpdateField(
 	return nil
 }
 
+func (r *equipmentTypeRepository) DeleteField(ctx context.Context, id uint64) error {
+	return wrapError("delete equipment field", r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var field domain.EquipmentTypeField
+		if err := tx.First(&field, id).Error; err != nil {
+			return err
+		}
+		if err := tx.Exec(
+			`UPDATE equipment_field_options
+			 SET parent_id = NULL
+			 WHERE field_id <> ?
+			   AND parent_id IN (
+			       SELECT id FROM equipment_field_options WHERE field_id = ?
+			   )`,
+			id, id,
+		).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&domain.EquipmentTypeField{}).
+			Where("depends_on_field_id = ?", id).
+			Update("depends_on_field_id", nil).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("field_id = ?", id).
+			Delete(&domain.EquipmentFieldOption{}).Error; err != nil {
+			return err
+		}
+		result := tx.Delete(&domain.EquipmentTypeField{}, id)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return ErrNotFound
+		}
+		return nil
+	}))
+}
+
 func (r *equipmentTypeRepository) CreateOption(ctx context.Context, option *domain.EquipmentFieldOption) error {
 	return wrapError("create equipment option", r.db.WithContext(ctx).Create(option).Error)
 }

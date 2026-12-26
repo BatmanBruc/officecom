@@ -74,9 +74,16 @@ onMounted(() => {
   void load()
 })
 
-function onProductSaved(saved: Product): void {
+async function onProductSaved(saved: Product): Promise<void> {
   product.value = saved
   showEdit.value = false
+  try {
+    productType.value = saved.product_type_id
+      ? await equipmentApi.getType(saved.product_type_id)
+      : null
+  } catch (caught) {
+    showApiError(caught, 'Не удалось загрузить тип товара')
+  }
 }
 </script>
 
@@ -140,12 +147,6 @@ function onProductSaved(saved: Product): void {
             <dt class="text-sm text-slate-500">Производитель</dt>
             <dd class="mt-0.5 text-sm font-medium text-slate-900">
               {{ product.manufacturer || '—' }}
-            </dd>
-          </div>
-          <div>
-            <dt class="text-sm text-slate-500">Вендор</dt>
-            <dd class="mt-0.5 text-sm font-medium text-slate-900">
-              {{ product.vendor || '—' }}
             </dd>
           </div>
           <div>

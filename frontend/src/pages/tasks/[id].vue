@@ -52,6 +52,7 @@ const taskId = computed(() => String((route.params as { id?: string }).id ?? '')
 const task = ref<OrderTask | null>(null)
 const taskType = ref<TaskType | null>(null)
 const isOrdinaryTask = computed(() => taskType.value?.code === 'ordinary')
+const isCartridgeTask = computed(() => taskType.value?.code === 'cartridge_work')
 const history = ref<TaskHistoryItem[]>([])
 const productCatalog = ref<Product[]>([])
 const catalogLoaded = ref(false)
@@ -293,6 +294,7 @@ const hasRefillService = computed(() =>
     (item) => Boolean(item.group_id) && item.service?.slug === 'cartridge-refill',
   ),
 )
+const showRefillTimer = computed(() => isCartridgeTask.value && hasRefillService.value)
 const tonerGroup = computed(() => productGroups.value.find((group) => isTonerGroup(group)))
 const refillAction = computed<{ label: string } | null>(() => {
   if (
@@ -877,7 +879,7 @@ watch(taskId, (value) => {
         </section>
 
         <section
-          v-if="!isOrdinaryTask"
+          v-if="showRefillTimer"
           class="rounded-2xl border border-slate-200 bg-white p-4"
         >
           <div class="flex items-center justify-between gap-2 text-sm">

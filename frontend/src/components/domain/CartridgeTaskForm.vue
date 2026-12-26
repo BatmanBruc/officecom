@@ -79,6 +79,20 @@ const engineerOptions = computed(() => [
 const requiredEquipmentTypeId = computed(
   () => taskType.value?.equipment[0]?.equipment_type_id ?? null,
 )
+const requiredEquipmentTypes = computed(() =>
+  (taskType.value?.equipment ?? []).filter((item) => item.min_quantity > 0),
+)
+const equipmentFilterTypeId = computed(() =>
+  requiredEquipmentTypes.value.length === 1
+    ? requiredEquipmentTypes.value[0].equipment_type_id
+    : null,
+)
+const equipmentFilterTypeName = computed(
+  () =>
+    requiredEquipmentTypes.value.length === 1
+      ? requiredEquipmentTypes.value[0].equipment_type?.name ?? ''
+      : '',
+)
 const taskFields = computed(() => taskType.value?.fields ?? [])
 
 const selectedEquipment = computed(() =>
@@ -145,6 +159,19 @@ function handleEquipmentSelected(item: ClientEquipment | undefined): void {
   if (!selectedEquipmentIds.value.includes(id)) {
     selectedEquipmentIds.value = [...selectedEquipmentIds.value, id]
   }
+}
+
+function matchesRequiredEquipmentType(item: ClientEquipment): boolean {
+  return (
+    equipmentFilterTypeId.value === null ||
+    item.equipment?.type_id === equipmentFilterTypeId.value
+  )
+}
+
+function equipmentTypeMismatchMessage(): string {
+  return equipmentFilterTypeName.value
+    ? `Оборудование не относится к типу «${equipmentFilterTypeName.value}»`
+    : 'Оборудование не относится к нужному типу'
 }
 
 async function load(): Promise<void> {
@@ -218,6 +245,10 @@ async function selectScannedCartridge(code: string): Promise<void> {
       message.error('Оборудование компании продаётся как товар, а не как задача')
       return
     }
+    if (!matchesRequiredEquipmentType(cached)) {
+      message.error(equipmentTypeMismatchMessage())
+      return
+    }
     if (!selectedEquipmentIds.value.includes(String(cached.id))) {
       selectedEquipmentIds.value = [...selectedEquipmentIds.value, String(cached.id)]
     }
@@ -245,6 +276,10 @@ async function selectScannedCartridge(code: string): Promise<void> {
         message.error('Оборудование компании продаётся как товар, а не как задача')
         return
       }
+      if (foreign && !matchesRequiredEquipmentType(foreign)) {
+        message.error(equipmentTypeMismatchMessage())
+        return
+      }
       if (foreign?.client_id && foreign.client_id !== props.clientId) {
         const ownerName = foreign.client
           ? formatPersonName(foreign.client)
@@ -261,6 +296,10 @@ async function selectScannedCartridge(code: string): Promise<void> {
     }
     if (found.equipment?.owner_type === 'company') {
       message.error('Оборудование компании продаётся как товар, а не как задача')
+      return
+    }
+    if (!matchesRequiredEquipmentType(found)) {
+      message.error(equipmentTypeMismatchMessage())
       return
     }
     const next = new Map(equipmentCache.value)
@@ -288,6 +327,8 @@ async function addProductToTask(code: string): Promise<void> {
     }
     const group = taskType.value.products.find(
       (item) => item.product_type_id === product.product_type_id,
+    ) ?? taskType.value.products.find(
+      (item) => item.product_type?.code === 'other',
     )
     if (!group) {
       message.error('Для этого товара нет группы в задаче')
@@ -328,6 +369,16 @@ function save(): void {
   const errors: string[] = []
   if (equipmentRequired.value && selectedEquipmentIds.value.length === 0) {
     errors.push(isOrdinary.value ? 'Добавьте оборудование' : 'Добавьте хотя бы один картридж')
+  }
+  if (
+    equipmentFilterTypeId.value !== null &&
+    selectedEquipment.value.some((item) => !matchesRequiredEquipmentType(item))
+  ) {
+    errors.push(
+      equipmentFilterTypeName.value
+        ? `Выберите оборудование типа «${equipmentFilterTypeName.value}»`
+        : 'Выберите оборудование нужного типа',
+    )
   }
   for (const group of taskType.value.service_groups) {
     const selectedCount = selectedServices[group.id]?.length ?? 0
@@ -439,6 +490,7 @@ function save(): void {
           :client-id="clientId"
           :label="isOrdinary ? 'Оборудование' : 'Картридж клиента'"
           :default-type-id="requiredEquipmentTypeId"
+          :equipment-type-id="equipmentFilterTypeId"
           :list-height="144"
           :create-label="isOrdinary ? 'Добавить оборудование' : 'Добавить картридж'"
           clear-on-select

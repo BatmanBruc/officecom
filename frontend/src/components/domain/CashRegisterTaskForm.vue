@@ -41,6 +41,10 @@ interface CatalogItem {
   cashRegister?: boolean
   fn?: boolean
   equipment?: boolean
+  model?: string
+  fnTerm?: string
+  productTypeId?: number | null
+  price?: number
 }
 
 interface SavedTaskDraft {
@@ -68,9 +72,93 @@ const emit = defineEmits<{
 
 const initialWorkflow = parseCashRegisterWorkflow(props.initialTask?.attributes?.workflow_steps)
 const fields = computed(() => activeTaskFields(props.taskType.fields))
+const visibleFields = computed(() =>
+  fields.value.filter((field) => field.field_key !== 'ffd'),
+)
 const fieldValues = ref<Record<string, unknown>>(
   initTaskFieldValues(props.taskType.fields, props.initialTask?.attributes),
 )
+if (fields.value.some((field) => field.field_key === 'ffd')) {
+  fieldValues.value = { ...fieldValues.value, ffd: '1.2' }
+}
+
+function attributeText(
+  attributes: Record<string, unknown> | undefined,
+  keys: string[],
+): string {
+  for (const key of keys) {
+    const value = attributes?.[key]
+    if (typeof value === 'string' && value.trim()) return value.trim()
+    if (typeof value === 'number') return String(value)
+  }
+  return ''
+}
+
+function cashRegisterModelFromAttributes(
+  attributes: Record<string, unknown> | undefined,
+): string {
+  return attributeText(attributes, [
+    'model_kassy',
+    'model_kassa',
+    'model',
+    'cash_register_model',
+  ])
+}
+
+function normalizeFnTerm(value: unknown): string {
+  const match = String(value ?? '').match(/(\d+)/)
+  if (!match) return ''
+  const months = Number(match[1])
+  return months === 15 || months === 36 ? `${months} месяцев` : ''
+}
+
+function fnTermFromAttributes(
+  attributes: Record<string, unknown> | undefined,
+): string {
+  if (!attributes) return ''
+  const preferredKeys = [
+    'srok',
+    'srok_fn',
+    'fn_term',
+    'fiscal_drive_term',
+    'srok_fiskalnogo_nakopitelya',
+  ]
+  for (const key of preferredKeys) {
+    const term = normalizeFnTerm(attributes[key])
+    if (term) return term
+  }
+  for (const [key, value] of Object.entries(attributes)) {
+    if (/srok|term|fiscal|fn|срок|фискальн/i.test(key)) {
+      const term = normalizeFnTerm(value)
+      if (term) return term
+    }
+  }
+  return ''
+}
+
+function taskFieldHasOption(fieldKey: string, value: string): boolean {
+  const field = fields.value.find((item) => item.field_key === fieldKey)
+  if (!field) return false
+  return (field.options ?? []).some(
+    (option) => option.is_active && (option.value === value || option.label === value),
+  )
+}
+
+function setTaskFieldValue(fieldKey: string, value: string | boolean): void {
+  if (!fields.value.some((field) => field.field_key === fieldKey)) return
+  fieldValues.value = { ...fieldValues.value, [fieldKey]: value }
+}
+
+function applyCashRegisterModel(attributes: Record<string, unknown> | undefined): void {
+  const model = cashRegisterModelFromAttributes(attributes)
+  if (model) setTaskFieldValue('model', model)
+}
+
+function applyFnTerm(term: string): void {
+  if (!term) return
+  if (taskFieldHasOption('fn_term', term)) setTaskFieldValue('fn_term', term)
+  if (taskFieldHasOption('ofd_term', term)) setTaskFieldValue('ofd_term', term)
+}
 
 const lastClientPhone = ref<string | null>(null)
 watch(
@@ -103,6 +191,10 @@ function productItems(): CatalogItem[] {
     cashRegister: isCashRegisterProduct(item),
     fn: isFnProduct(item),
     equipment: isEquipmentProduct(item),
+    model: cashRegisterModelFromAttributes(item.attributes),
+    fnTerm: fnTermFromAttributes(item.attributes),
+    productTypeId: item.product_type_id,
+    price: item.price,
   }))
 }
 
@@ -117,14 +209,23 @@ function productTypeMatches(
 }
 
 function isCashRegisterProduct(product: Product): boolean {
+  const name = product.name.toLowerCase()
+  if (
+    name.includes('фискальный накопитель') ||
+    name.includes('офд') ||
+    name.includes('эцп')
+  ) {
+    return false
+  }
   return productTypeMatches(product, ['cash_register', 'kassa'], (name) => name.includes('касс'))
 }
 
 function isFnProduct(product: Product): boolean {
-  return productTypeMatches(
-    product,
-    ['fn', 'fiscal_drive'],
-    (name) => name === 'фн' || name.includes('фискальн'),
+  const type = product.product_type
+  if (!type) return false
+  return (
+    type.code.toLowerCase() === 'fiskalnyy_nakopitel' ||
+    type.name.trim().toLowerCase() === 'фискальный накопитель'
   )
 }
 
@@ -139,17 +240,30 @@ function isEquipmentProduct(product: Product): boolean {
 async function loadCatalogs(): Promise<void> {
   catalogsLoading.value = true
   try {
-    const [types, productPage] = await Promise.all([
+    const [types, productPage, fnProductPage, kktProductPage] = await Promise.all([
       equipmentApi.listTypes(),
       productsApi.list({ limit: 100 }),
+      productsApi.list({ search: 'фискальн', limit: 100 }),
+      productsApi.list({ search: 'ККТ', limit: 100 }),
     ])
-    const equipmentType = types.find((type) => {
-      const code = type.code.toLowerCase()
-      const name = type.name.toLowerCase()
-      return code === 'equipment' || name.includes('оборудован')
-    })
-    equipmentCategoryId.value = equipmentType?.id ?? null
-    products.value = productPage.items
+    const cashRegisterType =
+      types.find((type) => {
+        const code = type.code.toLowerCase()
+        return code === 'cash_register' || code === 'kassa'
+      }) ??
+      types.find((type) => {
+        const name = type.name.trim().toLowerCase()
+        return name === 'касса' || name.includes('касс')
+      })
+    equipmentCategoryId.value = cashRegisterType?.id ?? null
+
+    const uniqueProducts = new Map<string, Product>()
+    for (const page of [productPage, fnProductPage, kktProductPage]) {
+      for (const product of page.items) {
+        uniqueProducts.set(product.id, product)
+      }
+    }
+    products.value = [...uniqueProducts.values()]
   } catch (caught) {
     message.error(apiErrorText(caught, 'Не удалось загрузить справочники'))
   } finally {
@@ -163,7 +277,9 @@ onMounted(() => {
 
 const legacyCashMode = initialWorkflow.step2?.mode === 'cash'
 const step2Mode = ref(
-  legacyCashMode ? 'product' : initialWorkflow.step2?.mode ?? 'product',
+  legacyCashMode
+    ? 'product'
+    : initialWorkflow.step2?.mode ?? (props.clientId ? 'client_equipment' : 'product'),
 )
 const step2Selection = ref<TaskWorkflowSelection | undefined>(
   legacyCashMode && initialWorkflow.step2?.selection?.kind !== 'product'
@@ -227,6 +343,40 @@ const step2SelectOptions = computed(() =>
 const step3SelectOptions = computed(() =>
   step3Options.value.map((item) => ({ value: item.key, label: item.label })),
 )
+const selectedFnProduct = computed(() => {
+  if (step3OwnFn.value || step3Selection.value?.kind !== 'product') return undefined
+  return productCatalog.value.find(
+    (item) => item.kind === 'product' && item.id === step3Selection.value?.id,
+  )
+})
+const selectedCashRegisterProduct = computed(() => {
+  if (step2Mode.value !== 'product' || step2Selection.value?.kind !== 'product') {
+    return undefined
+  }
+  return productCatalog.value.find(
+    (item) => item.kind === 'product' && item.id === step2Selection.value?.id,
+  )
+})
+const selectedStep4Product = computed(() => {
+  if (step4Remote.value || step4Selection.value?.kind !== 'product') return undefined
+  return productCatalog.value.find(
+    (item) => item.kind === 'product' && item.id === step4Selection.value?.id,
+  )
+})
+function productTemplate(item: CatalogItem | undefined) {
+  const productTypeId = item?.productTypeId
+  if (!productTypeId) return undefined
+  return (props.taskType.products ?? []).find(
+    (template) => template.product_type_id === productTypeId,
+  )
+}
+const selectedFnTemplate = computed(() => productTemplate(selectedFnProduct.value))
+const selectedCashRegisterTemplate = computed(() =>
+  productTemplate(selectedCashRegisterProduct.value),
+)
+const selectedStep4Template = computed(() =>
+  productTemplate(selectedStep4Product.value),
+)
 const step4SelectOptions = computed(() =>
   step4Options.value.map((item) => ({ value: item.key, label: item.label })),
 )
@@ -243,20 +393,13 @@ watch(
     if (
       !step2AutoSelectPending.value ||
       mode !== 'product' ||
-      count === 0 ||
+      count !== 1 ||
       step2Selection.value
     ) {
       return
     }
-    const model = String(fieldValues.value.model ?? '').trim().toLowerCase()
-    const preferred = model
-      ? step2Options.value.find((item) => {
-          const name = item.name.toLowerCase()
-          return name.includes(model) || model.includes(name)
-        })
-      : undefined
     step2AutoSelectPending.value = false
-    setStep2Selection((preferred ?? step2Options.value[0]).key)
+    setStep2Selection(step2Options.value[0].key)
   },
   { immediate: true },
 )
@@ -266,7 +409,7 @@ watch(
     if (
       !step3AutoSelectPending.value ||
       ownFn ||
-      count === 0 ||
+      count !== 1 ||
       step3Selection.value
     ) {
       return
@@ -276,16 +419,16 @@ watch(
   },
   { immediate: true },
 )
-const step1Summary = computed(() => {
+const dataSummary = computed(() => {
   const organization = String(fieldValues.value.organization ?? '').trim()
   const phone = String(fieldValues.value.phone ?? '').trim()
   return [organization, phone].filter(Boolean).join(' · ')
 })
 
 const steps: { number: StepNumber; title: string }[] = [
-  { number: 1, title: 'Реквизиты' },
-  { number: 2, title: 'Товар или оборудование клиента' },
-  { number: 3, title: 'ФН' },
+  { number: 1, title: 'Касса' },
+  { number: 2, title: 'ФН' },
+  { number: 3, title: 'Данные' },
   { number: 4, title: 'ЭЦП' },
 ]
 
@@ -313,6 +456,7 @@ function setStep2Selection(value: string | undefined): void {
   step2Selection.value = item
     ? { kind: item.kind, id: item.id, name: item.name }
     : undefined
+  if (item?.model) setTaskFieldValue('model', item.model)
 }
 
 function setStep3OwnFn(value: boolean): void {
@@ -333,6 +477,7 @@ function setStep3Selection(value: string | undefined): void {
   step3Selection.value = item
     ? { kind: item.kind, id: item.id, name: item.name }
     : undefined
+  if (item?.fnTerm) applyFnTerm(item.fnTerm)
 }
 
 function onStep2EquipmentSelected(item: ClientEquipment | undefined): void {
@@ -347,6 +492,7 @@ function onStep2EquipmentSelected(item: ClientEquipment | undefined): void {
     id: String(item.id),
     name: item.name,
   }
+  applyCashRegisterModel(item.equipment?.attributes)
 }
 
 function setStep4Selection(value: string | undefined): void {
@@ -362,19 +508,19 @@ function setStep4Remote(value: boolean): void {
 }
 
 function stepSummary(step: StepNumber): string {
-  if (step === 1) return step1Summary.value
-  if (step === 2) {
+  if (step === 1) {
     if (!step2Mode.value) return ''
     return step2Selection.value?.name
       ? `${workflowModeLabel(step2Mode.value)}: ${step2Selection.value.name}`
       : workflowModeLabel(step2Mode.value)
   }
-  if (step === 3) {
+  if (step === 2) {
     if (step3OwnFn.value) return 'Свой ФН'
     return step3Selection.value?.name
       ? `${workflowModeLabel('product')}: ${step3Selection.value.name}`
       : ''
   }
+  if (step === 3) return dataSummary.value
   if (step === 4) {
     if (step4Remote.value) return workflowModeLabel('remote_connection')
     return step4Selection.value?.name
@@ -385,11 +531,11 @@ function stepSummary(step: StepNumber): string {
 }
 
 function selectPlaceholder(step: StepNumber): string {
-  if (step === 2) {
+  if (step === 1) {
     if (step2Mode.value === 'product') return 'Товар (Касса)'
     if (step2Mode.value === 'client_equipment') return 'Оборудование клиента'
   }
-  if (step === 3) {
+  if (step === 2) {
     return 'Товар (ФН)'
   }
   if (step === 4) return 'Товар'
@@ -398,9 +544,6 @@ function selectPlaceholder(step: StepNumber): string {
 
 function validationErrors(step: StepNumber): string[] {
   if (step === 1) {
-    return validateTaskFieldValuesAll(fields.value, fieldValues.value)
-  }
-  if (step === 2) {
     const errors: string[] = []
     if (!step2Mode.value) {
       errors.push('Выберите товар или оборудование клиента')
@@ -411,15 +554,33 @@ function validationErrors(step: StepNumber): string[] {
           ? 'Выберите оборудование клиента'
           : 'Выберите товар (Касса)',
       )
+    } else if (
+      step2Mode.value === 'product' &&
+      (!selectedCashRegisterProduct.value || !selectedCashRegisterTemplate.value)
+    ) {
+      errors.push('Для выбранного товара-кассы не настроена группа товара в типе задачи')
     }
     return errors
   }
-  if (step === 3) {
+  if (step === 2) {
     if (step3OwnFn.value) return []
-    return step3Selection.value ? [] : ['Выберите товар (ФН)']
+    if (!step3Selection.value) return ['Выберите товар (ФН)']
+    if (!selectedFnProduct.value) return ['Выберите товар (ФН)']
+    if (!selectedFnTemplate.value) {
+      return ['Для выбранного ФН не настроена группа товара в типе задачи']
+    }
+    return []
+  }
+  if (step === 3) {
+    return validateTaskFieldValuesAll(fields.value, fieldValues.value)
   }
   if (step4Remote.value) return []
-  return step4Selection.value ? [] : ['Выберите товар (ЭЦП)']
+  if (!step4Selection.value) return ['Выберите товар (ЭЦП)']
+  if (!selectedStep4Product.value) return ['Выберите товар (ЭЦП)']
+  if (!selectedStep4Template.value) {
+    return ['Для выбранного товара ЭЦП не настроена группа товара в типе задачи']
+  }
+  return []
 }
 
 function openStep(step: StepNumber): void {
@@ -458,6 +619,7 @@ async function handleScannedCode(rawCode: string): Promise<void> {
           id: product.id,
           name: product.name,
         }
+        applyCashRegisterModel(product.attributes)
       }
       return
     }
@@ -557,6 +719,51 @@ function submitStep(): void {
     ...fieldValues.value,
     workflow_steps: JSON.stringify(workflow),
   }
+  const chosenProducts: {
+    product: CatalogItem
+    template: TaskType['products'][number]
+  }[] = []
+  if (
+    step2Mode.value === 'product' &&
+    selectedCashRegisterProduct.value &&
+    selectedCashRegisterTemplate.value
+  ) {
+    chosenProducts.push({
+      product: selectedCashRegisterProduct.value,
+      template: selectedCashRegisterTemplate.value,
+    })
+  }
+  if (
+    !step3OwnFn.value &&
+    selectedFnProduct.value &&
+    selectedFnTemplate.value
+  ) {
+    chosenProducts.push({
+      product: selectedFnProduct.value,
+      template: selectedFnTemplate.value,
+    })
+  }
+  if (
+    !step4Remote.value &&
+    selectedStep4Product.value &&
+    selectedStep4Template.value
+  ) {
+    chosenProducts.push({
+      product: selectedStep4Product.value,
+      template: selectedStep4Template.value,
+    })
+  }
+  const productSelections: OrderTaskPayload['product_selections'] =
+    chosenProducts.map(({ product, template }) => ({
+      task_type_product_id: template.id,
+      product_id: product.id,
+    }))
+  const productNames = chosenProducts.map(({ product }) => product.name)
+  const total = chosenProducts.reduce(
+    (sum, { product, template }) =>
+      sum + (product.price ?? 0) * template.quantity,
+    0,
+  )
   const clientEquipmentIDs = [step2Selection.value]
     .filter((selection) => selection?.kind === 'client_equipment' && selection.id)
     .map((selection) => Number(selection?.id))
@@ -566,7 +773,7 @@ function submitStep(): void {
     task_type_id: props.taskType.id,
     equipment_ids: [...new Set(clientEquipmentIDs)],
     service_selections: [],
-    product_selections: [],
+    product_selections: productSelections,
     attributes,
   }
   const equipmentName = [2, 3, 4]
@@ -578,21 +785,21 @@ function submitStep(): void {
       {
         payload,
         label: props.taskType.name,
-        total: 0,
+        total,
         equipmentName,
         equipmentId: clientEquipmentID,
         serviceNames: [],
-        productNames: [],
+        productNames,
       },
     ],
-    total: 0,
+    total,
   })
 }
 
 useBarcodeContext({
-  id: 'task.cash-register-step2',
+  id: 'task.cash-register-cash-register',
   priority: 200,
-  isActive: () => activeStep.value === 2,
+  isActive: () => activeStep.value === 1,
   handle: (code) => {
     void handleScannedCode(code)
     return true
@@ -648,11 +855,11 @@ useBarcodeContext({
       </button>
 
       <div v-if="activeStep === step.number" class="border-t border-slate-100 p-4">
-        <template v-if="step.number === 1">
-          <TaskFieldInputs v-model="fieldValues" :fields="fields" />
+        <template v-if="step.number === 3">
+          <TaskFieldInputs v-model="fieldValues" :fields="visibleFields" />
         </template>
 
-        <template v-else-if="step.number === 2">
+        <template v-else-if="step.number === 1">
           <div class="flex flex-wrap gap-2">
             <AppButton
               v-for="option in step2Modes"
@@ -681,7 +888,7 @@ useBarcodeContext({
             <template v-else>
               <AppSelect
                 :model-value="step2Key"
-                :label="selectPlaceholder(2)"
+                :label="selectPlaceholder(1)"
                 :options="step2SelectOptions"
                 :disabled="catalogsLoading || step2Options.length === 0"
                 show-search
@@ -697,7 +904,7 @@ useBarcodeContext({
           </div>
         </template>
 
-        <template v-else-if="step.number === 3">
+        <template v-else-if="step.number === 2">
           <AppCheckbox
             :model-value="step3OwnFn"
             label="У клиента свой ФН"
@@ -707,7 +914,7 @@ useBarcodeContext({
             <div class="mt-4">
               <AppSelect
                 :model-value="step3Key"
-                :label="selectPlaceholder(3)"
+                :label="selectPlaceholder(2)"
                 :options="step3SelectOptions"
                 :disabled="catalogsLoading || step3Options.length === 0"
                 show-search

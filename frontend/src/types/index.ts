@@ -192,6 +192,7 @@ export interface TaskProductItem {
   task_id: string
   task_type_product_id?: string | null
   product_type_id?: number | null
+  product_type?: EquipmentType | null
   product_id: string
   product_name: string
   quantity: number
@@ -674,7 +675,6 @@ export interface Product {
   name: string
   price: number
   manufacturer: string | null
-  vendor: string | null
   external_id: string
   external_barcode: string
   attributes: Record<string, unknown>

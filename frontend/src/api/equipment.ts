@@ -79,13 +79,21 @@ export const equipmentApi = {
   async updateField(
     typeId: number,
     fieldId: number,
-    payload: { scope?: EquipmentFieldScope; options_kind?: string; is_active?: boolean },
+    payload: {
+      scope?: EquipmentFieldScope
+      options_kind?: string
+      is_active?: boolean
+    },
   ): Promise<EquipmentTypeField> {
     const { data } = await http.patch<EquipmentTypeField>(
       `/equipment-types/${typeId}/fields/${fieldId}`,
       payload,
     )
     return data
+  },
+
+  async deleteField(typeId: number, fieldId: number): Promise<void> {
+    await http.delete(`/equipment-types/${typeId}/fields/${fieldId}`)
   },
 
   async createOption(

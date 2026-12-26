@@ -120,6 +120,33 @@ func (r *taskRepository) List(
 		if filter.HasEquipment {
 			query = query.Where("EXISTS (SELECT 1 FROM task_equipment te WHERE te.task_id = tasks.id)")
 		}
+		if filter.EquipmentID != nil {
+			query = query.Where(
+				`(EXISTS (
+					SELECT 1
+					FROM task_equipment te
+					JOIN client_equipment ce ON ce.id = te.client_equipment_id
+					WHERE te.task_id = tasks.id AND ce.equipment_id = ?
+				) OR EXISTS (
+					SELECT 1
+					FROM task_equipment te
+					JOIN equipment eq ON eq.id = ?
+					WHERE te.task_id = tasks.id
+					  AND te.client_equipment_id IS NULL
+					  AND eq.barcode IS NOT NULL
+					  AND (
+						te.equipment_barcode = eq.barcode
+						OR te.equipment_barcode IN (
+							SELECT ce2.barcode
+							FROM client_equipment ce2
+							WHERE ce2.equipment_id = eq.id
+						)
+					  )
+				))`,
+				*filter.EquipmentID,
+				*filter.EquipmentID,
+			)
+		}
 		if search := strings.TrimSpace(filter.Search); search != "" {
 			pattern := "%" + search + "%"
 			query = query.Where(
@@ -292,7 +319,9 @@ func (r *taskRepository) taskWithDetails(db *gorm.DB) *gorm.DB {
 		Preload("Engineer").
 		Preload("Equipment").
 		Preload("Services").
-		Preload("Products").
+		Preload("Products", func(query *gorm.DB) *gorm.DB {
+			return query.Preload("ProductType")
+		}).
 		Preload("Returns", func(query *gorm.DB) *gorm.DB {
 			return query.Order("created_at DESC")
 		})
@@ -316,7 +345,7 @@ func createTaskLinks(tx *gorm.DB, task *domain.Task) error {
 	for index := range task.Products {
 		task.Products[index].ID = 0
 		task.Products[index].TaskID = task.ID
-		if err := tx.Create(&task.Products[index]).Error; err != nil {
+		if err := tx.Omit("ProductType").Create(&task.Products[index]).Error; err != nil {
 			return err
 		}
 	}

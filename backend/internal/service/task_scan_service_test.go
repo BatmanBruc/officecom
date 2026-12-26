@@ -2,24 +2,18 @@ package service
 
 import "testing"
 
-func TestProductInstallAction(t *testing.T) {
+func TestProductCompletionActionLabel(t *testing.T) {
 	cases := map[string]string{
-		"chip":           "установка чипа",
-		"toner":          "установка тонера",
-		"drum":           "установка барабана",
-		"photoreceptor":  "установка фотовала",
-		"roller":         "установка ролика заряда",
-		"blade":          "установка ракеля",
-		"doctor_blade":   "установка дозирующего лезвия",
-		"magnetic_shaft": "установка магнитного вала",
-		"cartridge":      "установка картриджа",
+		"toner": "Заправка",
 	}
 	for code, want := range cases {
-		if got := productInstallAction(code); got != want {
-			t.Fatalf("productInstallAction(%q) = %q, want %q", code, got, want)
+		if got := productCompletionActionLabel(code); got != want {
+			t.Fatalf("productCompletionActionLabel(%q) = %q, want %q", code, got, want)
 		}
 	}
-	if got := productInstallAction("unknown"); got != "" {
-		t.Fatalf("productInstallAction(unknown) = %q, want empty", got)
+	for _, code := range []string{"chip", "blade", "roller", "unknown"} {
+		if got := productCompletionActionLabel(code); got != "Установка" {
+			t.Fatalf("productCompletionActionLabel(%q) = %q, want Установка", code, got)
+		}
 	}
 }

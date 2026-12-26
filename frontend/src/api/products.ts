@@ -1,12 +1,15 @@
 import type { Paginated, PagedSearchParams, Product } from '@/types'
 import { http } from './client'
 
+export interface ProductListParams extends PagedSearchParams {
+  product_type_id?: number
+}
+
 export interface ProductPayload {
   barcode: string
   name: string
   price: number
   manufacturer: string
-  vendor: string
   external_id: string
   external_barcode: string
   product_type_id: number
@@ -14,7 +17,7 @@ export interface ProductPayload {
 }
 
 export const productsApi = {
-  async list(params: PagedSearchParams = {}): Promise<Paginated<Product>> {
+  async list(params: ProductListParams = {}): Promise<Paginated<Product>> {
     const { data } = await http.get<Paginated<Product>>('/products', { params })
     return data
   },

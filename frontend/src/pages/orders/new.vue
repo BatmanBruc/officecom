@@ -1660,6 +1660,8 @@ async function submit(): Promise<void> {
           label="Тип оборудования"
           :options="manualEquipmentTypeOptions"
           :disabled="equipmentTypesLoading"
+          show-search
+          option-filter-prop="label"
           required
         />
         <AppInput v-model="manualEquipmentForm.name" label="Название" required />

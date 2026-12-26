@@ -143,6 +143,7 @@ func New(
 	getProductHandler := gin.HandlerFunc(handlers.NotImplemented)
 	createProductHandler := gin.HandlerFunc(handlers.NotImplemented)
 	updateProductHandler := gin.HandlerFunc(handlers.NotImplemented)
+	assignProductTypeHandler := gin.HandlerFunc(handlers.NotImplemented)
 	generateBarcodeHandler := gin.HandlerFunc(handlers.NotImplemented)
 	if deps.Products != nil {
 		productHandler := handlers.NewProductHandler(deps.Products)
@@ -150,6 +151,7 @@ func New(
 		getProductHandler = productHandler.Get
 		createProductHandler = productHandler.Create
 		updateProductHandler = productHandler.Update
+		assignProductTypeHandler = productHandler.AssignType
 	}
 	if deps.Barcodes != nil {
 		generateBarcodeHandler = handlers.NewBarcodeHandler(deps.Barcodes).Generate
@@ -169,6 +171,7 @@ func New(
 	getEquipmentTypeHandler := gin.HandlerFunc(handlers.NotImplemented)
 	createEquipmentFieldHandler := gin.HandlerFunc(handlers.NotImplemented)
 	updateEquipmentFieldHandler := gin.HandlerFunc(handlers.NotImplemented)
+	deleteEquipmentFieldHandler := gin.HandlerFunc(handlers.NotImplemented)
 	createEquipmentOptionHandler := gin.HandlerFunc(handlers.NotImplemented)
 	listEquipmentOptionsHandler := gin.HandlerFunc(handlers.NotImplemented)
 	listCashRegisterModelsHandler := gin.HandlerFunc(handlers.NotImplemented)
@@ -196,6 +199,7 @@ func New(
 		getEquipmentTypeHandler = itemHandler.GetType
 		createEquipmentFieldHandler = itemHandler.CreateField
 		updateEquipmentFieldHandler = itemHandler.UpdateField
+		deleteEquipmentFieldHandler = itemHandler.DeleteField
 		createEquipmentOptionHandler = itemHandler.CreateOption
 		listEquipmentOptionsHandler = itemHandler.ListOptions
 		createEquipmentHandler = itemHandler.Create
@@ -334,6 +338,11 @@ func New(
 				createProductHandler,
 			)
 			protected.POST(
+				"/products/assign-type",
+				middleware.RequireManager(),
+				assignProductTypeHandler,
+			)
+			protected.POST(
 				"/barcodes/generate",
 				middleware.RequireRole(domain.RoleEngineer, domain.RoleManager, domain.RoleAdmin),
 				generateBarcodeHandler,
@@ -400,6 +409,11 @@ func New(
 				"/equipment-types/:typeID/fields/:fieldID",
 				middleware.RequireManager(),
 				updateEquipmentFieldHandler,
+			)
+			protected.DELETE(
+				"/equipment-types/:typeID/fields/:fieldID",
+				middleware.RequireManager(),
+				deleteEquipmentFieldHandler,
 			)
 			protected.POST(
 				"/equipment-types/:typeID/fields/:fieldID/options",

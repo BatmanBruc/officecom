@@ -2348,6 +2348,8 @@ async function saveItems(): Promise<void> {
           label="Тип оборудования"
           :options="manualEquipmentTypeOptions"
           :disabled="equipmentTypesLoading"
+          show-search
+          option-filter-prop="label"
           required
         />
         <AppInput v-model="manualEquipmentForm.name" label="Название" required />
@@ -2449,7 +2451,10 @@ async function saveItems(): Promise<void> {
               class="flex items-center justify-between gap-3 rounded-xl border border-slate-200 p-3 text-sm"
             >
               <span class="text-slate-700">{{ product.product_name }} × {{ product.quantity }}</span>
-              <span class="font-medium tabular-nums text-slate-900">
+              <span
+                v-if="product.product_type?.code !== 'toner'"
+                class="font-medium tabular-nums text-slate-900"
+              >
                 {{ formatPrice(product.total_price ?? (product.unit_price ?? 0) * product.quantity, order?.currency) }}
               </span>
             </div>

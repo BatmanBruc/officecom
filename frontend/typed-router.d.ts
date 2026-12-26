@@ -44,6 +44,13 @@ declare module 'vue-router/auto-routes' {
       Record<never, never>,
       | never
     >,
+    'dictionaries': RouteRecordInfo<
+      'dictionaries',
+      '/dictionaries',
+      Record<never, never>,
+      Record<never, never>,
+      | never
+    >,
     'equipment': RouteRecordInfo<
       'equipment',
       '/equipment',
@@ -105,7 +112,7 @@ declare module 'vue-router/auto-routes' {
       '/products',
       Record<never, never>,
       Record<never, never>,
-      | 'product-detail'
+      | never
     >,
     'product-detail': RouteRecordInfo<
       'product-detail',
@@ -124,6 +131,13 @@ declare module 'vue-router/auto-routes' {
     'register': RouteRecordInfo<
       'register',
       '/register',
+      Record<never, never>,
+      Record<never, never>,
+      | never
+    >,
+    'task-types': RouteRecordInfo<
+      'task-types',
+      '/task-types',
       Record<never, never>,
       Record<never, never>,
       | never
@@ -194,6 +208,12 @@ declare module 'vue-router/auto-routes' {
       views:
         | never
     }
+    'src/pages/dictionaries.vue': {
+      routes:
+        | 'dictionaries'
+      views:
+        | never
+    }
     'src/pages/equipment/index.vue': {
       routes:
         | 'equipment'
@@ -242,12 +262,11 @@ declare module 'vue-router/auto-routes' {
       views:
         | never
     }
-    'src/pages/products.vue': {
+    'src/pages/products/index.vue': {
       routes:
-        | 'product-detail'
         | 'products'
       views:
-        | 'default'
+        | never
     }
     'src/pages/products/[id].vue': {
       routes:
@@ -264,6 +283,12 @@ declare module 'vue-router/auto-routes' {
     'src/pages/register.vue': {
       routes:
         | 'register'
+      views:
+        | never
+    }
+    'src/pages/task-types.vue': {
+      routes:
+        | 'task-types'
       views:
         | never
     }

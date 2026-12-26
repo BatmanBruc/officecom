@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -103,6 +104,8 @@ type TaskManagement struct {
 	products        repository.ProductRepository
 	users           repository.UserRepository
 	clientEquipment repository.ClientEquipmentRepository
+	equipment       repository.EquipmentRepository
+	equipmentTypes  repository.EquipmentTypeRepository
 	taskTypes       repository.TaskTypeRepository
 	returns         repository.ReturnRepository
 	events          repository.TaskEventRepository
@@ -133,6 +136,20 @@ func (s *TaskManagement) WithReturns(returns repository.ReturnRepository) *TaskM
 // WithEvents подключает журнал событий задачи.
 func (s *TaskManagement) WithEvents(events repository.TaskEventRepository) *TaskManagement {
 	s.events = events
+	return s
+}
+
+// WithEquipment подключает репозиторий оборудования.
+func (s *TaskManagement) WithEquipment(equipment repository.EquipmentRepository) *TaskManagement {
+	s.equipment = equipment
+	return s
+}
+
+// WithEquipmentTypes подключает репозиторий типов оборудования.
+func (s *TaskManagement) WithEquipmentTypes(
+	equipmentTypes repository.EquipmentTypeRepository,
+) *TaskManagement {
+	s.equipmentTypes = equipmentTypes
 	return s
 }
 
@@ -591,6 +608,11 @@ func (s *TaskManagement) Update(ctx context.Context, input UpdateTaskInput) (*do
 	if err := s.tasks.Update(ctx, task); err != nil {
 		return nil, mapRepositoryError(err)
 	}
+	if task.Status == domain.TaskStatusDone {
+		if err := s.syncCashRegisterEquipment(ctx, task); err != nil {
+			return nil, err
+		}
+	}
 	if oldStatus != task.Status || oldPostponeReason != task.PostponeReason {
 		actorName := ""
 		if actor, err := s.users.FindByID(ctx, input.ActorID); err == nil {
@@ -681,6 +703,172 @@ func (s *TaskManagement) Update(ctx context.Context, input UpdateTaskInput) (*do
 		}
 	}
 	return s.tasks.FindByID(ctx, task.ID)
+}
+
+var cashRegisterEquipmentSourceKeys = map[string]string{
+	"model_kassy":         "model",
+	"organizatsiya":       "organization",
+	"adres_ustanovki":     "address",
+	"mesto_ustanovki":     "place",
+	"srok_fn":             "fn_term",
+	"srok_fd":             "ofd_term",
+	"nalogooblozhenie":    "taxation",
+	"aktsiz":              "excise",
+	"markirovannyy_tovar": "marked",
+}
+
+func normalizeTaskFieldLabel(label string) string {
+	value := strings.ToLower(strings.TrimSpace(label))
+	value = strings.ReplaceAll(value, "ё", "е")
+	return strings.Join(strings.Fields(value), " ")
+}
+
+func cashRegisterEquipmentAttributes(
+	taskType *domain.TaskType,
+	equipmentType *domain.EquipmentType,
+	taskAttributes map[string]any,
+) map[string]any {
+	result := make(map[string]any)
+	if taskType == nil || equipmentType == nil {
+		return result
+	}
+
+	taskFieldsByKey := make(map[string]domain.TaskTypeField, len(taskType.Fields))
+	taskFieldsByLabel := make(map[string]domain.TaskTypeField, len(taskType.Fields))
+	for _, field := range taskType.Fields {
+		if !field.IsActive {
+			continue
+		}
+		taskFieldsByKey[field.FieldKey] = field
+		taskFieldsByLabel[normalizeTaskFieldLabel(field.Label)] = field
+	}
+
+	for _, field := range equipmentType.Fields {
+		if !field.IsActive ||
+			!field.Scope.AppliesTo(domain.EquipmentFieldScopeEquipment) {
+			continue
+		}
+		sourceKey := ""
+		if mappedKey, exists := cashRegisterEquipmentSourceKeys[field.FieldKey]; exists {
+			if _, ok := taskFieldsByKey[mappedKey]; ok {
+				sourceKey = mappedKey
+			}
+		}
+		if sourceKey == "" {
+			if _, exists := taskFieldsByKey[field.FieldKey]; exists {
+				sourceKey = field.FieldKey
+			}
+		}
+		if sourceKey == "" {
+			if source, exists := taskFieldsByLabel[normalizeTaskFieldLabel(field.Label)]; exists {
+				sourceKey = source.FieldKey
+			}
+		}
+		if sourceKey == "" {
+			continue
+		}
+		if value, exists := taskAttributes[sourceKey]; exists {
+			result[field.FieldKey] = value
+		}
+	}
+	return result
+}
+
+func (s *TaskManagement) syncCashRegisterEquipment(
+	ctx context.Context,
+	task *domain.Task,
+) error {
+	if task.TaskTypeID == nil ||
+		s.taskTypes == nil ||
+		s.clientEquipment == nil ||
+		s.equipment == nil ||
+		s.equipmentTypes == nil {
+		return nil
+	}
+	taskType, err := s.taskTypes.FindByID(ctx, *task.TaskTypeID)
+	if err != nil {
+		return mapRepositoryError(err)
+	}
+	if taskType.Code != "cash_register_registration" {
+		return nil
+	}
+	taskAttributes := decodeAttributes(task.Attributes)
+
+	for _, link := range task.Equipment {
+		equipment, err := s.cashRegisterEquipmentForLink(ctx, link)
+		if err != nil {
+			return mapRepositoryError(err)
+		}
+		if equipment == nil {
+			continue
+		}
+		equipmentType, err := s.equipmentTypes.FindTypeByID(
+			ctx,
+			equipment.TypeID,
+		)
+		if err != nil {
+			return mapRepositoryError(err)
+		}
+		values := cashRegisterEquipmentAttributes(
+			taskType,
+			equipmentType,
+			taskAttributes,
+		)
+		if len(values) == 0 {
+			continue
+		}
+		attributes := decodeAttributes(equipment.Attributes)
+		for key, value := range values {
+			attributes[key] = value
+		}
+		raw, err := json.Marshal(attributes)
+		if err != nil {
+			return fmt.Errorf("сохранить поля оборудования: %w", err)
+		}
+		equipment.Attributes = domain.JSONB(raw)
+		if err := s.equipment.Update(ctx, equipment); err != nil {
+			return mapRepositoryError(err)
+		}
+	}
+	return nil
+}
+
+func (s *TaskManagement) cashRegisterEquipmentForLink(
+	ctx context.Context,
+	link domain.TaskEquipment,
+) (*domain.Equipment, error) {
+	if link.ClientEquipmentID != nil {
+		item, err := s.clientEquipment.FindByID(ctx, *link.ClientEquipmentID)
+		if err == nil {
+			if item.Equipment != nil {
+				return item.Equipment, nil
+			}
+		} else if !errors.Is(err, repository.ErrNotFound) {
+			return nil, err
+		}
+	}
+
+	barcode := strings.TrimSpace(link.EquipmentBarcode)
+	if barcode == "" {
+		return nil, nil
+	}
+	item, err := s.clientEquipment.FindByBarcode(ctx, barcode)
+	if err == nil {
+		if item.Equipment != nil {
+			return item.Equipment, nil
+		}
+	} else if !errors.Is(err, repository.ErrNotFound) {
+		return nil, err
+	}
+
+	equipment, err := s.equipment.FindByBarcode(ctx, barcode)
+	if err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return equipment, nil
 }
 
 // FinalizeTaskReturn переводит возвращённую задачу в финальный отказ, когда
@@ -1127,9 +1315,13 @@ func (s *TaskManagement) buildEquipment(
 	for typeID, requirement := range requirements {
 		count := counts[typeID]
 		if count < requirement.MinQuantity || count > requirement.MaxQuantity {
+			typeName := fmt.Sprintf("%d", typeID)
+			if requirement.EquipmentType != nil && requirement.EquipmentType.Name != "" {
+				typeName = requirement.EquipmentType.Name
+			}
 			return nil, invalid(
-				"оборудование типа %d: требуется от %d до %d, выбрано %d",
-				typeID, requirement.MinQuantity, requirement.MaxQuantity, count,
+				"оборудование типа «%s»: требуется от %d до %d, выбрано %d",
+				typeName, requirement.MinQuantity, requirement.MaxQuantity, count,
 			)
 		}
 	}
@@ -1245,7 +1437,9 @@ func (s *TaskManagement) buildProducts(
 		if err != nil {
 			return nil, mapRepositoryError(err)
 		}
-		if product.ProductTypeID == nil || *product.ProductTypeID != template.ProductTypeID {
+		allowAnyType := template.ProductType != nil && template.ProductType.Code == "other"
+		if !allowAnyType &&
+			(product.ProductTypeID == nil || *product.ProductTypeID != template.ProductTypeID) {
 			return nil, invalid("товар %q не принадлежит нужной группе", product.Name)
 		}
 		item := domain.TaskProductItem{

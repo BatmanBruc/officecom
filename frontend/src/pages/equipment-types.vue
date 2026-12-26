@@ -37,7 +37,7 @@ import {
   fieldScope,
   fieldScopeAllowsParent,
 } from '@/utils/equipmentFields'
-import { transliterateToFieldKey } from '@/utils/transliterate'
+import { transliterateToCode, transliterateToFieldKey } from '@/utils/transliterate'
 
 interface FieldDraft {
   key: string
@@ -65,6 +65,7 @@ const types = ref<EquipmentType[]>([])
 const loading = ref(false)
 const showCreate = ref(false)
 const saving = ref(false)
+const typeCodeTouched = ref(false)
 
 const typeForm = reactive({
   code: '',
@@ -99,6 +100,9 @@ const showOption = ref(false)
 const optionTarget = ref<{ type: EquipmentType; field: EquipmentTypeField } | null>(null)
 const optionForm = reactive({ label: '' })
 const optionSaving = ref(false)
+const showDeleteField = ref(false)
+const deleteFieldTarget = ref<{ type: EquipmentType; field: EquipmentTypeField } | null>(null)
+const fieldDeleting = ref(false)
 const dictionaryKinds = ref<DictionaryKind[]>([])
 
 const dictionaryOptions = computed(() => [
@@ -148,8 +152,21 @@ function openCreate(): void {
   typeForm.name = ''
   typeForm.description = ''
   typeForm.externalId = ''
+  typeCodeTouched.value = false
   fieldDrafts.value = []
   showCreate.value = true
+}
+
+function updateTypeName(value: string | number | undefined): void {
+  typeForm.name = String(value ?? '')
+  if (!typeCodeTouched.value) {
+    typeForm.code = transliterateToCode(typeForm.name)
+  }
+}
+
+function updateTypeCode(value: string | number | undefined): void {
+  typeForm.code = String(value ?? '')
+  typeCodeTouched.value = typeForm.code.trim() !== ''
 }
 
 function addDraft(): void {
@@ -394,6 +411,28 @@ async function changeFieldDictionary(
   }
 }
 
+function openDeleteField(type: EquipmentType, field: EquipmentTypeField): void {
+  deleteFieldTarget.value = { type, field }
+  showDeleteField.value = true
+}
+
+async function confirmDeleteField(): Promise<void> {
+  const target = deleteFieldTarget.value
+  if (!target || fieldDeleting.value) return
+  fieldDeleting.value = true
+  try {
+    await equipmentApi.deleteField(target.type.id, target.field.id)
+    showDeleteField.value = false
+    deleteFieldTarget.value = null
+    await load()
+    message.success('Поле удалено')
+  } catch (caught) {
+    showApiError(caught, 'Не удалось удалить поле')
+  } finally {
+    fieldDeleting.value = false
+  }
+}
+
 function openAddOption(type: EquipmentType, field: EquipmentTypeField): void {
   optionTarget.value = { type, field }
   optionForm.label = ''
@@ -576,6 +615,14 @@ function fieldParentLabel(type: EquipmentType, field: EquipmentTypeField): strin
                   >
                     {{ field.is_active ? 'Отключить' : 'Вернуть' }}
                   </a-button>
+                  <a-button
+                    type="text"
+                    danger
+                    size="small"
+                    @click="openDeleteField(type, field)"
+                  >
+                    Удалить
+                  </a-button>
                 </div>
               </div>
             </div>
@@ -592,8 +639,18 @@ function fieldParentLabel(type: EquipmentType, field: EquipmentTypeField): strin
     >
       <div class="space-y-4">
         <div class="grid gap-4 sm:grid-cols-2">
-          <AppInput v-model="typeForm.name" label="Название" required />
-          <AppInput v-model="typeForm.code" label="Код" required />
+          <AppInput
+            :model-value="typeForm.name"
+            label="Название"
+            required
+            @update:model-value="updateTypeName"
+          />
+          <AppInput
+            :model-value="typeForm.code"
+            label="Код"
+            required
+            @update:model-value="updateTypeCode"
+          />
         </div>
         <AppInput v-model="typeForm.description" label="Описание" />
         <AppInput v-model="typeForm.externalId" label="Внешний ID" />
@@ -743,6 +800,22 @@ function fieldParentLabel(type: EquipmentType, field: EquipmentTypeField): strin
       <template #footer>
         <AppButton variant="secondary" @click="showOption = false">Отмена</AppButton>
         <AppButton :loading="optionSaving" @click="saveOption">Сохранить</AppButton>
+      </template>
+    </AppModal>
+
+    <AppModal
+      v-if="showDeleteField && deleteFieldTarget"
+      title="Удалить поле"
+      @close="showDeleteField = false"
+    >
+      <p class="text-sm text-slate-600">
+        Поле «{{ deleteFieldTarget.field.label }}» будет удалено.
+      </p>
+      <template #footer>
+        <AppButton variant="secondary" @click="showDeleteField = false">Отмена</AppButton>
+        <AppButton variant="danger" :loading="fieldDeleting" @click="confirmDeleteField">
+          Удалить
+        </AppButton>
       </template>
     </AppModal>
   </div>

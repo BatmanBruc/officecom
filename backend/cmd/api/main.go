@@ -68,7 +68,9 @@ func run() error {
 		repos.ClientEquipment,
 		repos.TaskTypes,
 	).WithReturns(repos.Returns).
-		WithEvents(repos.TaskEvents)
+		WithEvents(repos.TaskEvents).
+		WithEquipment(repos.Equipment).
+		WithEquipmentTypes(repos.EquipmentTypes)
 	taskTypeService := service.NewTaskTypeService(
 		repos.TaskTypes,
 		repos.Services,

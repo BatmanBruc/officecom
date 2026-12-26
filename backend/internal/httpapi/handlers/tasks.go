@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -202,6 +203,14 @@ func (h *TaskHandler) List(c *gin.Context) {
 			return
 		}
 		filter.EngineerID = &engineerID
+	}
+	if raw := strings.TrimSpace(c.Query("equipment_id")); raw != "" {
+		equipmentID, err := strconv.ParseUint(raw, 10, 64)
+		if err != nil {
+			response.Error(c, http.StatusBadRequest, "invalid_request", "equipment_id должен быть числом")
+			return
+		}
+		filter.EquipmentID = &equipmentID
 	}
 	if raw := strings.TrimSpace(c.Query("status")); raw != "" {
 		status := domain.TaskStatus(raw)

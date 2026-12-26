@@ -178,12 +178,13 @@ func (i *TaskServiceItem) RecalculateTotal() {
 
 // TaskProductItem — товар, входящий в задачу.
 type TaskProductItem struct {
-	ID                uint64     `gorm:"primaryKey" json:"id"`
-	TaskID            uuid.UUID  `gorm:"type:uuid;not null;index" json:"task_id"`
-	ProductID         *uuid.UUID `gorm:"type:uuid;index" json:"product_id,omitempty"`
-	TaskTypeProductID *uuid.UUID `gorm:"type:uuid" json:"task_type_product_id,omitempty"`
-	ProductTypeID     *uint64    `gorm:"index" json:"product_type_id,omitempty"`
-	ProductName       string     `gorm:"size:200;not null" json:"product_name"`
+	ID                uint64         `gorm:"primaryKey" json:"id"`
+	TaskID            uuid.UUID      `gorm:"type:uuid;not null;index" json:"task_id"`
+	ProductID         *uuid.UUID     `gorm:"type:uuid;index" json:"product_id,omitempty"`
+	TaskTypeProductID *uuid.UUID     `gorm:"type:uuid" json:"task_type_product_id,omitempty"`
+	ProductTypeID     *uint64        `gorm:"index" json:"product_type_id,omitempty"`
+	ProductType       *EquipmentType `gorm:"foreignKey:ProductTypeID" json:"product_type,omitempty"`
+	ProductName       string         `gorm:"size:200;not null" json:"product_name"`
 
 	Quantity   int     `gorm:"not null;default:1" json:"quantity"`
 	UnitPrice  float64 `gorm:"type:numeric(12,2);not null;default:0" json:"unit_price,omitempty"`

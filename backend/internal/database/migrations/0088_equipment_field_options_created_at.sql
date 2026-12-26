@@ -1,0 +1,2 @@
+ALTER TABLE equipment_field_options
+ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW();

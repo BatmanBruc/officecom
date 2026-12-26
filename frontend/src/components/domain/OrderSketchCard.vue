@@ -74,6 +74,7 @@ interface SketchProductRow {
   unitPrice?: number
   totalPrice?: number
   source: 'order' | 'task'
+  hidePrice?: boolean
   task?: OrderTask
 }
 
@@ -192,6 +193,7 @@ const productRows = computed<SketchProductRow[]>(() => {
         unitPrice: item.unit_price,
         totalPrice: item.total_price,
         source: 'task',
+        hidePrice: item.product_type?.code === 'toner',
         task,
       })
     }
@@ -458,7 +460,9 @@ const labelClass =
               </div>
               <div class="flex shrink-0 items-center gap-2">
                 <span class="text-sm font-semibold tabular-nums text-slate-900">
-                  {{ formatPrice(product.totalPrice ?? 0, order.currency) }}
+                  <template v-if="!product.hidePrice">
+                    {{ formatPrice(product.totalPrice ?? 0, order.currency) }}
+                  </template>
                 </span>
                 <slot name="product-actions" :product="product" />
               </div>

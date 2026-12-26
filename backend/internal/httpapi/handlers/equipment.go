@@ -21,6 +21,7 @@ type EquipmentService interface {
 	GetType(ctx context.Context, id uint64) (*domain.EquipmentType, error)
 	CreateField(ctx context.Context, input service.CreateEquipmentFieldInput) (*domain.EquipmentTypeField, error)
 	UpdateField(ctx context.Context, input service.UpdateEquipmentFieldInput) (*domain.EquipmentTypeField, error)
+	DeleteField(ctx context.Context, fieldID uint64) error
 	CreateOption(ctx context.Context, input service.CreateEquipmentOptionInput) (*domain.EquipmentFieldOption, error)
 	ListOptions(ctx context.Context, fieldID uint64, activeOnly bool) ([]domain.EquipmentFieldOption, error)
 	CreateEquipment(ctx context.Context, input service.EquipmentInput) (*domain.Equipment, error)
@@ -185,6 +186,18 @@ func (h *EquipmentHandler) UpdateField(c *gin.Context) {
 		return
 	}
 	response.JSON(c, http.StatusOK, item)
+}
+
+func (h *EquipmentHandler) DeleteField(c *gin.Context) {
+	fieldID, ok := equipmentIDParam(c, "fieldID")
+	if !ok {
+		return
+	}
+	if err := h.service.DeleteField(c.Request.Context(), fieldID); err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
 }
 
 type createEquipmentOptionRequest struct {

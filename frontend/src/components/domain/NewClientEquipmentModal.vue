@@ -190,6 +190,8 @@ async function submit(): Promise<void> {
         label="Тип оборудования"
         :options="typeOptions"
         :disabled="typesLoading"
+        show-search
+        option-filter-prop="label"
         required
       />
       <div class="grid gap-4 sm:grid-cols-2">

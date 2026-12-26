@@ -462,7 +462,9 @@ func (r *orderRepository) orderWithDetails(db *gorm.DB) *gorm.DB {
 		Preload("Tasks.Engineer").
 		Preload("Tasks.Equipment").
 		Preload("Tasks.Services").
-		Preload("Tasks.Products").
+		Preload("Tasks.Products", func(query *gorm.DB) *gorm.DB {
+			return query.Preload("ProductType")
+		}).
 		Preload("Equipment").
 		Preload("Equipment.Type").
 		Preload("Products").

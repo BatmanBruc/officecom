@@ -1,8 +1,12 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,7 +26,6 @@ type productResponse struct {
 	Name            string              `json:"name"`
 	Price           float64             `json:"price"`
 	Manufacturer    string              `json:"manufacturer"`
-	Vendor          string              `json:"vendor"`
 	ExternalID      string              `json:"external_id"`
 	ExternalBarcode string              `json:"external_barcode"`
 	Attributes      domain.JSONB        `json:"attributes"`
@@ -39,7 +42,6 @@ func newProductResponse(product domain.Product) productResponse {
 		Name:            product.Name,
 		Price:           product.Price,
 		Manufacturer:    product.Manufacturer,
-		Vendor:          product.Vendor,
 		ExternalID:      product.ExternalID,
 		ExternalBarcode: product.ExternalBarcode,
 		Attributes:      product.Attributes,
@@ -59,6 +61,11 @@ type ProductService interface {
 	GetProduct(ctx context.Context, id uuid.UUID) (*domain.Product, error)
 	CreateProduct(ctx context.Context, input service.CreateProductInput) (*domain.Product, error)
 	UpdateProduct(ctx context.Context, input service.UpdateProductInput) (*domain.Product, error)
+	AssignProductTypeByCodes(
+		ctx context.Context,
+		typeCode string,
+		assignments []service.ProductTypeAssignment,
+	) (service.ProductTypeAssignmentResult, error)
 }
 
 // ProductHandler — HTTP-обработчики комплектующих.
@@ -76,7 +83,6 @@ type createProductRequest struct {
 	Name            string         `json:"name"`
 	Price           float64        `json:"price"`
 	Manufacturer    string         `json:"manufacturer"`
-	Vendor          string         `json:"vendor"`
 	ExternalID      string         `json:"external_id"`
 	ExternalBarcode string         `json:"external_barcode"`
 	ProductTypeID   *uint64        `json:"product_type_id"`
@@ -88,11 +94,15 @@ type updateProductRequest struct {
 	Name            *string         `json:"name"`
 	Price           *float64        `json:"price"`
 	Manufacturer    *string         `json:"manufacturer"`
-	Vendor          *string         `json:"vendor"`
 	ExternalID      *string         `json:"external_id"`
 	ExternalBarcode *string         `json:"external_barcode"`
 	ProductTypeID   *uint64         `json:"product_type_id"`
 	Attributes      *map[string]any `json:"attributes"`
+}
+
+type assignProductTypeRequest struct {
+	TypeCode string                          `json:"type_code"`
+	Items    []service.ProductTypeAssignment `json:"items"`
 }
 
 // List возвращает комплектующие.
@@ -101,10 +111,24 @@ func (h *ProductHandler) List(c *gin.Context) {
 	if !ok {
 		return
 	}
+	var productTypeID *uint64
+	rawTypeID := strings.TrimSpace(c.Query("product_type_id"))
+	if rawTypeID == "" {
+		rawTypeID = strings.TrimSpace(c.Query("type_id"))
+	}
+	if rawTypeID != "" {
+		value, err := strconv.ParseUint(rawTypeID, 10, 64)
+		if err != nil {
+			response.Error(c, http.StatusBadRequest, "invalid_request", "product_type_id должен быть числом")
+			return
+		}
+		productTypeID = &value
+	}
 
 	products, total, err := h.service.ListProducts(c.Request.Context(), repository.ProductFilter{
-		Search: strings.TrimSpace(c.Query("search")),
-		Page:   page,
+		Search:        strings.TrimSpace(c.Query("search")),
+		ProductTypeID: productTypeID,
+		Page:          page,
 	})
 	if err != nil {
 		writeServiceError(c, err)
@@ -157,7 +181,6 @@ func (h *ProductHandler) Create(c *gin.Context) {
 		Name:            request.Name,
 		Price:           request.Price,
 		Manufacturer:    request.Manufacturer,
-		Vendor:          request.Vendor,
 		ExternalID:      request.ExternalID,
 		ExternalBarcode: request.ExternalBarcode,
 		ProductTypeID:   request.ProductTypeID,
@@ -193,7 +216,6 @@ func (h *ProductHandler) Update(c *gin.Context) {
 		Name:            request.Name,
 		Price:           request.Price,
 		Manufacturer:    request.Manufacturer,
-		Vendor:          request.Vendor,
 		ExternalID:      request.ExternalID,
 		ExternalBarcode: request.ExternalBarcode,
 		ProductTypeID:   request.ProductTypeID,
@@ -204,4 +226,51 @@ func (h *ProductHandler) Update(c *gin.Context) {
 		return
 	}
 	response.JSON(c, http.StatusOK, newProductResponse(*product))
+}
+
+// AssignType назначает тип товарам по их кодам.
+// Поддерживаются два формата тела:
+//   - JSON-массив элементов, а код типа в query-параметре type_code;
+//   - объект {"type_code":"toner","items":[...]}.
+func (h *ProductHandler) AssignType(c *gin.Context) {
+	raw, err := io.ReadAll(c.Request.Body)
+	if err != nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "Не удалось прочитать тело запроса")
+		return
+	}
+	body := bytes.TrimSpace(raw)
+	if len(body) == 0 {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "Пустое тело запроса")
+		return
+	}
+
+	typeCode := strings.TrimSpace(c.Query("type_code"))
+	var assignments []service.ProductTypeAssignment
+	if body[0] == '[' {
+		if err := json.Unmarshal(body, &assignments); err != nil {
+			response.Error(c, http.StatusBadRequest, "invalid_request", "Некорректный JSON")
+			return
+		}
+	} else {
+		var request assignProductTypeRequest
+		if err := json.Unmarshal(body, &request); err != nil {
+			response.Error(c, http.StatusBadRequest, "invalid_request", "Некорректный JSON")
+			return
+		}
+		if strings.TrimSpace(request.TypeCode) != "" {
+			typeCode = strings.TrimSpace(request.TypeCode)
+		}
+		assignments = request.Items
+	}
+
+	result, err := h.service.AssignProductTypeByCodes(
+		c.Request.Context(),
+		typeCode,
+		assignments,
+	)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	response.JSON(c, http.StatusOK, result)
 }

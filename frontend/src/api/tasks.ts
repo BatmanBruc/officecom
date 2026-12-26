@@ -34,6 +34,7 @@ export interface TaskListParams {
   order_id?: string
   engineer_id?: string
   has_equipment?: boolean
+  equipment_id?: number
 }
 
 export const tasksApi = {

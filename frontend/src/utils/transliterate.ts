@@ -34,7 +34,7 @@ const russianToLatin: Record<string, string> = {
   я: 'ya',
 }
 
-export function transliterateToFieldKey(value: string): string {
+function transliterateBase(value: string): string {
   let result = value
     .toLowerCase()
     .trim()
@@ -44,6 +44,15 @@ export function transliterateToFieldKey(value: string): string {
   result = result
     .replace(/[^a-z0-9]+/g, '_')
     .replace(/^_+|_+$/g, '')
+  return result
+}
+
+export function transliterateToCode(value: string): string {
+  return transliterateBase(value)
+}
+
+export function transliterateToFieldKey(value: string): string {
+  let result = transliterateBase(value)
   if (!result) return ''
   if (!/^[a-z]/.test(result)) result = `field_${result}`
   return result

@@ -405,8 +405,7 @@ func (i *NomenclatureImporter) importItems(
 					updates["external_id"] = code
 					product.ExternalID = code
 				}
-				if productTypeID != nil &&
-					(product.ProductTypeID == nil || *product.ProductTypeID != *productTypeID) {
+				if productTypeID != nil && product.ProductTypeID == nil {
 					updates["product_type_id"] = *productTypeID
 					product.ProductTypeID = productTypeID
 				}

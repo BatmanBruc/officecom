@@ -15,11 +15,19 @@ import { useRoute, useRouter } from 'vue-router'
 
 import { clientEquipmentApi } from '@/api/clientEquipment'
 import { equipmentApi } from '@/api/equipment'
+import { tasksApi } from '@/api/tasks'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppCard from '@/components/ui/AppCard.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
-import type { ClientEquipment, EquipmentItem, EquipmentType, EquipmentTypeField } from '@/types'
+import { TASK_STATUS_META } from '@/constants/orders'
+import type {
+  ClientEquipment,
+  EquipmentItem,
+  EquipmentType,
+  EquipmentTypeField,
+  OrderTask,
+} from '@/types'
 import { apiErrorText } from '@/utils/errors'
 import { printBarcodeLabel } from '@/utils/barcode'
 import { fieldAppliesTo } from '@/utils/equipmentFields'
@@ -32,6 +40,7 @@ const id = Number((route.params as { id?: string }).id)
 const equipment = ref<EquipmentItem | null>(null)
 const type = ref<EquipmentType | null>(null)
 const links = ref<ClientEquipment[]>([])
+const tasks = ref<OrderTask[]>([])
 const loading = ref(true)
 
 const fields = computed(() =>
@@ -72,6 +81,12 @@ async function load(): Promise<void> {
     ])
     type.value = typeDetails
     links.value = linkPage.items
+    try {
+      const taskPage = await tasksApi.list({ equipment_id: id, limit: 100 })
+      tasks.value = taskPage.items
+    } catch {
+      tasks.value = []
+    }
   } catch (caught) {
     message.error(apiErrorText(caught, 'Не удалось загрузить оборудование'))
   } finally {
@@ -132,6 +147,37 @@ onMounted(load)
             </div>
           </dl>
           <p v-else class="px-5 py-5 text-sm text-slate-500">У этого типа нет активных полей.</p>
+        </AppCard>
+
+        <AppCard>
+          <div class="border-b border-slate-100 px-5 py-4">
+            <h2 class="text-sm font-semibold text-slate-900">История задач</h2>
+          </div>
+          <div v-if="tasks.length" class="divide-y divide-slate-100 px-5">
+            <div v-for="task in tasks" :key="task.id" class="py-3.5">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <RouterLink
+                  :to="`/tasks/${task.id}`"
+                  class="text-sm font-medium text-brand-700 hover:underline"
+                >
+                  {{ task.task_type_name || 'Задача' }}
+                </RouterLink>
+                <span class="text-xs text-slate-400">
+                  {{ formatDateTime(task.created_at) }}
+                </span>
+              </div>
+              <p class="mt-0.5 text-xs text-slate-500">
+                {{ TASK_STATUS_META[task.status]?.label || task.status }}
+              </p>
+              <p class="mt-2 whitespace-pre-line text-sm text-slate-700">
+                <span class="text-slate-500">Что сделано: </span>
+                {{ task.work_done || '—' }}
+              </p>
+            </div>
+          </div>
+          <p v-else class="px-5 py-5 text-sm text-slate-500">
+            Задач с этим оборудованием нет.
+          </p>
         </AppCard>
       </div>
 

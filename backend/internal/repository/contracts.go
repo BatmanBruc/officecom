@@ -57,8 +57,9 @@ type NotificationFilter struct {
 
 // ProductFilter — фильтр списка комплектующих.
 type ProductFilter struct {
-	Search string
-	Page   Page
+	Search        string
+	ProductTypeID *uint64
+	Page          Page
 }
 
 // ActionFilter — фильтр списка действий.
@@ -84,6 +85,7 @@ type TaskFilter struct {
 	TaskTypeCode      string
 	Search            string
 	HasEquipment      bool
+	EquipmentID       *uint64
 	Page              Page
 }
 
@@ -105,6 +107,7 @@ type EquipmentTypeRepository interface {
 	CreateField(ctx context.Context, field *domain.EquipmentTypeField) error
 	FindFieldByID(ctx context.Context, id uint64) (*domain.EquipmentTypeField, error)
 	UpdateField(ctx context.Context, field *domain.EquipmentTypeField) error
+	DeleteField(ctx context.Context, id uint64) error
 	SetFieldActive(ctx context.Context, id uint64, active bool) error
 	CreateOption(ctx context.Context, option *domain.EquipmentFieldOption) error
 	FindOptionByID(ctx context.Context, id uint64) (*domain.EquipmentFieldOption, error)
@@ -292,6 +295,11 @@ type ProductRepository interface {
 	FindByBarcode(ctx context.Context, barcode string) (*domain.Product, error)
 	FindByAnyBarcode(ctx context.Context, barcode string) (*domain.Product, error)
 	List(ctx context.Context, filter ProductFilter) ([]domain.Product, int64, error)
+	AssignTypeByExternalIDs(
+		ctx context.Context,
+		externalIDs []string,
+		productTypeID uint64,
+	) (matched, updated int64, err error)
 	Delete(ctx context.Context, id uuid.UUID) error
 }
 
