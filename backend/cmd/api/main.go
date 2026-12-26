@@ -113,11 +113,9 @@ func run() error {
 	nomenclatureImporter := importer.NewNomenclature(
 		db,
 		cfg.UploadNomenclatureURL,
-		cfg.UploadNomenclatureInterval,
 		log,
 		barcodeService,
 	)
-	go nomenclatureImporter.Run(ctx)
 
 	srv := &http.Server{
 		Addr: cfg.HTTPAddr,
@@ -137,6 +135,7 @@ func run() error {
 			Tasks:              taskService,
 			TaskTypes:          taskTypeService,
 			Barcodes:           barcodeService,
+			NomenclatureImport: nomenclatureImporter,
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,

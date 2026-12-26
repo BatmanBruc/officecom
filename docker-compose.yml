@@ -34,7 +34,6 @@ services:
       UPLOAD_ORDERS_URL: http://host.docker.internal:8282/uploadOrders
       UPLOAD_INTERVAL: 30s
       UPLOAD_NOMENCLATURE_URL: http://host.docker.internal:8282/uploadNomenclature
-      UPLOAD_NOMENCLATURE_INTERVAL: 5m
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:

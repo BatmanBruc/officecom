@@ -684,6 +684,13 @@ export interface Product {
   updated_at: string
 }
 
+export interface NomenclatureImportResult {
+  products: number
+  services: number
+  types: number
+  skipped: number
+}
+
 /** Действие обслуживания картриджа из справочника /actions. */
 export interface MaintenanceAction {
   id: string

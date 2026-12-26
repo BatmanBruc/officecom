@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import AppBrand from '@/components/ui/AppBrand.vue'
+import AppButton from '@/components/ui/AppButton.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import { ROLE_LABELS } from '@/constants/roles'
 import { useAuthStore } from '@/stores/auth'
@@ -91,6 +92,10 @@ async function onLogout(): Promise<void> {
   await auth.logout()
   await router.replace({ name: 'login' })
 }
+
+function goBack(): void {
+  window.history.back()
+}
 </script>
 
 <template>
@@ -174,6 +179,12 @@ async function onLogout(): Promise<void> {
       <main
         class="mx-auto w-full max-w-6xl px-4 pb-[calc(2rem+env(safe-area-inset-bottom))] pt-0 sm:px-6 lg:px-8 lg:pb-12 lg:pt-10"
       >
+        <div class="mb-3">
+          <AppButton size="sm" variant="ghost" @click="goBack">
+            <template #icon><AppIcon name="arrow-left" class="size-4" /></template>
+            Назад
+          </AppButton>
+        </div>
         <slot />
       </main>
     </div>

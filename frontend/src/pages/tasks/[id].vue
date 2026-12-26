@@ -13,6 +13,7 @@ import { message } from 'antdv-next'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
+import { clientEquipmentApi } from '@/api/clientEquipment'
 import { productsApi } from '@/api/products'
 import { tasksApi } from '@/api/tasks'
 import { taskTypesApi } from '@/api/taskTypes'
@@ -30,6 +31,7 @@ import { useAuthStore } from '@/stores/auth'
 import type {
   OrderTask,
   Product,
+  TaskEquipment,
   TaskHistoryItem,
   TaskType,
   TaskTypeProduct,
@@ -624,6 +626,34 @@ function closeTaskPage(): void {
   void router.push({ name: 'tasks' })
 }
 
+async function openEquipmentPage(item: TaskEquipment): Promise<void> {
+  try {
+    let equipmentId: number | null = null
+    if (item.client_equipment_id) {
+      const link = await clientEquipmentApi.get(item.client_equipment_id)
+      equipmentId = link.equipment_id
+    } else if (item.equipment_barcode) {
+      const page = await clientEquipmentApi.list({
+        search: item.equipment_barcode,
+        limit: 10,
+      })
+      const link = page.items.find(
+        (entry) =>
+          entry.barcode === item.equipment_barcode ||
+          entry.equipment?.barcode === item.equipment_barcode,
+      )
+      equipmentId = link?.equipment_id ?? null
+    }
+    if (!equipmentId) {
+      message.error('Оборудование не найдено')
+      return
+    }
+    await router.push(`/equipment/${equipmentId}`)
+  } catch (caught) {
+    message.error(errorText(caught, 'Не удалось открыть оборудование'))
+  }
+}
+
 useBarcodeContext({
   id: 'task-detail.scan',
   routes: ['task-detail'],
@@ -715,6 +745,34 @@ watch(taskId, (value) => {
       </section>
 
       <section
+        v-if="!isOrdinaryTask && task.equipment.length"
+        class="rounded-2xl border border-slate-200 bg-white px-4 py-3"
+      >
+        <p class="text-xs text-slate-400">
+          {{ isCartridgeTask ? 'Картридж' : 'Оборудование' }}
+        </p>
+        <div
+          v-for="item in task.equipment"
+          :key="item.id"
+          class="mt-1 flex flex-wrap items-baseline gap-x-2"
+        >
+          <button
+            type="button"
+            class="cursor-pointer text-left font-medium text-brand-700 underline decoration-brand-300 underline-offset-2 hover:text-brand-900"
+            @click="openEquipmentPage(item)"
+          >
+            {{ item.equipment_name || item.equipment_barcode }}
+          </button>
+          <span
+            v-if="item.equipment_barcode && item.equipment_barcode !== item.equipment_name"
+            class="font-mono text-[11px] text-slate-400"
+          >
+            {{ item.equipment_barcode }}
+          </span>
+        </div>
+      </section>
+
+      <section
         v-if="isOrdinaryTask"
         class="rounded-2xl border border-slate-200 bg-white px-4 py-3"
       >
@@ -748,7 +806,13 @@ watch(taskId, (value) => {
                 :key="item.id"
                 class="flex flex-wrap items-baseline gap-x-2"
               >
-                <span>{{ item.equipment_name || item.equipment_barcode }}</span>
+                <button
+                  type="button"
+                  class="cursor-pointer text-left font-medium text-brand-700 underline decoration-brand-300 underline-offset-2 hover:text-brand-900"
+                  @click="openEquipmentPage(item)"
+                >
+                  {{ item.equipment_name || item.equipment_barcode }}
+                </button>
                 <span
                   v-if="item.equipment_barcode && item.equipment_barcode !== item.equipment_name"
                   class="font-mono text-[11px] text-slate-400"

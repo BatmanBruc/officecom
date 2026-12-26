@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -11,6 +12,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -21,56 +23,37 @@ import (
 
 const nomenclatureClientTimeout = 60 * time.Second
 
+var ErrNomenclatureImportInProgress = errors.New("загрузка номенклатуры уже выполняется")
+
 type barcodeGenerator interface {
 	Generate(ctx context.Context, entityType string) (string, string, error)
 }
 
-// NomenclatureImporter периодически забирает номенклатуру с внешнего сервера.
+// NomenclatureImporter забирает номенклатуру с внешнего сервера по запросу.
 type NomenclatureImporter struct {
 	db       *gorm.DB
 	url      string
-	interval time.Duration
 	client   *http.Client
 	log      *slog.Logger
 	barcodes barcodeGenerator
+	mu       sync.Mutex
 }
 
 func NewNomenclature(
 	db *gorm.DB,
 	url string,
-	interval time.Duration,
 	log *slog.Logger,
 	barcodes barcodeGenerator,
 ) *NomenclatureImporter {
 	if log == nil {
 		log = slog.Default()
 	}
-	if interval <= 0 {
-		interval = 5 * time.Minute
-	}
 	return &NomenclatureImporter{
 		db:       db,
 		url:      strings.TrimSpace(url),
-		interval: interval,
 		client:   &http.Client{Timeout: nomenclatureClientTimeout},
 		log:      log,
 		barcodes: barcodes,
-	}
-}
-
-func (i *NomenclatureImporter) Run(ctx context.Context) {
-	i.importOnce(ctx)
-
-	ticker := time.NewTicker(i.interval)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			i.importOnce(ctx)
-		}
 	}
 }
 
@@ -84,54 +67,63 @@ type nomenclatureItem struct {
 	Price     float64 `json:"price"`
 }
 
-type nomenclatureStats struct {
-	Products int
-	Services int
-	Types    int
-	Skipped  int
+type NomenclatureStats struct {
+	Products int `json:"products"`
+	Services int `json:"services"`
+	Types    int `json:"types"`
+	Skipped  int `json:"skipped"`
 }
 
-func (i *NomenclatureImporter) importOnce(ctx context.Context) {
+func (i *NomenclatureImporter) Import(ctx context.Context) (NomenclatureStats, error) {
+	if !i.mu.TryLock() {
+		return NomenclatureStats{}, ErrNomenclatureImportInProgress
+	}
+	defer i.mu.Unlock()
+
+	stats, err := i.importOnce(ctx)
+	if err != nil {
+		i.log.Warn("upload nomenclature import failed", "url", i.url, "error", err)
+	}
+	return stats, err
+}
+
+func (i *NomenclatureImporter) importOnce(ctx context.Context) (NomenclatureStats, error) {
 	if i.url == "" {
-		i.log.Warn("upload nomenclature url is empty")
-		return
+		return NomenclatureStats{}, errors.New("не задан адрес источника номенклатуры")
 	}
 
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, i.url, nil)
 	if err != nil {
-		i.log.Warn("upload nomenclature request build failed", "url", i.url, "error", err)
-		return
+		return NomenclatureStats{}, fmt.Errorf("не удалось сформировать запрос номенклатуры: %w", err)
 	}
 
 	response, err := i.client.Do(request)
 	if err != nil {
-		i.log.Warn("upload nomenclature request failed", "url", i.url, "error", err)
-		return
+		return NomenclatureStats{}, fmt.Errorf("не удалось запросить номенклатуру: %w", err)
 	}
 	defer response.Body.Close()
 
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
-		i.log.Warn("upload nomenclature bad status", "url", i.url, "status", response.StatusCode)
-		return
+		return NomenclatureStats{}, fmt.Errorf(
+			"источник номенклатуры вернул статус %d",
+			response.StatusCode,
+		)
 	}
 
 	var raw json.RawMessage
 	decoder := json.NewDecoder(io.LimitReader(response.Body, 50<<20))
 	if err := decoder.Decode(&raw); err != nil {
-		i.log.Warn("upload nomenclature json decode failed", "url", i.url, "error", err)
-		return
+		return NomenclatureStats{}, fmt.Errorf("не удалось разобрать JSON номенклатуры: %w", err)
 	}
 
 	items, err := parseNomenclaturePayload(raw)
 	if err != nil {
-		i.log.Warn("upload nomenclature json shape failed", "url", i.url, "error", err)
-		return
+		return NomenclatureStats{}, fmt.Errorf("некорректная структура номенклатуры: %w", err)
 	}
 
 	stats, err := i.importItems(ctx, items)
 	if err != nil {
-		i.log.Warn("upload nomenclature import failed", "error", err)
-		return
+		return NomenclatureStats{}, fmt.Errorf("не удалось сохранить номенклатуру: %w", err)
 	}
 	i.log.Info(
 		"upload nomenclature import completed",
@@ -140,6 +132,7 @@ func (i *NomenclatureImporter) importOnce(ctx context.Context) {
 		"types", stats.Types,
 		"skipped", stats.Skipped,
 	)
+	return stats, nil
 }
 
 func parseNomenclaturePayload(raw json.RawMessage) ([]nomenclatureItem, error) {
@@ -178,8 +171,8 @@ func parseNomenclaturePayload(raw json.RawMessage) ([]nomenclatureItem, error) {
 func (i *NomenclatureImporter) importItems(
 	ctx context.Context,
 	raw []nomenclatureItem,
-) (nomenclatureStats, error) {
-	var stats nomenclatureStats
+) (NomenclatureStats, error) {
+	var stats NomenclatureStats
 	itemsByCode := make(map[string]nomenclatureItem, len(raw))
 	order := make([]string, 0, len(raw))
 

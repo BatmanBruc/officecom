@@ -1,4 +1,9 @@
-import type { Paginated, PagedSearchParams, Product } from '@/types'
+import type {
+  NomenclatureImportResult,
+  Paginated,
+  PagedSearchParams,
+  Product,
+} from '@/types'
 import { http } from './client'
 
 export interface ProductListParams extends PagedSearchParams {
@@ -34,6 +39,11 @@ export const productsApi = {
 
   async update(id: string, payload: Partial<ProductPayload>): Promise<Product> {
     const { data } = await http.patch<Product>(`/products/${id}`, payload)
+    return data
+  },
+
+  async importFrom1C(): Promise<NomenclatureImportResult> {
+    const { data } = await http.post<NomenclatureImportResult>('/products/import-from-1c')
     return data
   },
 }

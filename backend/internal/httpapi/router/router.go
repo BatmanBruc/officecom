@@ -34,6 +34,7 @@ type Dependencies struct {
 	Tasks              handlers.TaskManagementService
 	TaskTypes          handlers.TaskTypeManagementService
 	Barcodes           handlers.BarcodeService
+	NomenclatureImport handlers.NomenclatureImportService
 }
 
 // New собирает HTTP-роутер на Gin.
@@ -144,6 +145,7 @@ func New(
 	createProductHandler := gin.HandlerFunc(handlers.NotImplemented)
 	updateProductHandler := gin.HandlerFunc(handlers.NotImplemented)
 	assignProductTypeHandler := gin.HandlerFunc(handlers.NotImplemented)
+	importProductsFrom1CHandler := gin.HandlerFunc(handlers.NotImplemented)
 	generateBarcodeHandler := gin.HandlerFunc(handlers.NotImplemented)
 	if deps.Products != nil {
 		productHandler := handlers.NewProductHandler(deps.Products)
@@ -152,6 +154,11 @@ func New(
 		createProductHandler = productHandler.Create
 		updateProductHandler = productHandler.Update
 		assignProductTypeHandler = productHandler.AssignType
+	}
+	if deps.NomenclatureImport != nil {
+		importProductsFrom1CHandler = handlers.NewNomenclatureImportHandler(
+			deps.NomenclatureImport,
+		).Import
 	}
 	if deps.Barcodes != nil {
 		generateBarcodeHandler = handlers.NewBarcodeHandler(deps.Barcodes).Generate
@@ -341,6 +348,11 @@ func New(
 				"/products/assign-type",
 				middleware.RequireManager(),
 				assignProductTypeHandler,
+			)
+			protected.POST(
+				"/products/import-from-1c",
+				middleware.RequireManager(),
+				importProductsFrom1CHandler,
 			)
 			protected.POST(
 				"/barcodes/generate",

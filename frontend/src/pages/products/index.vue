@@ -42,6 +42,7 @@ const total = ref(0)
 const page = ref(1)
 const limit = 20
 const loading = ref(false)
+const importing = ref(false)
 const showCreate = ref(false)
 const typeOptions = computed(() => [
   { value: '', label: 'Все типы' },
@@ -77,6 +78,21 @@ async function loadTypes(): Promise<void> {
     )
   } catch (caught) {
     showApiError(caught, 'Не удалось загрузить типы товаров')
+  }
+}
+
+async function importFrom1C(): Promise<void> {
+  if (importing.value) return
+  importing.value = true
+  try {
+    const result = await productsApi.importFrom1C()
+    message.success(`Загружено товаров: ${result.products}`)
+    page.value = 1
+    await Promise.all([load(), loadTypes()])
+  } catch (caught) {
+    showApiError(caught, 'Не удалось загрузить товары из 1С')
+  } finally {
+    importing.value = false
   }
 }
 
@@ -158,6 +174,15 @@ function onProductSaved(): void {
       <template #actions>
         <AppButton v-if="canManageProducts" variant="secondary" to="/equipment-types">
           Типы и поля
+        </AppButton>
+        <AppButton
+          v-if="canManageProducts"
+          variant="secondary"
+          :loading="importing"
+          @click="importFrom1C"
+        >
+          <template #icon><AppIcon name="refresh" class="size-4" /></template>
+          Загрузить товары из 1С
         </AppButton>
         <AppButton v-if="canManageProducts" @click="showCreate = true">
           <template #icon><AppIcon name="plus" class="size-4" /></template>
