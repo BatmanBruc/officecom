@@ -6,6 +6,7 @@ import { barcodesApi } from '@/api/barcodes'
 import { clientEquipmentApi } from '@/api/clientEquipment'
 import { equipmentApi } from '@/api/equipment'
 import { usersApi } from '@/api/users'
+import EquipmentExemplarPicker from '@/components/domain/EquipmentExemplarPicker.vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppCheckbox from '@/components/ui/AppCheckbox.vue'
 import AppInput from '@/components/ui/AppInput.vue'
@@ -24,7 +25,7 @@ import type {
   User,
 } from '@/types'
 import { apiErrorText, showErrors } from '@/utils/errors'
-import { fieldAppliesTo } from '@/utils/equipmentFields'
+import { fieldAppliesTo, fieldScope } from '@/utils/equipmentFields'
 import { formatPersonName } from '@/utils/format'
 import { isPhoneComplete } from '@/utils/phone'
 
@@ -151,6 +152,17 @@ function optionsFor(field: EquipmentTypeField): { value: string; label: string }
       return current === parentOption.value || current === parentOption.label
     })
     .map((option) => ({ value: option.value, label: option.label }))
+}
+
+function applyExemplarAttributes(attributes: Record<string, unknown>): void {
+  for (const field of fields.value) {
+    if (fieldScope(field) !== 'both') continue
+    if (Object.prototype.hasOwnProperty.call(attributes, field.field_key)) {
+      form.attributes[field.field_key] = attributes[field.field_key]
+    } else {
+      delete form.attributes[field.field_key]
+    }
+  }
 }
 
 async function loadInitialClients(): Promise<void> {
@@ -358,6 +370,12 @@ onMounted(async () => {
           @create="openClientModal"
         />
       </div>
+
+      <EquipmentExemplarPicker
+        :type-id="Number(form.type_id) || null"
+        :fields="fields"
+        @apply="applyExemplarAttributes"
+      />
 
       <div v-if="selectedType" class="grid gap-4 sm:grid-cols-2">
         <div v-for="field in fields" :key="field.id">

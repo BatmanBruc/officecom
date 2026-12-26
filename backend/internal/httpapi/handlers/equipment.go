@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 
@@ -28,6 +29,20 @@ type EquipmentService interface {
 	UpdateEquipment(ctx context.Context, id uint64, input service.UpdateEquipmentInput) (*domain.Equipment, error)
 	GetEquipment(ctx context.Context, id uint64) (*domain.Equipment, error)
 	ListEquipment(ctx context.Context, filter repository.EquipmentFilter) ([]domain.Equipment, int64, error)
+	ListEquipmentExemplars(
+		ctx context.Context,
+		filter repository.EquipmentExemplarFilter,
+	) ([]domain.EquipmentExemplar, error)
+	CreateEquipmentExemplar(
+		ctx context.Context,
+		input service.CreateEquipmentExemplarInput,
+	) (*domain.EquipmentExemplar, error)
+	GetEquipmentExemplar(ctx context.Context, id uint64) (*domain.EquipmentExemplar, error)
+	UpdateEquipmentExemplar(
+		ctx context.Context,
+		input service.UpdateEquipmentExemplarInput,
+	) (*domain.EquipmentExemplar, error)
+	DeleteEquipmentExemplar(ctx context.Context, id uint64) error
 }
 
 // EquipmentHandler — HTTP-обработчики номенклатуры.
@@ -352,6 +367,118 @@ func (h *EquipmentHandler) List(c *gin.Context) {
 	response.JSON(c, http.StatusOK, gin.H{
 		"items": items, "total": total, "page": pageNumber, "limit": limit,
 	})
+}
+
+func (h *EquipmentHandler) ListExemplars(c *gin.Context) {
+	filter := repository.EquipmentExemplarFilter{
+		Search: strings.TrimSpace(c.Query("search")),
+	}
+	if raw := strings.TrimSpace(c.Query("type_id")); raw != "" {
+		value, err := strconv.ParseUint(raw, 10, 64)
+		if err != nil {
+			response.Error(c, http.StatusBadRequest, "invalid_request", "type_id должен быть числом")
+			return
+		}
+		filter.TypeID = &value
+	}
+	if raw := strings.TrimSpace(c.Query("limit")); raw != "" {
+		value, err := strconv.Atoi(raw)
+		if err != nil || value <= 0 {
+			response.Error(c, http.StatusBadRequest, "invalid_request", "limit должен быть положительным числом")
+			return
+		}
+		filter.Limit = value
+	}
+	items, err := h.service.ListEquipmentExemplars(c.Request.Context(), filter)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	response.JSON(c, http.StatusOK, gin.H{"items": items})
+}
+
+type createEquipmentExemplarRequest struct {
+	TypeID     uint64         `json:"type_id"`
+	Name       string         `json:"name"`
+	Attributes map[string]any `json:"attributes"`
+}
+
+func (h *EquipmentHandler) CreateExemplar(c *gin.Context) {
+	var request createEquipmentExemplarRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "Некорректный JSON запроса")
+		return
+	}
+	item, err := h.service.CreateEquipmentExemplar(
+		c.Request.Context(),
+		service.CreateEquipmentExemplarInput{
+			TypeID:     request.TypeID,
+			Name:       request.Name,
+			Attributes: request.Attributes,
+		},
+	)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	response.JSON(c, http.StatusCreated, item)
+}
+
+func (h *EquipmentHandler) GetExemplar(c *gin.Context) {
+	id, ok := equipmentIDParam(c, "exemplarID")
+	if !ok {
+		return
+	}
+	item, err := h.service.GetEquipmentExemplar(c.Request.Context(), id)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	response.JSON(c, http.StatusOK, item)
+}
+
+type updateEquipmentExemplarRequest struct {
+	TypeID     *uint64         `json:"type_id"`
+	Name       *string         `json:"name"`
+	Attributes *map[string]any `json:"attributes"`
+}
+
+func (h *EquipmentHandler) UpdateExemplar(c *gin.Context) {
+	id, ok := equipmentIDParam(c, "exemplarID")
+	if !ok {
+		return
+	}
+	var request updateEquipmentExemplarRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "Некорректный JSON запроса")
+		return
+	}
+	item, err := h.service.UpdateEquipmentExemplar(
+		c.Request.Context(),
+		service.UpdateEquipmentExemplarInput{
+			ID:         id,
+			TypeID:     request.TypeID,
+			Name:       request.Name,
+			Attributes: request.Attributes,
+		},
+	)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	response.JSON(c, http.StatusOK, item)
+}
+
+func (h *EquipmentHandler) DeleteExemplar(c *gin.Context) {
+	id, ok := equipmentIDParam(c, "exemplarID")
+	if !ok {
+		return
+	}
+	if err := h.service.DeleteEquipmentExemplar(c.Request.Context(), id); err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	response.JSON(c, http.StatusNoContent, nil)
 }
 
 func equipmentIDParam(c *gin.Context, name string) (uint64, bool) {

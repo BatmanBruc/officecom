@@ -1,6 +1,7 @@
 import type {
   EquipmentFieldOption,
   EquipmentFieldScope,
+  EquipmentExemplar,
   EquipmentItem,
   EquipmentType,
   EquipmentTypeField,
@@ -132,5 +133,49 @@ export const equipmentApi = {
   async update(id: number, payload: Partial<EquipmentWritePayload>): Promise<EquipmentItem> {
     const { data } = await http.patch<EquipmentItem>(`/equipment/${id}`, payload)
     return data
+  },
+
+  async listExemplars(params: {
+    type_id?: number
+    search?: string
+    limit?: number
+  } = {}): Promise<EquipmentExemplar[]> {
+    const { data } = await http.get<{ items: EquipmentExemplar[] }>('/equipment-exemplars', {
+      params,
+    })
+    return data.items
+  },
+
+  async createExemplar(payload: {
+    type_id: number
+    name: string
+    attributes: Record<string, unknown>
+  }): Promise<EquipmentExemplar> {
+    const { data } = await http.post<EquipmentExemplar>('/equipment-exemplars', payload)
+    return data
+  },
+
+  async getExemplar(id: number): Promise<EquipmentExemplar> {
+    const { data } = await http.get<EquipmentExemplar>(`/equipment-exemplars/${id}`)
+    return data
+  },
+
+  async updateExemplar(
+    id: number,
+    payload: {
+      type_id?: number
+      name?: string
+      attributes?: Record<string, unknown>
+    },
+  ): Promise<EquipmentExemplar> {
+    const { data } = await http.patch<EquipmentExemplar>(
+      `/equipment-exemplars/${id}`,
+      payload,
+    )
+    return data
+  },
+
+  async deleteExemplar(id: number): Promise<void> {
+    await http.delete(`/equipment-exemplars/${id}`)
   },
 }

@@ -99,3 +99,18 @@ type Equipment struct {
 func (Equipment) TableName() string {
 	return "equipment"
 }
+
+// EquipmentExemplar — шаблон характеристик оборудования и товаров.
+type EquipmentExemplar struct {
+	ID         uint64    `gorm:"primaryKey" json:"id"`
+	TypeID     uint64    `gorm:"not null;index" json:"type_id"`
+	Name       string    `gorm:"type:text;not null" json:"name"`
+	Attributes JSONB     `gorm:"type:jsonb;not null;default:'{}'" json:"attributes"`
+	CreatedAt  time.Time `json:"created_at"`
+	UpdatedAt  time.Time `json:"updated_at"`
+}
+
+// TableName фиксирует имя таблицы экземпляров.
+func (EquipmentExemplar) TableName() string {
+	return "equipment_exemplars"
+}

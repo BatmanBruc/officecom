@@ -3,6 +3,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { message } from 'antdv-next'
 
 import { equipmentApi } from '@/api/equipment'
+import EquipmentExemplarPicker from '@/components/domain/EquipmentExemplarPicker.vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppCheckbox from '@/components/ui/AppCheckbox.vue'
 import AppInput from '@/components/ui/AppInput.vue'
@@ -11,7 +12,7 @@ import AppSelect from '@/components/ui/AppSelect.vue'
 import BarcodeField from '@/components/ui/BarcodeField.vue'
 import type { EquipmentItem, EquipmentType, EquipmentTypeField } from '@/types'
 import { apiErrorText, showErrors } from '@/utils/errors'
-import { fieldAppliesTo } from '@/utils/equipmentFields'
+import { fieldAppliesTo, fieldScope } from '@/utils/equipmentFields'
 
 const props = defineProps<{
   open: boolean
@@ -123,6 +124,17 @@ function fieldOptions(field: EquipmentTypeField) {
     .map((option) => ({ value: option.value, label: option.label }))
 }
 
+function applyExemplarAttributes(attrs: Record<string, unknown>): void {
+  for (const field of fields.value) {
+    if (fieldScope(field) !== 'both') continue
+    if (Object.prototype.hasOwnProperty.call(attrs, field.field_key)) {
+      attributes[field.field_key] = attrs[field.field_key]
+    } else {
+      delete attributes[field.field_key]
+    }
+  }
+}
+
 async function submit(): Promise<void> {
   const errors: string[] = []
   const equipmentTypeID = Number(typeId.value)
@@ -195,6 +207,11 @@ async function submit(): Promise<void> {
         label="Цена продажи, ₽"
         type="number"
         required
+      />
+      <EquipmentExemplarPicker
+        :type-id="Number(typeId) || null"
+        :fields="fields"
+        @apply="applyExemplarAttributes"
       />
       <div v-if="fields.length" class="grid gap-4 sm:grid-cols-2">
         <div v-for="field in fields" :key="field.id">

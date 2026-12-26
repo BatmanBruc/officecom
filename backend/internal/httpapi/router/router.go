@@ -193,6 +193,11 @@ func New(
 	listEquipmentHandler := gin.HandlerFunc(handlers.NotImplemented)
 	getEquipmentHandler := gin.HandlerFunc(handlers.NotImplemented)
 	updateEquipmentHandler := gin.HandlerFunc(handlers.NotImplemented)
+	listEquipmentExemplarsHandler := gin.HandlerFunc(handlers.NotImplemented)
+	createEquipmentExemplarHandler := gin.HandlerFunc(handlers.NotImplemented)
+	getEquipmentExemplarHandler := gin.HandlerFunc(handlers.NotImplemented)
+	updateEquipmentExemplarHandler := gin.HandlerFunc(handlers.NotImplemented)
+	deleteEquipmentExemplarHandler := gin.HandlerFunc(handlers.NotImplemented)
 	createClientEquipmentHandler := gin.HandlerFunc(handlers.NotImplemented)
 	updateClientEquipmentHandler := gin.HandlerFunc(handlers.NotImplemented)
 	listClientEquipmentHandler := gin.HandlerFunc(handlers.NotImplemented)
@@ -213,6 +218,11 @@ func New(
 		listEquipmentHandler = itemHandler.List
 		getEquipmentHandler = itemHandler.Get
 		updateEquipmentHandler = itemHandler.Update
+		listEquipmentExemplarsHandler = itemHandler.ListExemplars
+		createEquipmentExemplarHandler = itemHandler.CreateExemplar
+		getEquipmentExemplarHandler = itemHandler.GetExemplar
+		updateEquipmentExemplarHandler = itemHandler.UpdateExemplar
+		deleteEquipmentExemplarHandler = itemHandler.DeleteExemplar
 	}
 	if deps.CashRegisterModels != nil {
 		cashRegisterModelHandler := handlers.NewCashRegisterModelHandler(deps.CashRegisterModels)
@@ -437,6 +447,51 @@ func New(
 				listEquipmentOptionsHandler,
 			)
 			protected.GET("/equipment", listEquipmentHandler)
+			protected.GET(
+				"/equipment-exemplars",
+				middleware.RequireRole(
+					domain.RoleEngineer,
+					domain.RoleManager,
+					domain.RoleAdmin,
+				),
+				listEquipmentExemplarsHandler,
+			)
+			protected.POST(
+				"/equipment-exemplars",
+				middleware.RequireRole(
+					domain.RoleEngineer,
+					domain.RoleManager,
+					domain.RoleAdmin,
+				),
+				createEquipmentExemplarHandler,
+			)
+			protected.GET(
+				"/equipment-exemplars/:exemplarID",
+				middleware.RequireRole(
+					domain.RoleEngineer,
+					domain.RoleManager,
+					domain.RoleAdmin,
+				),
+				getEquipmentExemplarHandler,
+			)
+			protected.PATCH(
+				"/equipment-exemplars/:exemplarID",
+				middleware.RequireRole(
+					domain.RoleEngineer,
+					domain.RoleManager,
+					domain.RoleAdmin,
+				),
+				updateEquipmentExemplarHandler,
+			)
+			protected.DELETE(
+				"/equipment-exemplars/:exemplarID",
+				middleware.RequireRole(
+					domain.RoleEngineer,
+					domain.RoleManager,
+					domain.RoleAdmin,
+				),
+				deleteEquipmentExemplarHandler,
+			)
 			protected.POST(
 				"/equipment",
 				middleware.RequireRole(domain.RoleEngineer, domain.RoleManager, domain.RoleAdmin),

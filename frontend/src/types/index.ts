@@ -521,6 +521,15 @@ export interface EquipmentItem {
   updated_at: string
 }
 
+export interface EquipmentExemplar {
+  id: number
+  type_id: number
+  name: string
+  attributes: Record<string, unknown>
+  created_at: string
+  updated_at: string
+}
+
 export interface EquipmentWritePayload {
   type_id: number
   name?: string

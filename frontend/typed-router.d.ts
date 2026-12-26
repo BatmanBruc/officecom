@@ -65,6 +65,13 @@ declare module 'vue-router/auto-routes' {
       { id: ParamValue<false> },
       | never
     >,
+    'equipment-exemplars': RouteRecordInfo<
+      'equipment-exemplars',
+      '/equipment-exemplars',
+      Record<never, never>,
+      Record<never, never>,
+      | never
+    >,
     'equipment-types': RouteRecordInfo<
       'equipment-types',
       '/equipment-types',
@@ -223,6 +230,12 @@ declare module 'vue-router/auto-routes' {
     'src/pages/equipment/[id].vue': {
       routes:
         | 'equipment-detail'
+      views:
+        | never
+    }
+    'src/pages/equipment-exemplars.vue': {
+      routes:
+        | 'equipment-exemplars'
       views:
         | never
     }

@@ -85,10 +85,26 @@ type UpdateEquipmentInput struct {
 	Attributes *map[string]any
 }
 
+// CreateEquipmentExemplarInput — создание экземпляра оборудования.
+type CreateEquipmentExemplarInput struct {
+	TypeID     uint64
+	Name       string
+	Attributes map[string]any
+}
+
+// UpdateEquipmentExemplarInput — изменение экземпляра оборудования.
+type UpdateEquipmentExemplarInput struct {
+	ID         uint64
+	TypeID     *uint64
+	Name       *string
+	Attributes *map[string]any
+}
+
 // EquipmentService — подсистема номенклатуры оборудования.
 type EquipmentService struct {
 	types           repository.EquipmentTypeRepository
 	equipment       repository.EquipmentRepository
+	exemplars       repository.EquipmentExemplarRepository
 	clientEquipment repository.ClientEquipmentRepository
 	dictionaries    repository.DictionaryRepository
 }
@@ -115,6 +131,14 @@ func (s *EquipmentService) WithDictionaries(
 	dictionaries repository.DictionaryRepository,
 ) *EquipmentService {
 	s.dictionaries = dictionaries
+	return s
+}
+
+// WithExemplars подключает репозиторий экземпляров оборудования.
+func (s *EquipmentService) WithExemplars(
+	exemplars repository.EquipmentExemplarRepository,
+) *EquipmentService {
+	s.exemplars = exemplars
 	return s
 }
 
@@ -657,6 +681,132 @@ func (s *EquipmentService) ListEquipment(
 		return nil, 0, mapRepositoryError(err)
 	}
 	return items, total, nil
+}
+
+// ListEquipmentExemplars возвращает экземпляры для выбора в форме оборудования.
+func (s *EquipmentService) ListEquipmentExemplars(
+	ctx context.Context,
+	filter repository.EquipmentExemplarFilter,
+) ([]domain.EquipmentExemplar, error) {
+	if s.exemplars == nil {
+		return nil, fmt.Errorf("exemplar repository is not configured")
+	}
+	items, err := s.exemplars.List(ctx, filter)
+	if err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	return items, nil
+}
+
+// CreateEquipmentExemplar сохраняет экземпляр с общими полями типа.
+func (s *EquipmentService) CreateEquipmentExemplar(
+	ctx context.Context,
+	input CreateEquipmentExemplarInput,
+) (*domain.EquipmentExemplar, error) {
+	if s.exemplars == nil {
+		return nil, fmt.Errorf("exemplar repository is not configured")
+	}
+	name := strings.TrimSpace(input.Name)
+	if name == "" {
+		return nil, invalid("укажите название экземпляра")
+	}
+	if len(name) > 200 {
+		return nil, invalid("название экземпляра слишком длинное")
+	}
+	attrs, err := s.validateAttributes(
+		ctx, input.TypeID, input.Attributes, nil, domain.EquipmentFieldScopeBoth,
+	)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := json.Marshal(attrs)
+	if err != nil {
+		return nil, err
+	}
+	item := &domain.EquipmentExemplar{
+		TypeID:     input.TypeID,
+		Name:       name,
+		Attributes: domain.JSONB(raw),
+	}
+	if err := s.exemplars.Create(ctx, item); err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	return item, nil
+}
+
+// GetEquipmentExemplar возвращает экземпляр.
+func (s *EquipmentService) GetEquipmentExemplar(
+	ctx context.Context,
+	id uint64,
+) (*domain.EquipmentExemplar, error) {
+	if s.exemplars == nil {
+		return nil, fmt.Errorf("exemplar repository is not configured")
+	}
+	item, err := s.exemplars.FindByID(ctx, id)
+	if err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	return item, nil
+}
+
+// UpdateEquipmentExemplar изменяет экземпляр.
+func (s *EquipmentService) UpdateEquipmentExemplar(
+	ctx context.Context,
+	input UpdateEquipmentExemplarInput,
+) (*domain.EquipmentExemplar, error) {
+	if s.exemplars == nil {
+		return nil, fmt.Errorf("exemplar repository is not configured")
+	}
+	item, err := s.exemplars.FindByID(ctx, input.ID)
+	if err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	if input.TypeID != nil {
+		item.TypeID = *input.TypeID
+	}
+	if input.Name != nil {
+		name := strings.TrimSpace(*input.Name)
+		if name == "" {
+			return nil, invalid("укажите название экземпляра")
+		}
+		if len(name) > 200 {
+			return nil, invalid("название экземпляра слишком длинное")
+		}
+		item.Name = name
+	}
+	attrs := decodeAttributes(item.Attributes)
+	if input.Attributes != nil {
+		attrs = *input.Attributes
+	}
+	normalized, err := s.validateAttributes(
+		ctx, item.TypeID, attrs, nil, domain.EquipmentFieldScopeBoth,
+	)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := json.Marshal(normalized)
+	if err != nil {
+		return nil, err
+	}
+	item.Attributes = domain.JSONB(raw)
+	if err := s.exemplars.Update(ctx, item); err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	return item, nil
+}
+
+// DeleteEquipmentExemplar удаляет экземпляр.
+func (s *EquipmentService) DeleteEquipmentExemplar(ctx context.Context, id uint64) error {
+	if s.exemplars == nil {
+		return fmt.Errorf("exemplar repository is not configured")
+	}
+	if _, err := s.exemplars.FindByID(ctx, id); err != nil {
+		return mapRepositoryError(err)
+	}
+	if err := s.exemplars.Delete(ctx, id); err != nil {
+		return mapRepositoryError(err)
+	}
+	return nil
 }
 
 type fieldWithOptions struct {

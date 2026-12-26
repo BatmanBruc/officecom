@@ -18,6 +18,7 @@ import { useBarcodeContext } from '@/composables/barcodeContext'
 import { barcodesApi } from '@/api/barcodes'
 import { equipmentApi } from '@/api/equipment'
 import { usersApi } from '@/api/users'
+import EquipmentExemplarPicker from '@/components/domain/EquipmentExemplarPicker.vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import BarcodeField from '@/components/ui/BarcodeField.vue'
 import AppCard from '@/components/ui/AppCard.vue'
@@ -40,7 +41,7 @@ import type {
   User,
 } from '@/types'
 import { apiErrorText, showApiError, showErrors } from '@/utils/errors'
-import { fieldAppliesTo } from '@/utils/equipmentFields'
+import { fieldAppliesTo, fieldScope } from '@/utils/equipmentFields'
 import { isPhoneComplete } from '@/utils/phone'
 import { formatPersonName } from '@/utils/format'
 
@@ -405,6 +406,17 @@ function optionsFor(field: EquipmentTypeField): { value: string; label: string }
     .map((option) => ({ value: option.value, label: option.label }))
 }
 
+function applyExemplarAttributes(attributes: Record<string, unknown>): void {
+  for (const field of fields.value) {
+    if (fieldScope(field) !== 'both') continue
+    if (Object.prototype.hasOwnProperty.call(attributes, field.field_key)) {
+      form.attributes[field.field_key] = attributes[field.field_key]
+    } else {
+      delete form.attributes[field.field_key]
+    }
+  }
+}
+
 async function save(): Promise<void> {
   const errors: string[] = []
   if (!form.type_id) {
@@ -577,6 +589,12 @@ function attributeSummary(item: EquipmentItem): string {
             @create="openClientModal"
           />
         </div>
+
+        <EquipmentExemplarPicker
+          :type-id="Number(form.type_id) || null"
+          :fields="fields"
+          @apply="applyExemplarAttributes"
+        />
 
         <div v-if="selectedType" class="grid gap-4 sm:grid-cols-2">
           <div v-for="field in fields" :key="field.id">

@@ -32,6 +32,7 @@ const navItems = computed<NavItem[]>(() => {
         { label: 'Задачи', to: '/tasks', icon: 'orders' },
         { label: 'Типы задач', to: '/task-types', icon: 'orders' },
         { label: 'Оборудование', to: '/equipment', icon: 'catalog' },
+        { label: 'Экземпляры', to: '/equipment-exemplars', icon: 'catalog' },
         { label: 'Типы оборудования и товаров', to: '/equipment-types', icon: 'catalog' },
         { label: 'Справочники', to: '/dictionaries', icon: 'catalog' },
         { label: 'Товары', to: '/products', icon: 'catalog' },
@@ -41,6 +42,7 @@ const navItems = computed<NavItem[]>(() => {
         { label: 'Заказы', to: '/orders', icon: 'orders' },
         { label: 'Задачи', to: '/tasks', icon: 'orders' },
         { label: 'Оборудование', to: '/equipment', icon: 'catalog' },
+        { label: 'Экземпляры', to: '/equipment-exemplars', icon: 'catalog' },
       ]
     case 'admin':
       return [
@@ -50,6 +52,7 @@ const navItems = computed<NavItem[]>(() => {
         { label: 'Типы задач', to: '/task-types', icon: 'orders' },
         { label: 'Каталог', to: '/catalog', icon: 'catalog' },
         { label: 'Оборудование', to: '/equipment', icon: 'catalog' },
+        { label: 'Экземпляры', to: '/equipment-exemplars', icon: 'catalog' },
         { label: 'Склад', to: '/warehouse', icon: 'catalog' },
         { label: 'Типы оборудования и товаров', to: '/equipment-types', icon: 'catalog' },
         { label: 'Справочники', to: '/dictionaries', icon: 'catalog' },

@@ -97,6 +97,13 @@ type ClientEquipmentFilter struct {
 	Page        Page
 }
 
+// EquipmentExemplarFilter — фильтр списка экземпляров оборудования.
+type EquipmentExemplarFilter struct {
+	TypeID *uint64
+	Search string
+	Limit  int
+}
+
 // EquipmentTypeRepository — доступ к типам оборудования и их схеме.
 type EquipmentTypeRepository interface {
 	CreateType(ctx context.Context, equipmentType *domain.EquipmentType) error
@@ -141,6 +148,15 @@ type EquipmentRepository interface {
 	FindByID(ctx context.Context, id uint64) (*domain.Equipment, error)
 	FindByBarcode(ctx context.Context, barcode string) (*domain.Equipment, error)
 	List(ctx context.Context, filter EquipmentFilter) ([]domain.Equipment, int64, error)
+}
+
+// EquipmentExemplarRepository — доступ к экземплярам оборудования.
+type EquipmentExemplarRepository interface {
+	List(ctx context.Context, filter EquipmentExemplarFilter) ([]domain.EquipmentExemplar, error)
+	FindByID(ctx context.Context, id uint64) (*domain.EquipmentExemplar, error)
+	Create(ctx context.Context, exemplar *domain.EquipmentExemplar) error
+	Update(ctx context.Context, exemplar *domain.EquipmentExemplar) error
+	Delete(ctx context.Context, id uint64) error
 }
 
 // ClientEquipmentRepository — доступ к оборудованию клиентов.

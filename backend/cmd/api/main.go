@@ -51,7 +51,8 @@ func run() error {
 	actionService := service.NewActionService(repos.Actions)
 	equipmentService := service.NewEquipmentService(repos.EquipmentTypes, repos.Equipment).
 		WithClientEquipment(repos.ClientEquipment).
-		WithDictionaries(repos.Dictionaries)
+		WithDictionaries(repos.Dictionaries).
+		WithExemplars(repos.EquipmentExemplars)
 	clientEquipmentService := service.NewClientEquipmentService(
 		repos.ClientEquipment,
 		repos.Equipment,
