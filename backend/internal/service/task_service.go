@@ -1519,9 +1519,16 @@ func taskValue(task *domain.Task) float64 {
 		total += service.TotalPrice
 	}
 	for _, product := range task.Products {
+		if isTonerTaskProduct(product) {
+			continue
+		}
 		total += product.TotalPrice
 	}
 	return total
+}
+
+func isTonerTaskProduct(product domain.TaskProductItem) bool {
+	return product.ProductType != nil && product.ProductType.Code == "toner"
 }
 
 func productTypeName(template domain.TaskTypeProduct) string {

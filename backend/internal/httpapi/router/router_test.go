@@ -155,6 +155,24 @@ func TestManagerCanManageServices(t *testing.T) {
 	}
 }
 
+func TestEngineerCanManageEquipment(t *testing.T) {
+	tests := []struct {
+		method string
+		path   string
+	}{
+		{http.MethodPatch, "/api/v1/equipment/1"},
+		{http.MethodPost, "/api/v1/client-equipment"},
+		{http.MethodPatch, "/api/v1/client-equipment/1"},
+		{http.MethodDelete, "/api/v1/client-equipment/1"},
+	}
+	for _, tt := range tests {
+		rec := performRequest(t, tt.method, tt.path, tokenFor(t, domain.RoleEngineer))
+		if rec.Code != http.StatusNotImplemented {
+			t.Fatalf("%s %s: status = %d, want %d", tt.method, tt.path, rec.Code, http.StatusNotImplemented)
+		}
+	}
+}
+
 func TestManagerAndAdminCanCreateUsers(t *testing.T) {
 	tests := []struct {
 		name string

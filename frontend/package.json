@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build && vue-tsc -b",
+    "build:web": "vite build --mode web && vue-tsc -b",
     "preview": "vite preview",
     "typecheck": "vue-tsc -b",
     "cap:sync": "npm run build && cap sync",

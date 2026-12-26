@@ -28,13 +28,21 @@ func recalculateOrderTotal(tx *gorm.DB, orderID uuid.UUID) error {
 			SELECT tp.total_price AS amount
 			FROM task_products tp
 			JOIN tasks t ON t.id = tp.task_id
+			LEFT JOIN equipment_types et ON et.id = tp.product_type_id
+			LEFT JOIN products p ON p.id = tp.product_id
+			LEFT JOIN equipment_types pet ON pet.id = p.product_type_id
 			WHERE t.order_id = ?
+			  AND COALESCE(et.code, '') <> 'toner'
+			  AND COALESCE(pet.code, '') <> 'toner'
 
 			UNION ALL
 
 			SELECT op.total_price AS amount
 			FROM order_products op
+			LEFT JOIN products p ON p.id = op.product_id
+			LEFT JOIN equipment_types et ON et.id = p.product_type_id
 			WHERE op.order_id = ?
+			  AND COALESCE(et.code, '') <> 'toner'
 		) parts
 	`, orderID, orderID, orderID, orderID).Scan(&base).Error; err != nil {
 		return err

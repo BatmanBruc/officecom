@@ -10,7 +10,7 @@ definePage({
 })
 
 import { message } from 'antdv-next'
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { clientEquipmentApi } from '@/api/clientEquipment'
@@ -74,6 +74,7 @@ const ordinaryStatusReason = ref('')
 const ordinaryStatusWorkDone = ref('')
 const ordinaryStatusSaving = ref(false)
 const ordinaryActionSaving = ref(false)
+const POSTPONE_DEFAULT_REASON = 'Уточнение у клиента'
 const loading = ref(false)
 const scanning = ref(false)
 const now = ref(Date.now())
@@ -204,6 +205,15 @@ const ordinaryStatusActions = computed<OrdinaryStatusAction[]>(() => {
               : TASK_STATUS_META[target].label,
     }))
 })
+const canPostponeByHotkey = computed(() => {
+  const current = task.value
+  if (!current || !canRunActions.value) return false
+  if (isOrdinaryTask.value) {
+    return ordinaryStatusActions.value.some((action) => action.status === 'postponed')
+  }
+  if (current.status !== 'created' && current.status !== 'in_progress') return false
+  return !(isEngineer.value && !current.engineer_id)
+})
 const canEditDescription = computed(
   () =>
     Boolean(task.value) &&
@@ -255,7 +265,7 @@ const ordinaryStatusCanSubmit = computed(() => {
   if (ordinaryStatusTarget.value === 'done') {
     return ordinaryStatusWorkDone.value.trim().length > 0
   }
-  return ordinaryStatusReason.value.trim().length > 0
+  return true
 })
 const equipmentBarcode = computed(
   () =>
@@ -574,12 +584,12 @@ async function submitOrdinaryStatus(): Promise<void> {
   const current = task.value
   const target = ordinaryStatusTarget.value
   if (!current || !target) return
+  if (target === 'postponed' && !ordinaryStatusReason.value.trim()) {
+    ordinaryStatusReason.value = POSTPONE_DEFAULT_REASON
+  }
   const reason = ordinaryStatusReason.value.trim()
   const workDone = ordinaryStatusWorkDone.value.trim()
   const errors: string[] = []
-  if (target === 'postponed' && !reason) {
-    errors.push('Укажите причину, по которой задача отложена')
-  }
   if (target === 'done' && !workDone) {
     errors.push('Опишите, что сделано по задаче')
   }
@@ -607,6 +617,35 @@ async function submitOrdinaryStatus(): Promise<void> {
   } finally {
     ordinaryStatusSaving.value = false
   }
+}
+
+async function openPostponeModal(): Promise<void> {
+  if (!task.value || !canPostponeByHotkey.value || hasOpenTaskDialog.value) return
+  ordinaryStatusTarget.value = 'postponed'
+  ordinaryStatusReason.value = ''
+  ordinaryStatusWorkDone.value = ''
+  showOrdinaryStatusModal.value = true
+  await nextTick()
+  document.querySelector<HTMLTextAreaElement>('[role="dialog"] textarea')?.focus()
+}
+
+function onTaskHotkey(event: KeyboardEvent): void {
+  if (event.key === 'F9') {
+    if (event.repeat) return
+    if (!canPostponeByHotkey.value || hasOpenTaskDialog.value) return
+    event.preventDefault()
+    void openPostponeModal()
+    return
+  }
+  if (event.key !== 'Enter' || !showOrdinaryStatusModal.value) return
+  if (ordinaryStatusTarget.value !== 'postponed' || event.isComposing) return
+  if (event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return
+  if (!(event.target instanceof HTMLTextAreaElement) || ordinaryStatusSaving.value) return
+  event.preventDefault()
+  if (!ordinaryStatusReason.value.trim()) {
+    ordinaryStatusReason.value = POSTPONE_DEFAULT_REASON
+  }
+  void submitOrdinaryStatus()
 }
 
 async function loadHistory(): Promise<void> {
@@ -667,6 +706,7 @@ useBarcodeContext({
 })
 
 onMounted(() => {
+  window.addEventListener('keydown', onTaskHotkey, true)
   clock = window.setInterval(() => {
     now.value = Date.now()
   }, 1000)
@@ -695,6 +735,7 @@ useAutoRefresh(() => load(true), {
 })
 
 onUnmounted(() => {
+  window.removeEventListener('keydown', onTaskHotkey, true)
   if (clock) window.clearInterval(clock)
 })
 
@@ -1118,6 +1159,13 @@ watch(taskId, (value) => {
           :rows="3"
           :maxlength="2000"
         />
+        <p
+          v-if="ordinaryStatusTarget === 'postponed'"
+          class="text-xs text-slate-500"
+        >
+          Если поле оставить пустым, будет указана причина «Уточнение у клиента».
+          Enter — сохранить.
+        </p>
         <AppTextarea
           v-else-if="ordinaryStatusTarget === 'done'"
           v-model="ordinaryStatusWorkDone"

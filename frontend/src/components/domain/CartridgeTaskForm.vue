@@ -118,6 +118,7 @@ const totalPerTask = computed(() => {
     const productId = selectedProducts[group.id]
     if (!productId) return sum
     const product = products.value.find((item) => item.id === productId)
+    if (product?.product_type?.code === 'toner') return sum
     return sum + (product?.price ?? 0) * group.quantity
   }, 0)
   return serviceTotal + productTotal

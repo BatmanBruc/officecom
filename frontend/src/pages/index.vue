@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useRouter } from 'vue-router'
 
+import { homeRouteName } from '@/constants/roles'
 import { useAuthStore } from '@/stores/auth'
 
 definePage({
@@ -11,7 +12,9 @@ definePage({
 const auth = useAuthStore()
 const router = useRouter()
 
-void router.replace(auth.isAuthenticated ? { name: 'orders' } : { name: 'login' })
+void router.replace(
+  auth.isAuthenticated ? { name: homeRouteName(auth.role) } : { name: 'login' },
+)
 </script>
 
 <template>

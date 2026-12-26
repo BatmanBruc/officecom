@@ -80,6 +80,7 @@ interface SaleDraft {
   productId?: string
   equipmentId?: number
   quantity: number
+  isToner?: boolean
 }
 
 interface ManualEquipmentDraft {
@@ -238,7 +239,10 @@ const editingTask = computed(
 const cartTotal = computed(() =>
   cartItems.value.reduce((total, item) => total + item.quantity * item.unitPrice, 0) +
   taskItems.value.reduce((total, item) => total + item.total, 0) +
-  draftProducts.value.reduce((total, item) => total + item.quantity * item.price, 0),
+  draftProducts.value.reduce(
+    (total, item) => total + (item.isToner ? 0 : item.quantity * item.price),
+    0,
+  ),
 )
 const cartCurrency = computed(() => cartItems.value[0]?.service.currency ?? 'RUB')
 const productOptions = computed(() =>
@@ -395,8 +399,10 @@ async function loadDraft(orderId: string): Promise<void> {
           0,
         ) +
         task.products.reduce(
-          (sum, entry) =>
-            sum + (entry.total_price ?? (entry.unit_price ?? 0) * entry.quantity),
+          (sum, entry) => {
+            if (entry.product_type?.code === 'toner') return sum
+            return sum + (entry.total_price ?? (entry.unit_price ?? 0) * entry.quantity)
+          },
           0,
         )
       const payload: OrderTaskPayload = {
@@ -438,6 +444,7 @@ async function loadDraft(orderId: string): Promise<void> {
       ...(product.product_id ? { productId: product.product_id } : {}),
       ...(product.equipment_id ? { equipmentId: product.equipment_id } : {}),
       quantity: product.quantity,
+      isToner: product.product?.product_type?.code === 'toner',
     }))
     const taskBarcodes = new Set(
       (order.tasks ?? []).flatMap((task) =>
@@ -799,6 +806,7 @@ async function addProductToOrderDraft(code: string): Promise<void> {
       name: product.name,
       price: product.price,
       productId: product.id,
+      isToner: product.product_type?.code === 'toner',
     })
   } catch (caught) {
     showError(errorText(caught, 'Не удалось добавить товар в заказ'))
@@ -837,6 +845,7 @@ function addSelectedProduct(): void {
     price: product.price,
     productId: product.id,
     quantity: productQuantity.value,
+    isToner: product.product_type?.code === 'toner',
   })
   showProductModal.value = false
 }
@@ -892,6 +901,7 @@ function addDraftProduct(input: {
   productId?: string
   equipmentId?: number
   quantity?: number
+  isToner?: boolean
 }): void {
   if (input.equipmentId) {
     const sameEquipment = draftProducts.value.find((item) => item.equipmentId === input.equipmentId)
@@ -914,6 +924,7 @@ function addDraftProduct(input: {
       productId: input.productId,
       equipmentId: input.equipmentId,
       quantity,
+      isToner: input.isToner,
     })
   }
   message.success(`В заказ добавлено: ${input.name}`)
@@ -1571,11 +1582,17 @@ async function submit(): Promise<void> {
                   <div class="min-w-0">
                     <p class="truncate text-sm text-slate-900">{{ item.name }}</p>
                     <p class="text-xs text-slate-400">
-                      {{ item.quantity }} шт. · {{ formatPrice(item.price) }}
+                      {{ item.quantity }} шт.
+                      <template v-if="!item.isToner">
+                        · {{ formatPrice(item.price) }}
+                      </template>
                     </p>
                   </div>
                   <div class="flex shrink-0 items-center gap-2">
-                    <span class="text-sm font-semibold tabular-nums text-slate-900">
+                    <span
+                      v-if="!item.isToner"
+                      class="text-sm font-semibold tabular-nums text-slate-900"
+                    >
                       {{ formatPrice(item.quantity * item.price) }}
                     </span>
                     <a-button

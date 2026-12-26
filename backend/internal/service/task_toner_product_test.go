@@ -62,3 +62,24 @@ func TestAddTonerProductToTask(t *testing.T) {
 		t.Fatalf("duplicate toner added: %#v", task.Products)
 	}
 }
+
+func TestTaskValueExcludesTonerProducts(t *testing.T) {
+	task := &domain.Task{
+		Services: []domain.TaskServiceItem{
+			{TotalPrice: 500},
+		},
+		Products: []domain.TaskProductItem{
+			{
+				ProductType: &domain.EquipmentType{Code: "toner"},
+				TotalPrice:  1400,
+			},
+			{
+				ProductType: &domain.EquipmentType{Code: "roller"},
+				TotalPrice:  300,
+			},
+		},
+	}
+	if got, want := taskValue(task), 800.0; got != want {
+		t.Fatalf("taskValue() = %v, want %v", got, want)
+	}
+}

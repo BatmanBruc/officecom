@@ -456,7 +456,11 @@ func New(
 			)
 			protected.POST(
 				"/client-equipment",
-				middleware.RequireManager(),
+				middleware.RequireRole(
+					domain.RoleEngineer,
+					domain.RoleManager,
+					domain.RoleAdmin,
+				),
 				createClientEquipmentHandler,
 			)
 			protected.GET(
@@ -466,12 +470,20 @@ func New(
 			)
 			protected.PATCH(
 				"/client-equipment/:clientEquipmentID",
-				middleware.RequireManager(),
+				middleware.RequireRole(
+					domain.RoleEngineer,
+					domain.RoleManager,
+					domain.RoleAdmin,
+				),
 				updateClientEquipmentHandler,
 			)
 			protected.DELETE(
 				"/client-equipment/:clientEquipmentID",
-				middleware.RequireManager(),
+				middleware.RequireRole(
+					domain.RoleEngineer,
+					domain.RoleManager,
+					domain.RoleAdmin,
+				),
 				deleteClientEquipmentHandler,
 			)
 

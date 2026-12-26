@@ -957,7 +957,11 @@ function returnTargetName(item: OrderReturn): string {
 function taskValue(task: OrderTask): number {
   return (
     task.services.reduce((sum, service) => sum + (service.total_price ?? 0), 0) +
-    task.products.reduce((sum, product) => sum + (product.total_price ?? 0), 0)
+    task.products.reduce(
+      (sum, product) =>
+        sum + (product.product_type?.code === 'toner' ? 0 : (product.total_price ?? 0)),
+      0,
+    )
   )
 }
 

@@ -105,6 +105,7 @@ npx cap open android
 ```bash
 npm run dev         # Vite dev server
 npm run build       # typecheck + production build
+npm run build:web   # production build для nginx (base=/)
 npm run preview     # предпросмотр
 npm run typecheck   # только типы
 npm run cap:sync    # сборка + синхронизация Capacitor

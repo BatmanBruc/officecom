@@ -44,6 +44,7 @@ interface CatalogItem {
   model?: string
   fnTerm?: string
   productTypeId?: number | null
+  productTypeCode?: string
   price?: number
 }
 
@@ -194,6 +195,7 @@ function productItems(): CatalogItem[] {
     model: cashRegisterModelFromAttributes(item.attributes),
     fnTerm: fnTermFromAttributes(item.attributes),
     productTypeId: item.product_type_id,
+    productTypeCode: item.product_type?.code,
     price: item.price,
   }))
 }
@@ -760,8 +762,10 @@ function submitStep(): void {
     }))
   const productNames = chosenProducts.map(({ product }) => product.name)
   const total = chosenProducts.reduce(
-    (sum, { product, template }) =>
-      sum + (product.price ?? 0) * template.quantity,
+    (sum, { product, template }) => {
+      if (product.productTypeCode === 'toner') return sum
+      return sum + (product.price ?? 0) * template.quantity
+    },
     0,
   )
   const clientEquipmentIDs = [step2Selection.value]

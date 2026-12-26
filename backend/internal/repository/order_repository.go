@@ -469,6 +469,7 @@ func (r *orderRepository) orderWithDetails(db *gorm.DB) *gorm.DB {
 		Preload("Equipment.Type").
 		Preload("Products").
 		Preload("Products.Product").
+		Preload("Products.Product.ProductType").
 		Preload("Products.Equipment").
 		Preload("Returns", func(query *gorm.DB) *gorm.DB {
 			return query.Order("created_at DESC")

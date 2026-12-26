@@ -463,7 +463,8 @@ async function handleTaskAction(task: OrderTask, target: TaskStatus): Promise<vo
           0,
         ) +
         task.products.reduce(
-          (sum, product) => sum + (product.total_price ?? 0),
+          (sum, product) =>
+            sum + (product.product_type?.code === 'toner' ? 0 : (product.total_price ?? 0)),
           0,
         )
       : null

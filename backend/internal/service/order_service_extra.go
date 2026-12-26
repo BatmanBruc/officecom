@@ -301,6 +301,9 @@ func (s *OrderService) GetPublic(ctx context.Context, token string) (*PublicOrde
 			}
 		}
 		for _, product := range task.Products {
+			if isTonerTaskProduct(product) {
+				continue
+			}
 			taskTotal += product.TotalPrice
 		}
 		tasks = append(tasks, PublicOrderTask{

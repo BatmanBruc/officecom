@@ -16,6 +16,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { clientEquipmentApi } from '@/api/clientEquipment'
 import { equipmentApi } from '@/api/equipment'
 import { tasksApi } from '@/api/tasks'
+import EquipmentFormModal from '@/components/domain/EquipmentFormModal.vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppCard from '@/components/ui/AppCard.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
@@ -41,6 +42,9 @@ const equipment = ref<EquipmentItem | null>(null)
 const type = ref<EquipmentType | null>(null)
 const links = ref<ClientEquipment[]>([])
 const tasks = ref<OrderTask[]>([])
+const equipmentTypes = ref<EquipmentType[]>([])
+const showEdit = ref(false)
+const typesLoading = ref(false)
 const loading = ref(true)
 
 const fields = computed(() =>
@@ -98,8 +102,23 @@ function goBack(): void {
   void router.push({ name: 'equipment' })
 }
 
-function edit(): void {
-  void router.push({ name: 'equipment', query: { edit: String(id) } })
+async function edit(): Promise<void> {
+  try {
+    if (!equipmentTypes.value.length) {
+      typesLoading.value = true
+      equipmentTypes.value = await equipmentApi.listTypes()
+    }
+    showEdit.value = true
+  } catch (caught) {
+    message.error(apiErrorText(caught, 'Не удалось загрузить типы оборудования'))
+  } finally {
+    typesLoading.value = false
+  }
+}
+
+function onEquipmentSaved(): void {
+  showEdit.value = false
+  void load()
 }
 
 function printBarcode(): void {
@@ -124,7 +143,9 @@ onMounted(load)
           <template #icon><AppIcon name="arrow-left" class="size-4" /></template>
           К списку
         </AppButton>
-        <AppButton v-if="equipment" @click="edit">Редактировать</AppButton>
+        <AppButton v-if="equipment" :loading="typesLoading" @click="edit">
+          Редактировать
+        </AppButton>
       </template>
     </PageHeader>
 
@@ -232,5 +253,13 @@ onMounted(load)
         </AppCard>
       </div>
     </div>
+
+    <EquipmentFormModal
+      v-if="showEdit && equipment"
+      :equipment="equipment"
+      :types="equipmentTypes"
+      @close="showEdit = false"
+      @saved="onEquipmentSaved"
+    />
   </div>
 </template>

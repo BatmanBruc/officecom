@@ -181,6 +181,7 @@ const productRows = computed<SketchProductRow[]>(() => {
     unitPrice: product.unit_price,
     totalPrice: product.total_price,
     source: 'order',
+    hidePrice: product.product?.product_type?.code === 'toner',
   }))
   for (const task of tasks.value) {
     for (const product of task.products ?? []) {

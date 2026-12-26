@@ -17,11 +17,11 @@ router.beforeEach((to) => {
   }
 
   if (to.meta.guestOnly && auth.isAuthenticated) {
-    return { name: 'orders' }
+    return auth.role === 'engineer' ? { name: 'tasks' } : { name: 'orders' }
   }
 
   if (to.meta.roles?.length && (!auth.role || !to.meta.roles.includes(auth.role))) {
-    return { name: 'orders' }
+    return auth.role === 'engineer' ? { name: 'tasks' } : { name: 'orders' }
   }
 
   return true
