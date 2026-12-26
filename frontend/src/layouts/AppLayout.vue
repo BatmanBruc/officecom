@@ -18,7 +18,7 @@ interface NavItem {
 const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
-const showSidebar = computed(() => auth.role !== 'engineer')
+const showSidebar = computed(() => auth.role !== null)
 
 // TODO: временно отключены мобильная шапка и нижняя навигация.
 // Вернуть: showMobileNavigation = true и вернуть отступы main в мобильной версии.
@@ -38,12 +38,9 @@ const navItems = computed<NavItem[]>(() => {
       ]
     case 'engineer':
       return [
-        { label: 'Задачи', to: '/tasks', icon: 'orders' },
-        { label: 'Общие задачи', to: '/tasks?type=ordinary', icon: 'orders' },
         { label: 'Заказы', to: '/orders', icon: 'orders' },
+        { label: 'Задачи', to: '/tasks', icon: 'orders' },
         { label: 'Оборудование', to: '/equipment', icon: 'catalog' },
-        { label: 'Склад', to: '/warehouse', icon: 'catalog' },
-        { label: 'Товары', to: '/products', icon: 'catalog' },
       ]
     case 'admin':
       return [
