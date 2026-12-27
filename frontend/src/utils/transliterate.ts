@@ -51,6 +51,10 @@ export function transliterateToCode(value: string): string {
   return transliterateBase(value)
 }
 
+export function transliterateToSlug(value: string): string {
+  return transliterateBase(value).replace(/_/g, '-')
+}
+
 export function transliterateToFieldKey(value: string): string {
   let result = transliterateBase(value)
   if (!result) return ''

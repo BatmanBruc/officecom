@@ -21,6 +21,7 @@ import PageHeader from '@/components/ui/PageHeader.vue'
 import type { Service } from '@/types'
 import { errorText, showErrors } from '@/utils/errors'
 import { formatPrice } from '@/utils/format'
+import { transliterateToSlug } from '@/utils/transliterate'
 
 interface ServiceForm {
   slug: string
@@ -39,6 +40,7 @@ const showForm = ref(false)
 const editing = ref<Service | null>(null)
 
 const form = reactive<ServiceForm>(blankForm())
+let lastGeneratedSlug = ''
 
 function blankForm(): ServiceForm {
   return {
@@ -78,6 +80,7 @@ watch(search, () => {
 
 function openCreate(): void {
   editing.value = null
+  lastGeneratedSlug = ''
   Object.assign(form, blankForm())
   showForm.value = true
 }
@@ -94,6 +97,18 @@ function openEdit(service: Service): void {
   })
   showForm.value = true
 }
+
+watch(
+  () => form.name,
+  (name) => {
+    if (!showForm.value || editing.value) return
+    const generated = transliterateToSlug(name).slice(0, 80).replace(/-+$/, '')
+    if (!form.slug || form.slug === lastGeneratedSlug) {
+      form.slug = generated
+    }
+    lastGeneratedSlug = generated
+  },
+)
 
 async function submit(): Promise<void> {
   const basePrice = form.without_price ? 0 : Number(form.base_price.replace(',', '.'))
