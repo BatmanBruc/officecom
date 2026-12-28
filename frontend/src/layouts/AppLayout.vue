@@ -20,9 +20,7 @@ const route = useRoute()
 const router = useRouter()
 const showSidebar = computed(() => auth.role !== null)
 
-// TODO: временно отключены мобильная шапка и нижняя навигация.
-// Вернуть: showMobileNavigation = true и вернуть отступы main в мобильной версии.
-const showMobileNavigation = false
+const showMobileNavigation = true
 
 const navItems = computed<NavItem[]>(() => {
   switch (auth.role) {
@@ -158,7 +156,7 @@ function goBack(): void {
       </div>
     </aside>
 
-    <!-- TODO: временно скрыта мобильная шапка -->
+    <!-- Мобильная шапка -->
     <header
       v-if="showMobileNavigation"
       class="sticky top-0 z-20 flex h-16 items-center justify-between border-b border-slate-200 bg-white/90 px-4 backdrop-blur lg:hidden"
@@ -175,9 +173,9 @@ function goBack(): void {
       </div>
     </header>
 
-    <div class="pt-4" :class="showSidebar ? 'lg:pl-64' : ''">
+    <div :class="showSidebar ? 'lg:pl-64' : ''">
       <main
-        class="mx-auto w-full max-w-6xl px-4 pb-[calc(2rem+env(safe-area-inset-bottom))] pt-0 sm:px-6 lg:px-8 lg:pb-12 lg:pt-10"
+        class="mx-auto w-full max-w-6xl px-4 pb-safe-nav pt-6 sm:px-6 lg:px-8 lg:pb-12 lg:pt-10"
       >
         <div class="mb-3">
           <AppButton size="sm" variant="ghost" @click="goBack">
@@ -189,25 +187,22 @@ function goBack(): void {
       </main>
     </div>
 
-    <!-- TODO: временно скрыта нижняя мобильная навигация -->
+    <!-- Нижняя мобильная навигация -->
     <nav
       v-if="showMobileNavigation"
       class="safe-bottom fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur lg:hidden"
       aria-label="Нижняя навигация"
     >
-      <div
-        class="grid"
-        :style="{ gridTemplateColumns: `repeat(${mobileItems.length}, minmax(0, 1fr))` }"
-      >
+      <div class="no-scrollbar flex overflow-x-auto">
         <RouterLink
           v-for="item in mobileItems"
           :key="item.to"
           :to="item.to"
-          class="flex flex-col items-center gap-1 py-2.5 text-xs font-medium transition"
+          class="flex min-w-[4.5rem] flex-1 flex-col items-center gap-1 px-2 py-2.5 text-[11px] font-medium leading-tight transition"
           :class="isActive(item) ? 'text-brand-600' : 'text-slate-500'"
         >
-          <AppIcon :name="item.icon" class="size-5" />
-          {{ item.label }}
+          <AppIcon :name="item.icon" class="size-5 shrink-0" />
+          <span class="line-clamp-2 text-center">{{ item.label }}</span>
         </RouterLink>
       </div>
     </nav>

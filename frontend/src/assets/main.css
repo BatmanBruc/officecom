@@ -46,6 +46,15 @@
     padding-bottom: calc(4.75rem + env(safe-area-inset-bottom));
   }
 
+  .no-scrollbar {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+
   .shadow-card {
     box-shadow: var(--shadow-card);
   }
