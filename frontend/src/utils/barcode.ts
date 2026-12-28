@@ -34,6 +34,35 @@ export function qrCodeSvg(code: string): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" width="${size * 4}" height="${size * 4}" shape-rendering="crispEdges"><rect width="${size}" height="${size}" fill="#fff"/><path d="${parts.join('')}" fill="#000"/></svg>`
 }
 
+export function qrCodePngDataUrl(code: string, targetSize = 1024): string {
+  const qr = qrcode(0, 'M')
+  qr.addData(code)
+  qr.make()
+
+  const margin = 2
+  const count = qr.getModuleCount()
+  const modules = count + margin * 2
+  const scale = Math.max(1, Math.floor(targetSize / modules))
+  const size = modules * scale
+  const canvas = document.createElement('canvas')
+  canvas.width = size
+  canvas.height = size
+  const context = canvas.getContext('2d')
+  if (!context) return ''
+
+  context.fillStyle = '#fff'
+  context.fillRect(0, 0, size, size)
+  context.fillStyle = '#000'
+  for (let row = 0; row < count; row += 1) {
+    for (let col = 0; col < count; col += 1) {
+      if (qr.isDark(row, col)) {
+        context.fillRect((col + margin) * scale, (row + margin) * scale, scale, scale)
+      }
+    }
+  }
+  return canvas.toDataURL('image/png')
+}
+
 function escapeHtml(value: string): string {
   return value.replace(
     /[&<>"']/g,
@@ -62,13 +91,13 @@ function printQrWindow(data: string, caption = ''): boolean {
   @page { size: 58mm ${hasCaption ? '48mm' : '40mm'}; margin: 2mm; }
   body { margin: 0; font-family: sans-serif; display: flex; align-items: center; justify-content: center; }
   .label { text-align: center; }
-  .label svg { width: ${hasCaption ? '32mm' : '36mm'}; height: ${hasCaption ? '32mm' : '36mm'}; }
+  .label img { width: ${hasCaption ? '32mm' : '36mm'}; height: ${hasCaption ? '32mm' : '36mm'}; image-rendering: pixelated; }
   .caption { margin-top: 1.5mm; font-size: 11px; font-weight: 700; white-space: nowrap; }
 </style>
 </head>
 <body>
   <div class="label">
-    ${qrCodeSvg(data)}
+    <img src="${qrCodePngDataUrl(data)}" alt="QR-код ${escapeHtml(data)}">
     ${hasCaption ? `<div class="caption">${escapeHtml(text)}</div>` : ''}
   </div>
   <script>window.onload = () => { window.print(); }<\/script>

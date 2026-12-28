@@ -50,7 +50,7 @@ import type {
 } from '@/types'
 import { errorText, showErrors } from '@/utils/errors'
 import { isPhoneComplete } from '@/utils/phone'
-import { printQrLabel, qrCodeSvg } from '@/utils/barcode'
+import { printQrLabel, qrCodePngDataUrl } from '@/utils/barcode'
 import { formatPersonName, formatPrice, shortId } from '@/utils/format'
 
 interface CartItem {
@@ -138,8 +138,8 @@ const manualEquipmentForm = reactive({
   serialNumber: '',
   comment: '',
 })
-const ticketQrSvg = computed(() =>
-  ticketOrderNumber.value ? qrCodeSvg(ticketOrderNumber.value) : '',
+const ticketQrPng = computed(() =>
+  ticketOrderNumber.value ? qrCodePngDataUrl(ticketOrderNumber.value) : '',
 )
 const manualEquipmentTypeOptions = computed(() =>
   equipmentTypes.value.map((type) => ({ value: String(type.id), label: type.name })),
@@ -1300,9 +1300,11 @@ async function submit(): Promise<void> {
       class="flex flex-wrap items-center gap-4 rounded-2xl border border-slate-200 bg-white p-5"
     >
       <div
-        class="w-28 shrink-0 [&_svg]:block [&_svg]:h-full [&_svg]:w-full"
-        v-html="ticketQrSvg"
-      ></div>
+        v-if="ticketQrPng"
+        class="w-28 shrink-0"
+      >
+        <img :src="ticketQrPng" alt="QR-код заказа" class="block h-auto w-full" />
+      </div>
       <div class="min-w-0 flex-1">
         <p class="text-xs uppercase tracking-wide text-slate-400">Номер заказа</p>
         <p class="mt-0.5 font-mono text-2xl font-semibold text-slate-900">

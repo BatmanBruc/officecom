@@ -64,7 +64,7 @@ import type {
 } from '@/types'
 import { errorText, showErrors } from '@/utils/errors'
 import { isPhoneComplete } from '@/utils/phone'
-import { printBarcodeLabel, printQrLabel, qrCodeSvg } from '@/utils/barcode'
+import { printBarcodeLabel, printQrLabel, qrCodePngDataUrl } from '@/utils/barcode'
 import { formatDate, formatDateTime, formatPersonName, formatPrice, shortId } from '@/utils/format'
 
 const props = defineProps<{ id: string }>()
@@ -239,8 +239,8 @@ const canManage = computed(() => auth.role === 'manager' || auth.role === 'admin
 const isAdmin = computed(() => auth.role === 'admin')
 const isClient = computed(() => auth.role === 'client')
 const isEngineer = computed(() => auth.role === 'engineer')
-const orderQrSvg = computed(() =>
-  order.value?.number ? qrCodeSvg(order.value.number) : '',
+const orderQrPng = computed(() =>
+  order.value?.number ? qrCodePngDataUrl(order.value.number) : '',
 )
 const canDeleteOrder = computed(() => {
   if (!isAdmin.value || !order.value) return false
@@ -1595,9 +1595,11 @@ async function saveItems(): Promise<void> {
         class="flex flex-wrap items-center gap-4 rounded-2xl border border-slate-200 bg-white p-5"
       >
         <div
-          class="w-28 shrink-0 [&_svg]:block [&_svg]:h-full [&_svg]:w-full"
-          v-html="orderQrSvg"
-        ></div>
+          v-if="orderQrPng"
+          class="w-28 shrink-0"
+        >
+          <img :src="orderQrPng" alt="QR-код заказа" class="block h-auto w-full" />
+        </div>
         <div class="min-w-0 flex-1">
           <p class="text-xs uppercase tracking-wide text-slate-400">Номер заказа</p>
           <p class="mt-0.5 font-mono text-2xl font-semibold text-slate-900">

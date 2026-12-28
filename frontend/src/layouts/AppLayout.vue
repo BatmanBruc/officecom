@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import AppBrand from '@/components/ui/AppBrand.vue'
@@ -19,6 +19,8 @@ const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
 const showSidebar = computed(() => auth.role !== null)
+const contentRef = ref<HTMLElement | null>(null)
+const mobileNavRef = ref<HTMLElement | null>(null)
 
 const showMobileNavigation = true
 
@@ -94,10 +96,37 @@ async function onLogout(): Promise<void> {
 function goBack(): void {
   window.history.back()
 }
+
+function scrollActiveMobileItem(): void {
+  const container = mobileNavRef.value
+  const active = container?.querySelector<HTMLElement>('[data-active="true"]')
+  if (!container || !active) return
+  const containerRect = container.getBoundingClientRect()
+  const activeRect = active.getBoundingClientRect()
+  const target =
+    container.scrollLeft +
+    activeRect.left -
+    containerRect.left -
+    (container.clientWidth - activeRect.width) / 2
+  container.scrollTo({ left: Math.max(0, target), behavior: 'smooth' })
+}
+
+watch(
+  () => route.fullPath,
+  async () => {
+    contentRef.value?.scrollTo({ top: 0 })
+    await nextTick()
+    scrollActiveMobileItem()
+  },
+)
+
+onMounted(() => {
+  void nextTick().then(scrollActiveMobileItem)
+})
 </script>
 
 <template>
-  <div class="min-h-dvh bg-slate-50">
+  <div class="flex h-dvh flex-col overflow-hidden bg-slate-50 lg:block lg:h-auto lg:min-h-dvh lg:overflow-visible">
     <!-- Десктопная навигация -->
     <aside
       v-if="showSidebar"
@@ -115,7 +144,7 @@ function goBack(): void {
           class="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition"
           :class="
             isActive(item)
-              ? 'bg-brand-50 text-brand-700'
+              ? 'bg-brand-600 text-white'
               : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
           "
         >
@@ -156,26 +185,13 @@ function goBack(): void {
       </div>
     </aside>
 
-    <!-- Мобильная шапка -->
-    <header
-      v-if="showMobileNavigation"
-      class="sticky top-0 z-20 flex h-16 items-center justify-between border-b border-slate-200 bg-white/90 px-4 backdrop-blur lg:hidden"
+    <div
+      ref="contentRef"
+      class="min-h-0 flex-1 overflow-y-auto overscroll-y-contain lg:overflow-visible"
+      :class="showSidebar ? 'lg:pl-64' : ''"
     >
-      <AppBrand />
-      <div class="flex items-center gap-2">
-        <RouterLink
-          to="/profile"
-          class="flex size-9 items-center justify-center rounded-full bg-brand-100 text-xs font-semibold text-brand-700"
-          :aria-label="`Профиль: ${auth.displayName}`"
-        >
-          {{ auth.initials }}
-        </RouterLink>
-      </div>
-    </header>
-
-    <div :class="showSidebar ? 'lg:pl-64' : ''">
       <main
-        class="mx-auto w-full max-w-6xl px-4 pb-safe-nav pt-6 sm:px-6 lg:px-8 lg:pb-12 lg:pt-10"
+        class="mx-auto w-full max-w-6xl px-4 pb-6 pt-3 sm:px-6 lg:px-8 lg:pb-12 lg:pt-10"
       >
         <div class="mb-3">
           <AppButton size="sm" variant="ghost" @click="goBack">
@@ -190,16 +206,25 @@ function goBack(): void {
     <!-- Нижняя мобильная навигация -->
     <nav
       v-if="showMobileNavigation"
-      class="safe-bottom fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur lg:hidden"
+      class="safe-bottom z-30 shrink-0 overflow-hidden border-t border-slate-200 bg-white/95 backdrop-blur lg:hidden"
       aria-label="Нижняя навигация"
     >
-      <div class="no-scrollbar flex overflow-x-auto">
+      <div
+        ref="mobileNavRef"
+        class="no-scrollbar flex touch-pan-x overflow-x-auto overflow-y-hidden"
+      >
         <RouterLink
           v-for="item in mobileItems"
           :key="item.to"
           :to="item.to"
-          class="flex min-w-[4.5rem] flex-1 flex-col items-center gap-1 px-2 py-2.5 text-[11px] font-medium leading-tight transition"
-          :class="isActive(item) ? 'text-brand-600' : 'text-slate-500'"
+          class="flex min-w-[4.5rem] flex-1 flex-col items-center gap-1 rounded-xl px-2 py-2.5 text-[11px] font-medium leading-tight transition"
+          :class="
+            isActive(item)
+              ? 'bg-brand-600 font-semibold text-white'
+              : 'text-slate-500 hover:bg-slate-50 hover:text-slate-900'
+          "
+          :data-active="isActive(item) ? 'true' : undefined"
+          :aria-current="isActive(item) ? 'page' : undefined"
         >
           <AppIcon :name="item.icon" class="size-5 shrink-0" />
           <span class="line-clamp-2 text-center">{{ item.label }}</span>
