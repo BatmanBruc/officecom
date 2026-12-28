@@ -79,6 +79,9 @@ const visibleFields = computed(() =>
 const fieldValues = ref<Record<string, unknown>>(
   initTaskFieldValues(props.taskType.fields, props.initialTask?.attributes),
 )
+const automaticServiceItems = computed(() =>
+  props.taskType.services.filter((item) => !item.group_id),
+)
 if (fields.value.some((field) => field.field_key === 'ffd')) {
   fieldValues.value = { ...fieldValues.value, ffd: '1.2' }
 }
@@ -768,6 +771,11 @@ function submitStep(): void {
     },
     0,
   )
+  const serviceTotal = automaticServiceItems.value.reduce(
+    (sum, item) => sum + (item.service?.base_price ?? 0) * item.quantity,
+    0,
+  )
+  const totalWithServices = total + serviceTotal
   const clientEquipmentIDs = [step2Selection.value]
     .filter((selection) => selection?.kind === 'client_equipment' && selection.id)
     .map((selection) => Number(selection?.id))
@@ -789,14 +797,16 @@ function submitStep(): void {
       {
         payload,
         label: props.taskType.name,
-        total,
+        total: totalWithServices,
         equipmentName,
         equipmentId: clientEquipmentID,
-        serviceNames: [],
+        serviceNames: automaticServiceItems.value.map(
+          (item) => item.service?.name ?? 'Услуга',
+        ),
         productNames,
       },
     ],
-    total,
+    total: totalWithServices,
   })
 }
 

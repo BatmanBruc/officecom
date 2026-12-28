@@ -12,6 +12,7 @@ definePage({
 import { onMounted, reactive, ref } from 'vue'
 import { message } from 'antdv-next'
 
+import { servicesApi } from '@/api/services'
 import { taskTypesApi } from '@/api/taskTypes'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppCard from '@/components/ui/AppCard.vue'
@@ -22,8 +23,14 @@ import AppInput from '@/components/ui/AppInput.vue'
 import AppModal from '@/components/ui/AppModal.vue'
 import AppSelect from '@/components/ui/AppSelect.vue'
 import AppTextarea from '@/components/ui/AppTextarea.vue'
+import EntitySelect from '@/components/ui/EntitySelect.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
-import type { TaskFieldDataType, TaskType, TaskTypeField } from '@/types'
+import type {
+  TaskFieldDataType,
+  TaskType,
+  TaskTypeField,
+  TaskTypeService,
+} from '@/types'
 import { apiErrorText, showApiError, showErrors } from '@/utils/errors'
 
 interface FieldDraft {
@@ -71,6 +78,14 @@ const optionTarget = ref<{ type: TaskType; field: TaskTypeField } | null>(null)
 const optionForm = reactive({ label: '' })
 const showOption = ref(false)
 const optionSaving = ref(false)
+
+const serviceTarget = ref<TaskType | null>(null)
+const showService = ref(false)
+const serviceForm = reactive({ serviceId: '' })
+const serviceSaving = ref(false)
+const serviceOptions = ref<{ value: string; label: string }[]>([])
+const serviceSearchLoading = ref(false)
+let serviceSearchTimer: number | undefined
 
 const fieldTypeLabels = new Map(dataTypeOptions.map((item) => [item.value, item.label]))
 const translit: Record<string, string> = {
@@ -138,6 +153,28 @@ async function load(): Promise<void> {
     showApiError(caught, 'Не удалось загрузить типы задач')
   } finally {
     loading.value = false
+  }
+}
+
+async function searchServices(query = ''): Promise<void> {
+  if (!serviceTarget.value) {
+    serviceOptions.value = []
+    return
+  }
+  serviceSearchLoading.value = true
+  try {
+    const list = await servicesApi.list({
+      search: query.trim() || undefined,
+      limit: 20,
+    })
+    const used = new Set(serviceTarget.value.services.map((item) => item.service_id))
+    serviceOptions.value = list
+      .filter((service) => service.is_active && !used.has(service.id))
+      .map((service) => ({ value: service.id, label: service.name }))
+  } catch {
+    serviceOptions.value = []
+  } finally {
+    serviceSearchLoading.value = false
   }
 }
 
@@ -346,6 +383,57 @@ function optionsSummary(field: TaskTypeField): string {
     .map((option) => option.label)
     .join(', ')
 }
+
+function automaticServices(type: TaskType): TaskTypeService[] {
+  return [...type.services]
+    .filter((item) => !item.group_id)
+    .sort((left, right) => left.sort_order - right.sort_order)
+}
+
+function openAddService(type: TaskType): void {
+  serviceTarget.value = type
+  serviceForm.serviceId = ''
+  showService.value = true
+  serviceOptions.value = []
+  void searchServices()
+}
+
+function onSearchServices(query: string): void {
+  window.clearTimeout(serviceSearchTimer)
+  serviceSearchTimer = window.setTimeout(() => {
+    void searchServices(query)
+  }, 300)
+}
+
+async function saveService(): Promise<void> {
+  const type = serviceTarget.value
+  if (!type) return
+  if (!serviceForm.serviceId) {
+    message.error('Выберите услугу')
+    return
+  }
+  serviceSaving.value = true
+  try {
+    await taskTypesApi.attachService(type.id, serviceForm.serviceId)
+    showService.value = false
+    await load()
+  } catch (caught) {
+    message.error(apiErrorText(caught, 'Не удалось прикрепить услугу'))
+  } finally {
+    serviceSaving.value = false
+  }
+}
+
+async function removeService(type: TaskType, item: TaskTypeService): Promise<void> {
+  const name = item.service?.name ?? 'Услуга'
+  if (!window.confirm(`Убрать услугу «${name}» из типа задачи?`)) return
+  try {
+    await taskTypesApi.detachService(type.id, item.id)
+    await load()
+  } catch (caught) {
+    message.error(apiErrorText(caught, 'Не удалось убрать услугу'))
+  }
+}
 </script>
 
 <template>
@@ -433,6 +521,40 @@ function optionsSummary(field: TaskTypeField): string {
                       </AppButton>
                     </div>
                   </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="mt-4 border-t border-slate-100 pt-4">
+              <div class="flex items-center justify-between gap-2">
+                <p class="text-xs font-medium uppercase tracking-wide text-slate-400">
+                  Услуги в заказе
+                </p>
+                <AppButton size="sm" variant="secondary" @click="openAddService(type)">
+                  <template #icon><AppIcon name="plus" class="size-4" /></template>
+                  Услуга
+                </AppButton>
+              </div>
+              <div v-if="automaticServices(type).length === 0" class="mt-2 text-sm text-slate-500">
+                Услуги не прикреплены.
+              </div>
+              <div v-else class="mt-2 space-y-2">
+                <div
+                  v-for="item in automaticServices(type)"
+                  :key="item.id"
+                  class="flex items-center justify-between gap-3 rounded-xl border border-slate-200 px-3 py-2.5"
+                >
+                  <p class="truncate text-sm font-medium text-slate-900">
+                    {{ item.service?.name ?? 'Услуга' }}
+                  </p>
+                  <a-button
+                    type="text"
+                    danger
+                    size="small"
+                    @click="removeService(type, item)"
+                  >
+                    Убрать
+                  </a-button>
                 </div>
               </div>
             </div>
@@ -557,6 +679,32 @@ function optionsSummary(field: TaskTypeField): string {
       <template #footer>
         <AppButton variant="secondary" @click="showOption = false">Отмена</AppButton>
         <AppButton :loading="optionSaving" @click="saveOption">Сохранить</AppButton>
+      </template>
+    </AppModal>
+
+    <AppModal
+      v-if="showService && serviceTarget"
+      title="Услуга в заказе"
+      @close="showService = false"
+    >
+      <div class="space-y-4">
+        <EntitySelect
+          v-model="serviceForm.serviceId"
+          label="Услуга"
+          :options="serviceOptions"
+          :loading="serviceSearchLoading"
+          :createable="false"
+          remote
+          allow-clear
+          placeholder="Начните вводить название услуги"
+          :list-height="200"
+          required
+          @search="onSearchServices"
+        />
+      </div>
+      <template #footer>
+        <AppButton variant="secondary" @click="showService = false">Отмена</AppButton>
+        <AppButton :loading="serviceSaving" @click="saveService">Прикрепить</AppButton>
       </template>
     </AppModal>
   </div>

@@ -166,6 +166,84 @@ func (s *TaskTypeManagement) UpdateMeta(
 	return s.types.FindByID(ctx, id)
 }
 
+// AttachService прикрепляет услугу к типу задачи. Услуга без группы
+// включается в каждую задачу этого типа и добавляется в заказ.
+func (s *TaskTypeManagement) AttachService(
+	ctx context.Context,
+	role domain.Role,
+	taskTypeID, serviceID uuid.UUID,
+) (*domain.TaskTypeService, error) {
+	if role != domain.RoleManager && role != domain.RoleAdmin {
+		return nil, fmt.Errorf("%w: изменять услуги типа задачи может менеджер или администратор", ErrForbidden)
+	}
+	taskType, err := s.types.FindByID(ctx, taskTypeID)
+	if err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	service, err := s.services.FindByID(ctx, serviceID)
+	if err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	if !service.IsActive {
+		return nil, invalid("услуга %q недоступна", service.Name)
+	}
+	for _, existing := range taskType.Services {
+		if existing.ServiceID == serviceID {
+			return nil, invalid("услуга %q уже привязана к типу задачи", service.Name)
+		}
+	}
+	maxSort := -10
+	for _, existing := range taskType.Services {
+		if existing.SortOrder > maxSort {
+			maxSort = existing.SortOrder
+		}
+	}
+	item := &domain.TaskTypeService{
+		ID:         uuid.New(),
+		TaskTypeID: taskTypeID,
+		ServiceID:  serviceID,
+		Quantity:   1,
+		SortOrder:  maxSort + 10,
+	}
+	if err := s.types.CreateService(ctx, item); err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	item.Service = service
+	return item, nil
+}
+
+// DetachService убирает автоматически добавляемую услугу из типа задачи.
+func (s *TaskTypeManagement) DetachService(
+	ctx context.Context,
+	role domain.Role,
+	taskTypeID, taskTypeServiceID uuid.UUID,
+) error {
+	if role != domain.RoleManager && role != domain.RoleAdmin {
+		return fmt.Errorf("%w: изменять услуги типа задачи может менеджер или администратор", ErrForbidden)
+	}
+	taskType, err := s.types.FindByID(ctx, taskTypeID)
+	if err != nil {
+		return mapRepositoryError(err)
+	}
+	var target *domain.TaskTypeService
+	for index := range taskType.Services {
+		if taskType.Services[index].ID == taskTypeServiceID {
+			target = &taskType.Services[index]
+			break
+		}
+	}
+	if target == nil {
+		return ErrNotFound
+	}
+	if target.GroupID != nil {
+		return invalid("можно убрать только услугу, добавляемую в заказ автоматически")
+	}
+	if err := s.types.DeleteService(ctx, taskTypeServiceID); err != nil {
+		return mapRepositoryError(err)
+	}
+	return nil
+}
+
 // CreateField добавляет кастомное поле в тип задачи.
 func (s *TaskTypeManagement) CreateField(
 	ctx context.Context,

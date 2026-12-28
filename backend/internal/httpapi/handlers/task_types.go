@@ -25,6 +25,8 @@ type TaskTypeManagementService interface {
 	CreateField(ctx context.Context, role domain.Role, taskTypeID uuid.UUID, input service.CreateTaskTypeFieldInput) (*domain.TaskTypeField, error)
 	SetFieldActive(ctx context.Context, role domain.Role, taskTypeID, fieldID uuid.UUID, active bool) error
 	CreateFieldOption(ctx context.Context, role domain.Role, taskTypeID, fieldID uuid.UUID, input service.CreateTaskTypeFieldOptionInput) (*domain.TaskTypeFieldOption, error)
+	AttachService(ctx context.Context, role domain.Role, taskTypeID, serviceID uuid.UUID) (*domain.TaskTypeService, error)
+	DetachService(ctx context.Context, role domain.Role, taskTypeID, taskTypeServiceID uuid.UUID) error
 }
 
 // TaskTypeHandler — HTTP-обработчики типов задач.
@@ -280,4 +282,65 @@ func (h *TaskTypeHandler) CreateFieldOption(c *gin.Context) {
 		return
 	}
 	response.JSON(c, http.StatusCreated, option)
+}
+
+type attachTaskTypeServiceRequest struct {
+	ServiceID uuid.UUID `json:"service_id"`
+}
+
+// AttachService — POST /task-types/:taskTypeID/services.
+func (h *TaskTypeHandler) AttachService(c *gin.Context) {
+	claims, ok := middleware.CurrentClaims(c)
+	if !ok {
+		response.Error(c, http.StatusUnauthorized, "unauthorized", "Требуется авторизация")
+		return
+	}
+	taskTypeID, err := uuid.Parse(c.Param("taskTypeID"))
+	if err != nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "taskTypeID должен быть UUID")
+		return
+	}
+	var request attachTaskTypeServiceRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "Некорректный JSON запроса")
+		return
+	}
+	if request.ServiceID == uuid.Nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "service_id обязателен")
+		return
+	}
+	item, err := h.types.AttachService(
+		c.Request.Context(), claims.Role, taskTypeID, request.ServiceID,
+	)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	response.JSON(c, http.StatusCreated, item)
+}
+
+// DetachService — DELETE /task-types/:taskTypeID/services/:taskTypeServiceID.
+func (h *TaskTypeHandler) DetachService(c *gin.Context) {
+	claims, ok := middleware.CurrentClaims(c)
+	if !ok {
+		response.Error(c, http.StatusUnauthorized, "unauthorized", "Требуется авторизация")
+		return
+	}
+	taskTypeID, err := uuid.Parse(c.Param("taskTypeID"))
+	if err != nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "taskTypeID должен быть UUID")
+		return
+	}
+	taskTypeServiceID, err := uuid.Parse(c.Param("taskTypeServiceID"))
+	if err != nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "taskTypeServiceID должен быть UUID")
+		return
+	}
+	if err := h.types.DetachService(
+		c.Request.Context(), claims.Role, taskTypeID, taskTypeServiceID,
+	); err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
 }

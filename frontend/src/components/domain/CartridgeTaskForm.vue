@@ -101,12 +101,20 @@ const selectedEquipment = computed(() =>
     .filter((item): item is ClientEquipment => Boolean(item)),
 )
 
-const selectedServiceItems = computed(() => {
+const groupServiceItems = computed(() => {
   if (!taskType.value) return []
   return taskType.value.services.filter((item) =>
+    Boolean(item.group_id) &&
     (selectedServices[item.group_id ?? ''] ?? []).includes(item.id),
   )
 })
+const automaticServiceItems = computed(() =>
+  (taskType.value?.services ?? []).filter((item) => !item.group_id),
+)
+const selectedServiceItems = computed(() => [
+  ...automaticServiceItems.value,
+  ...groupServiceItems.value,
+])
 
 const totalPerTask = computed(() => {
   const serviceTotal = selectedServiceItems.value.reduce(
@@ -402,7 +410,7 @@ function save(): void {
     showErrors(errors)
     return
   }
-  const serviceSelections = selectedServiceItems.value.map((item) => ({
+  const serviceSelections = groupServiceItems.value.map((item) => ({
     task_type_service_id: item.id,
     service_id: item.service_id,
   }))
@@ -537,6 +545,18 @@ function save(): void {
           :placeholder="group.min_select === 0 ? 'Не выбрано' : undefined"
           @update:value="(value: string | undefined) => setSingleService(group.id, value)"
         />
+      </a-form-item>
+
+      <a-form-item v-if="automaticServiceItems.length" label="Услуги в заказе">
+        <div class="flex flex-wrap gap-2">
+          <a-tag
+            v-for="item in automaticServiceItems"
+            :key="item.id"
+            color="blue"
+          >
+            {{ item.service?.name ?? 'Услуга' }}
+          </a-tag>
+        </div>
       </a-form-item>
 
       <AppSelect

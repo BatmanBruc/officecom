@@ -285,6 +285,8 @@ func New(
 	createTaskTypeFieldHandler := gin.HandlerFunc(handlers.NotImplemented)
 	setTaskTypeFieldActiveHandler := gin.HandlerFunc(handlers.NotImplemented)
 	createTaskTypeFieldOptionHandler := gin.HandlerFunc(handlers.NotImplemented)
+	attachTaskTypeServiceHandler := gin.HandlerFunc(handlers.NotImplemented)
+	detachTaskTypeServiceHandler := gin.HandlerFunc(handlers.NotImplemented)
 	if deps.TaskTypes != nil {
 		taskTypeHandler := handlers.NewTaskTypeHandler(deps.TaskTypes)
 		listTaskTypesHandler = taskTypeHandler.List
@@ -295,6 +297,8 @@ func New(
 		createTaskTypeFieldHandler = taskTypeHandler.CreateField
 		setTaskTypeFieldActiveHandler = taskTypeHandler.SetFieldActive
 		createTaskTypeFieldOptionHandler = taskTypeHandler.CreateFieldOption
+		attachTaskTypeServiceHandler = taskTypeHandler.AttachService
+		detachTaskTypeServiceHandler = taskTypeHandler.DetachService
 	}
 	registerHandler := gin.HandlerFunc(handlers.NotImplemented)
 	loginHandler := gin.HandlerFunc(handlers.NotImplemented)
@@ -638,6 +642,16 @@ func New(
 				"/task-types/:taskTypeID/fields/:fieldID/options",
 				middleware.RequireManager(),
 				createTaskTypeFieldOptionHandler,
+			)
+			protected.POST(
+				"/task-types/:taskTypeID/services",
+				middleware.RequireManager(),
+				attachTaskTypeServiceHandler,
+			)
+			protected.DELETE(
+				"/task-types/:taskTypeID/services/:taskTypeServiceID",
+				middleware.RequireManager(),
+				detachTaskTypeServiceHandler,
 			)
 			protected.GET("/notifications", handlers.ListNotifications)
 			protected.GET("/notifications/unread-count", handlers.UnreadNotificationsCount)

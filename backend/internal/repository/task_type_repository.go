@@ -150,6 +150,27 @@ func (r *taskTypeRepository) CreateOption(
 	return wrapError("create task type field option", r.db.WithContext(ctx).Create(option).Error)
 }
 
+func (r *taskTypeRepository) CreateService(
+	ctx context.Context,
+	service *domain.TaskTypeService,
+) error {
+	if service.ID == uuid.Nil {
+		service.ID = uuid.New()
+	}
+	return wrapError("create task type service", r.db.WithContext(ctx).Create(service).Error)
+}
+
+func (r *taskTypeRepository) DeleteService(ctx context.Context, id uuid.UUID) error {
+	result := r.db.WithContext(ctx).Delete(&domain.TaskTypeService{}, "id = ?", id)
+	if result.Error != nil {
+		return wrapError("delete task type service", result.Error)
+	}
+	if result.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func replaceTaskTypeChildren(tx *gorm.DB, taskType *domain.TaskType) error {
 	for index := range taskType.Equipment {
 		if taskType.Equipment[index].ID == uuid.Nil {
