@@ -155,6 +155,90 @@ func (s *TaskManagement) recordWorkflowEvent(
 	_ = s.events.Create(ctx, event)
 }
 
+func sameEngineerID(left, right *uuid.UUID) bool {
+	if left == nil || right == nil {
+		return left == nil && right == nil
+	}
+	return *left == *right
+}
+
+func (s *TaskManagement) engineerName(ctx context.Context, engineerID *uuid.UUID) string {
+	if engineerID == nil || s.users == nil {
+		return ""
+	}
+	engineer, err := s.users.FindByID(ctx, *engineerID)
+	if err != nil {
+		return ""
+	}
+	return engineer.DisplayName()
+}
+
+func (s *TaskManagement) recordEngineerTransition(
+	ctx context.Context,
+	taskID, actorID uuid.UUID,
+	oldID, newID *uuid.UUID,
+) {
+	if sameEngineerID(oldID, newID) {
+		return
+	}
+	oldName := s.engineerName(ctx, oldID)
+	newName := s.engineerName(ctx, newID)
+	eventType := "engineer_changed"
+	message := ""
+	switch {
+	case oldID == nil:
+		eventType = "engineer_assigned"
+		message = "Назначен инженер"
+		if newName != "" {
+			message += ": " + newName
+		}
+	case newID == nil:
+		eventType = "engineer_unassigned"
+		message = "Инженер снят"
+		if oldName != "" {
+			message += ": " + oldName
+		}
+	default:
+		if oldName == "" {
+			oldName = "—"
+		}
+		if newName == "" {
+			newName = "—"
+		}
+		message = fmt.Sprintf("Инженер изменён: %s → %s", oldName, newName)
+	}
+	s.recordWorkflowEvent(ctx, taskID, actorID, eventType, message)
+}
+
+// RecordOrderEngineerAssignments добавляет в историю задач события смены
+// исполнителя после массового назначения инженера на заказ.
+func (s *TaskManagement) RecordOrderEngineerAssignments(
+	ctx context.Context,
+	oldTasks []domain.Task,
+	engineerID, actorID uuid.UUID,
+) {
+	for _, task := range oldTasks {
+		if task.EngineerID != nil && *task.EngineerID == engineerID {
+			continue
+		}
+		s.recordEngineerTransition(ctx, task.ID, actorID, task.EngineerID, &engineerID)
+	}
+}
+
+// RecordInitialEngineerAssignments фиксирует инженера у только что созданных
+// задач заказа.
+func (s *TaskManagement) RecordInitialEngineerAssignments(
+	ctx context.Context,
+	tasks []domain.Task,
+	actorID uuid.UUID,
+) {
+	for _, task := range tasks {
+		if task.EngineerID != nil {
+			s.recordEngineerTransition(ctx, task.ID, actorID, nil, task.EngineerID)
+		}
+	}
+}
+
 func (s *TaskManagement) recordProductChanges(
 	ctx context.Context,
 	taskID, actorID uuid.UUID,

@@ -188,6 +188,9 @@ func (s *TaskManagement) Create(ctx context.Context, input CreateTaskInput) (*do
 	if err := syncOrderWorkStatus(ctx, s.orders, order.ID, input.ActorID); err != nil {
 		return nil, err
 	}
+	if task.EngineerID != nil {
+		s.recordEngineerTransition(ctx, task.ID, input.ActorID, nil, task.EngineerID)
+	}
 	return s.tasks.FindByID(ctx, task.ID)
 }
 
@@ -246,6 +249,9 @@ func (s *TaskManagement) CreateStandaloneTask(
 	}
 	if err := s.tasks.Create(ctx, task); err != nil {
 		return nil, mapRepositoryError(err)
+	}
+	if task.EngineerID != nil {
+		s.recordEngineerTransition(ctx, task.ID, input.ActorID, nil, task.EngineerID)
 	}
 	return s.tasks.FindByID(ctx, task.ID)
 }
@@ -375,6 +381,7 @@ func (s *TaskManagement) Claim(ctx context.Context, actorID uuid.UUID, role doma
 	if err != nil {
 		return nil, mapRepositoryError(err)
 	}
+	s.recordEngineerTransition(ctx, task.ID, actorID, nil, task.EngineerID)
 	return task, nil
 }
 
@@ -451,6 +458,7 @@ func (s *TaskManagement) Update(ctx context.Context, input UpdateTaskInput) (*do
 
 	oldStatus := task.Status
 	oldPostponeReason := task.PostponeReason
+	oldEngineerID := task.EngineerID
 	if input.ClearEngineer {
 		if input.ActorRole != domain.RoleManager && input.ActorRole != domain.RoleAdmin {
 			return nil, fmt.Errorf("%w: снимать исполнителя может менеджер", ErrForbidden)
@@ -608,6 +616,7 @@ func (s *TaskManagement) Update(ctx context.Context, input UpdateTaskInput) (*do
 	if err := s.tasks.Update(ctx, task); err != nil {
 		return nil, mapRepositoryError(err)
 	}
+	s.recordEngineerTransition(ctx, task.ID, input.ActorID, oldEngineerID, task.EngineerID)
 	if task.Status == domain.TaskStatusDone {
 		if err := s.syncCashRegisterEquipment(ctx, task); err != nil {
 			return nil, err

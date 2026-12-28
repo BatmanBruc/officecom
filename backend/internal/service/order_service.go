@@ -462,6 +462,9 @@ func (s *OrderService) Create(ctx context.Context, input CreateOrderInput) (*dom
 	if err != nil {
 		return nil, mapRepositoryError(err)
 	}
+	if s.taskManager != nil {
+		s.taskManager.RecordInitialEngineerAssignments(ctx, created.Tasks, input.ActorID)
+	}
 	return created, nil
 }
 
@@ -930,6 +933,7 @@ func (s *OrderService) Assign(
 	}
 
 	order.EngineerID = &engineerID
+	oldTasks := append([]domain.Task(nil), order.Tasks...)
 	if s.tasks != nil {
 		if err := s.tasks.AssignEngineerByOrder(ctx, order.ID, engineerID); err != nil {
 			return nil, mapRepositoryError(err)
@@ -944,6 +948,9 @@ func (s *OrderService) Assign(
 
 	if err := s.orders.UpdateWithHistory(ctx, order, history); err != nil {
 		return nil, mapRepositoryError(err)
+	}
+	if s.taskManager != nil {
+		s.taskManager.RecordOrderEngineerAssignments(ctx, oldTasks, engineerID, actorID)
 	}
 	return s.findOrder(ctx, order.ID)
 }
