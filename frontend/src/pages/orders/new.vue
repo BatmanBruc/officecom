@@ -16,7 +16,7 @@ import { servicesApi } from '@/api/services'
 import { taskTypesApi } from '@/api/taskTypes'
 import { usersApi } from '@/api/users'
 import { useBarcodeContext } from '@/composables/barcodeContext'
-import CartridgeTaskForm from '@/components/domain/CartridgeTaskForm.vue'
+import TaskTypeForm from '@/components/domain/TaskTypeForm.vue'
 import NewCompanyEquipmentModal from '@/components/domain/NewCompanyEquipmentModal.vue'
 import ServiceOptionsFields from '@/components/domain/ServiceOptionsFields.vue'
 import AppBadge from '@/components/ui/AppBadge.vue'
@@ -51,7 +51,7 @@ import type {
 import { errorText, showErrors } from '@/utils/errors'
 import { isPhoneComplete } from '@/utils/phone'
 import { printQrLabel, qrCodePngDataUrl } from '@/utils/barcode'
-import { formatPersonName, formatPrice, shortId } from '@/utils/format'
+import { formatPersonName, formatPrice, shortId, toDateInput } from '@/utils/format'
 
 interface CartItem {
   key: string
@@ -161,6 +161,7 @@ const selectedClientOption = ref<EntitySelectOption>()
 const clientForm = reactive({
   clientType: 'individual' as ClientType,
   organizationName: '',
+  inn: '',
   last_name: '',
   first_name: '',
   middle_name: '',
@@ -195,6 +196,7 @@ const form = reactive({
   address: '',
   comment: '',
   isAsap: false,
+  workStartDate: '',
   dueDate: '',
   paymentMethod: 'cash' as PaymentMethod,
 })
@@ -347,6 +349,7 @@ async function loadDraft(orderId: string): Promise<void> {
     form.address = order.address ?? ''
     form.comment = order.comment ?? ''
     form.isAsap = order.is_asap
+    form.workStartDate = toDateInput(order.work_start_date)
     form.dueDate = toDateTimeLocal(order.due_date)
     form.paymentMethod = order.payment_method
     form.engineerId = order.engineer_id ?? ''
@@ -652,6 +655,7 @@ function selectClient(option: EntitySelectOption | undefined): void {
 function openClientModal(): void {
   clientForm.clientType = 'individual'
   clientForm.organizationName = ''
+  clientForm.inn = ''
   clientForm.last_name = ''
   clientForm.first_name = ''
   clientForm.middle_name = ''
@@ -683,6 +687,7 @@ async function createClient(): Promise<void> {
       client_type: clientForm.clientType,
       organization_name:
         clientForm.clientType === 'organization' ? clientForm.organizationName.trim() : '',
+      inn: clientForm.clientType === 'organization' ? clientForm.inn.trim() : '',
       last_name: clientForm.clientType === 'individual' ? clientForm.last_name.trim() : '',
       first_name: clientForm.clientType === 'individual' ? clientForm.first_name.trim() : '',
       middle_name: clientForm.clientType === 'individual' ? clientForm.middle_name.trim() : '',
@@ -1230,6 +1235,9 @@ function buildOrderPayload(): CreateOrderPayload {
     address: isDelivery.value ? form.address.trim() : '',
     comment: form.comment.trim(),
     is_asap: form.isAsap,
+    work_start_date: form.workStartDate
+      ? new Date(`${form.workStartDate}T00:00:00.000Z`).toISOString()
+      : null,
     due_date: form.dueDate ? new Date(form.dueDate).toISOString() : null,
     payment_method: form.paymentMethod,
   }
@@ -1396,6 +1404,16 @@ async function submit(): Promise<void> {
                     label="Комментарий к заказу"
                     :rows="2"
                   />
+                  <div>
+                    <label class="mb-1.5 block text-sm font-medium text-slate-900">
+                      Дата начала работ
+                    </label>
+                    <a-input
+                      v-model:value="form.workStartDate"
+                      type="date"
+                      class="w-full"
+                    />
+                  </div>
                   <div>
                   <a-checkbox v-model:checked="form.isAsap">Как можно скорее</a-checkbox>
                   </div>
@@ -1789,7 +1807,7 @@ async function submit(): Promise<void> {
       :mask-closable="false"
       @close="closeTaskForm"
     >
-      <CartridgeTaskForm
+      <TaskTypeForm
         :client-id="form.clientId"
         :client-phone="form.contactPhone"
         :task-type-id="selectedTaskTypeId"
@@ -1819,6 +1837,12 @@ async function submit(): Promise<void> {
           required
         >
           <a-input v-model:value="clientForm.organizationName" />
+        </a-form-item>
+        <a-form-item
+          v-if="clientForm.clientType === 'organization'"
+          label="ИНН"
+        >
+          <a-input v-model:value="clientForm.inn" />
         </a-form-item>
         <a-row v-else :gutter="12">
           <a-col :xs="24" :sm="12">

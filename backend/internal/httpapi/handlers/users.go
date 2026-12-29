@@ -56,8 +56,10 @@ type createUserRequest struct {
 	Phone            string            `json:"phone"`
 	ClientType       domain.ClientType `json:"client_type"`
 	OrganizationName string            `json:"organization_name"`
+	INN              string            `json:"inn"`
 	Password         string            `json:"password"`
 	Role             domain.Role       `json:"role"`
+	Sections         *[]string         `json:"sections"`
 }
 
 type updateUserRequest struct {
@@ -68,8 +70,10 @@ type updateUserRequest struct {
 	Phone            *string            `json:"phone"`
 	ClientType       *domain.ClientType `json:"client_type"`
 	OrganizationName *string            `json:"organization_name"`
+	INN              *string            `json:"inn"`
 	Role             *domain.Role       `json:"role"`
 	IsActive         *bool              `json:"is_active"`
+	Sections         *[]string          `json:"sections"`
 }
 
 type updateCompetenciesRequest struct {
@@ -107,8 +111,10 @@ func (h *UserManagementHandler) CreateUser(c *gin.Context) {
 			Phone:            request.Phone,
 			ClientType:       request.ClientType,
 			OrganizationName: request.OrganizationName,
+			INN:              request.INN,
 			Password:         request.Password,
 			Role:             request.Role,
+			Sections:         request.Sections,
 		},
 	)
 	if err != nil {
@@ -246,8 +252,10 @@ func (h *UserManagementHandler) UpdateUser(c *gin.Context) {
 		Phone:            request.Phone,
 		ClientType:       request.ClientType,
 		OrganizationName: request.OrganizationName,
+		INN:              request.INN,
 		Role:             request.Role,
 		IsActive:         request.IsActive,
+		Sections:         request.Sections,
 	})
 	if err != nil {
 		writeServiceError(c, err)

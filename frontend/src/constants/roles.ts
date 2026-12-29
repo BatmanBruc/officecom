@@ -17,7 +17,3 @@ export const ROLE_DESCRIPTIONS: Record<Role, string> = {
 export const ROLE_OPTIONS: { value: Role; label: string }[] = (
   Object.keys(ROLE_LABELS) as Role[]
 ).map((role) => ({ value: role, label: ROLE_LABELS[role] }))
-
-export function homeRouteName(role: Role | null | undefined): 'orders' | 'tasks' {
-  return role === 'engineer' ? 'tasks' : 'orders'
-}

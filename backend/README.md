@@ -153,6 +153,7 @@ curl http://localhost:8080/readyz
 | `UPLOAD_ORDERS_URL` | нет | `http://localhost:8282/uploadOrders` | URL источника заказов |
 | `UPLOAD_INTERVAL` | нет | `30s` | период опроса источника заказов |
 | `UPLOAD_NOMENCLATURE_URL` | нет | `http://localhost:8282/uploadNomenclature` | URL источника номенклатуры |
+| `ATTACHMENTS_DIR` | нет | `./data/attachments` | каталог файлов, прикреплённых к заказам и задачам |
 | `DB_MAX_OPEN_CONNS` | нет | `25` | размер пула |
 | `DB_MAX_IDLE_CONNS` | нет | `5` | idle-соединения |
 

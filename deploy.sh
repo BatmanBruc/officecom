@@ -108,6 +108,7 @@ deploy_backend() {
       "$BACKEND_DIR/bin/$name" "/opt/officecom/bin/$name.new"
     "${SUDO[@]}" mv "/opt/officecom/bin/$name.new" "/opt/officecom/bin/$name"
   done
+  "${SUDO[@]}" install -d -o officecom -g officecom -m 0750 /opt/officecom/data/attachments
 
   echo "[backend] перезапускаю officecom-api"
   "${SUDO[@]}" systemctl restart officecom-api

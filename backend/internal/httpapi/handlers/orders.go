@@ -111,6 +111,7 @@ type createOrderRequest struct {
 	Address         string                    `json:"address"`
 	Comment         string                    `json:"comment"`
 	IsAsap          bool                      `json:"is_asap"`
+	WorkStartDate   *time.Time                `json:"work_start_date"`
 	DueDate         *time.Time                `json:"due_date"`
 	PaymentMethod   domain.PaymentMethod      `json:"payment_method"`
 }
@@ -138,18 +139,20 @@ type createOrderProductInput struct {
 }
 
 type updateOrderRequest struct {
-	Status          *domain.OrderStatus     `json:"status"`
-	ClientID        *uuid.UUID              `json:"client_id"`
-	Items           *[]createOrderItemInput `json:"items"`
-	Equipment       *[]orderEquipmentInput  `json:"equipment"`
-	ContactName     *string                 `json:"contact_name"`
-	ContactPhone    *string                 `json:"contact_phone"`
-	FulfillmentType *domain.FulfillmentType `json:"fulfillment_type"`
-	Address         *string                 `json:"address"`
-	Comment         *string                 `json:"comment"`
-	IsAsap          *bool                   `json:"is_asap"`
-	DueDate         *time.Time              `json:"due_date"`
-	ClearDueDate    bool                    `json:"clear_due_date"`
+	Status             *domain.OrderStatus     `json:"status"`
+	ClientID           *uuid.UUID              `json:"client_id"`
+	Items              *[]createOrderItemInput `json:"items"`
+	Equipment          *[]orderEquipmentInput  `json:"equipment"`
+	ContactName        *string                 `json:"contact_name"`
+	ContactPhone       *string                 `json:"contact_phone"`
+	FulfillmentType    *domain.FulfillmentType `json:"fulfillment_type"`
+	Address            *string                 `json:"address"`
+	Comment            *string                 `json:"comment"`
+	IsAsap             *bool                   `json:"is_asap"`
+	WorkStartDate      *time.Time              `json:"work_start_date"`
+	ClearWorkStartDate bool                    `json:"clear_work_start_date"`
+	DueDate            *time.Time              `json:"due_date"`
+	ClearDueDate       bool                    `json:"clear_due_date"`
 }
 
 type assignOrderRequest struct {
@@ -390,6 +393,7 @@ func (h *OrderManagementHandler) Create(c *gin.Context) {
 		Address:         request.Address,
 		Comment:         request.Comment,
 		IsAsap:          request.IsAsap,
+		WorkStartDate:   request.WorkStartDate,
 		DueDate:         request.DueDate,
 		PaymentMethod:   request.PaymentMethod,
 	})
@@ -485,20 +489,22 @@ func (h *OrderManagementHandler) Update(c *gin.Context) {
 	}
 
 	order, err := h.orders.Update(c.Request.Context(), service.UpdateOrderInput{
-		ActorID:         claims.UserID,
-		ActorRole:       claims.Role,
-		OrderID:         orderID,
-		ClientID:        request.ClientID,
-		Items:           items,
-		Equipment:       equipment,
-		ContactName:     request.ContactName,
-		ContactPhone:    request.ContactPhone,
-		FulfillmentType: request.FulfillmentType,
-		Address:         request.Address,
-		Comment:         request.Comment,
-		IsAsap:          request.IsAsap,
-		DueDate:         request.DueDate,
-		ClearDueDate:    request.ClearDueDate,
+		ActorID:            claims.UserID,
+		ActorRole:          claims.Role,
+		OrderID:            orderID,
+		ClientID:           request.ClientID,
+		Items:              items,
+		Equipment:          equipment,
+		ContactName:        request.ContactName,
+		ContactPhone:       request.ContactPhone,
+		FulfillmentType:    request.FulfillmentType,
+		Address:            request.Address,
+		Comment:            request.Comment,
+		IsAsap:             request.IsAsap,
+		WorkStartDate:      request.WorkStartDate,
+		ClearWorkStartDate: request.ClearWorkStartDate,
+		DueDate:            request.DueDate,
+		ClearDueDate:       request.ClearDueDate,
 	})
 	if err != nil {
 		writeServiceError(c, err)

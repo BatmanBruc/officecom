@@ -35,6 +35,7 @@ type Dependencies struct {
 	TaskTypes          handlers.TaskTypeManagementService
 	Barcodes           handlers.BarcodeService
 	NomenclatureImport handlers.NomenclatureImportService
+	Attachments        handlers.AttachmentManagementService
 }
 
 // New собирает HTTP-роутер на Gin.
@@ -282,11 +283,18 @@ func New(
 	createTaskTypeHandler := gin.HandlerFunc(handlers.NotImplemented)
 	updateTaskTypeHandler := gin.HandlerFunc(handlers.NotImplemented)
 	updateTaskTypeMetaHandler := gin.HandlerFunc(handlers.NotImplemented)
+	deleteTaskTypeHandler := gin.HandlerFunc(handlers.NotImplemented)
 	createTaskTypeFieldHandler := gin.HandlerFunc(handlers.NotImplemented)
 	setTaskTypeFieldActiveHandler := gin.HandlerFunc(handlers.NotImplemented)
 	createTaskTypeFieldOptionHandler := gin.HandlerFunc(handlers.NotImplemented)
 	attachTaskTypeServiceHandler := gin.HandlerFunc(handlers.NotImplemented)
 	detachTaskTypeServiceHandler := gin.HandlerFunc(handlers.NotImplemented)
+	listOrderAttachmentsHandler := gin.HandlerFunc(handlers.NotImplemented)
+	uploadOrderAttachmentHandler := gin.HandlerFunc(handlers.NotImplemented)
+	listTaskAttachmentsHandler := gin.HandlerFunc(handlers.NotImplemented)
+	uploadTaskAttachmentHandler := gin.HandlerFunc(handlers.NotImplemented)
+	downloadAttachmentHandler := gin.HandlerFunc(handlers.NotImplemented)
+	deleteAttachmentHandler := gin.HandlerFunc(handlers.NotImplemented)
 	if deps.TaskTypes != nil {
 		taskTypeHandler := handlers.NewTaskTypeHandler(deps.TaskTypes)
 		listTaskTypesHandler = taskTypeHandler.List
@@ -294,11 +302,21 @@ func New(
 		createTaskTypeHandler = taskTypeHandler.Create
 		updateTaskTypeHandler = taskTypeHandler.Update
 		updateTaskTypeMetaHandler = taskTypeHandler.UpdateMeta
+		deleteTaskTypeHandler = taskTypeHandler.Delete
 		createTaskTypeFieldHandler = taskTypeHandler.CreateField
 		setTaskTypeFieldActiveHandler = taskTypeHandler.SetFieldActive
 		createTaskTypeFieldOptionHandler = taskTypeHandler.CreateFieldOption
 		attachTaskTypeServiceHandler = taskTypeHandler.AttachService
 		detachTaskTypeServiceHandler = taskTypeHandler.DetachService
+	}
+	if deps.Attachments != nil {
+		attachmentHandler := handlers.NewAttachmentHandler(deps.Attachments)
+		listOrderAttachmentsHandler = attachmentHandler.ListOrder
+		uploadOrderAttachmentHandler = attachmentHandler.UploadOrder
+		listTaskAttachmentsHandler = attachmentHandler.ListTask
+		uploadTaskAttachmentHandler = attachmentHandler.UploadTask
+		downloadAttachmentHandler = attachmentHandler.Download
+		deleteAttachmentHandler = attachmentHandler.Delete
 	}
 	registerHandler := gin.HandlerFunc(handlers.NotImplemented)
 	loginHandler := gin.HandlerFunc(handlers.NotImplemented)
@@ -628,6 +646,11 @@ func New(
 				middleware.RequireManager(),
 				updateTaskTypeMetaHandler,
 			)
+			protected.DELETE(
+				"/task-types/:taskTypeID",
+				middleware.RequireManager(),
+				deleteTaskTypeHandler,
+			)
 			protected.POST(
 				"/task-types/:taskTypeID/fields",
 				middleware.RequireManager(),
@@ -652,6 +675,30 @@ func New(
 				"/task-types/:taskTypeID/services/:taskTypeServiceID",
 				middleware.RequireManager(),
 				detachTaskTypeServiceHandler,
+			)
+			protected.GET(
+				"/orders/:orderID/attachments",
+				listOrderAttachmentsHandler,
+			)
+			protected.POST(
+				"/orders/:orderID/attachments",
+				uploadOrderAttachmentHandler,
+			)
+			protected.GET(
+				"/tasks/:taskID/attachments",
+				listTaskAttachmentsHandler,
+			)
+			protected.POST(
+				"/tasks/:taskID/attachments",
+				uploadTaskAttachmentHandler,
+			)
+			protected.GET(
+				"/attachments/:attachmentID",
+				downloadAttachmentHandler,
+			)
+			protected.DELETE(
+				"/attachments/:attachmentID",
+				deleteAttachmentHandler,
 			)
 			protected.GET("/notifications", handlers.ListNotifications)
 			protected.GET("/notifications/unread-count", handlers.UnreadNotificationsCount)

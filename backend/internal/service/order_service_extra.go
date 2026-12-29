@@ -22,17 +22,19 @@ type UpdateOrderInput struct {
 	ActorRole domain.Role
 	OrderID   uuid.UUID
 
-	ClientID        *uuid.UUID
-	Items           *[]CreateOrderItemInput
-	Equipment       *[]OrderEquipmentInput
-	ContactName     *string
-	ContactPhone    *string
-	FulfillmentType *domain.FulfillmentType
-	Address         *string
-	Comment         *string
-	IsAsap          *bool
-	DueDate         *time.Time
-	ClearDueDate    bool
+	ClientID           *uuid.UUID
+	Items              *[]CreateOrderItemInput
+	Equipment          *[]OrderEquipmentInput
+	ContactName        *string
+	ContactPhone       *string
+	FulfillmentType    *domain.FulfillmentType
+	Address            *string
+	Comment            *string
+	IsAsap             *bool
+	WorkStartDate      *time.Time
+	ClearWorkStartDate bool
+	DueDate            *time.Time
+	ClearDueDate       bool
 }
 
 // Update изменяет служебные поля заказа.
@@ -51,8 +53,9 @@ func (s *OrderService) Update(ctx context.Context, input UpdateOrderInput) (*dom
 	if input.ClientID == nil && input.Items == nil && input.Equipment == nil &&
 		input.ContactName == nil && input.ContactPhone == nil &&
 		input.FulfillmentType == nil && input.Address == nil &&
-		input.Comment == nil && input.IsAsap == nil && input.DueDate == nil &&
-		!input.ClearDueDate {
+		input.Comment == nil && input.IsAsap == nil &&
+		input.WorkStartDate == nil && !input.ClearWorkStartDate &&
+		input.DueDate == nil && !input.ClearDueDate {
 		return nil, invalid("нет полей для изменения")
 	}
 
@@ -150,6 +153,13 @@ func (s *OrderService) Update(ctx context.Context, input UpdateOrderInput) (*dom
 			return nil, invalid("дата выполнения не может быть в прошлом")
 		}
 		order.DueDate = &due
+	}
+
+	if input.ClearWorkStartDate {
+		order.WorkStartDate = nil
+	}
+	if input.WorkStartDate != nil {
+		order.WorkStartDate = normalizeOrderDate(input.WorkStartDate)
 	}
 
 	itemsChanged := false

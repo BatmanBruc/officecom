@@ -14,18 +14,20 @@ import (
 
 func TestCashRegisterEquipmentAttributes(t *testing.T) {
 	input := map[string]any{
-		"model":          "АТОЛ 30Ф",
-		"organization":   "ООО «Тест»",
-		"address":        "ул. Тестовая, 1",
-		"place":          "Кассовая зона",
-		"fn_term":        "15 месяцев",
-		"ofd_term":       "36 месяцев",
-		"taxation":       "УСН «Доходы»",
-		"excise":         true,
-		"marked":         false,
-		"ffd":            "1.2",
-		"phone":          "+7 (900) 000-00-00",
-		"workflow_steps": `{"step2":{"mode":"client_equipment"}}`,
+		"model":                  "АТОЛ 30Ф",
+		"organization":           "ООО «Тест»",
+		"address":                "ул. Тестовая, 1",
+		"place":                  "Кассовая зона",
+		"fn_term":                "15 месяцев",
+		"ofd_term":               "36 месяцев",
+		"taxation":               "УСН «Доходы»",
+		"excise":                 true,
+		"marked":                 false,
+		"ffd":                    "1.2",
+		"phone":                  "+7 (900) 000-00-00",
+		"registratsionnyy_nomer": "1234567890123",
+		"zavodskoy_nomer_fn":     "9876543210987",
+		"workflow_steps":         `{"step2":{"mode":"client_equipment"}}`,
 	}
 
 	got := cashRegisterEquipmentAttributes(
@@ -35,15 +37,17 @@ func TestCashRegisterEquipmentAttributes(t *testing.T) {
 	)
 
 	want := map[string]any{
-		"model_kassy":         "АТОЛ 30Ф",
-		"organizatsiya":       "ООО «Тест»",
-		"adres_ustanovki":     "ул. Тестовая, 1",
-		"mesto_ustanovki":     "Кассовая зона",
-		"srok_fn":             "15 месяцев",
-		"srok_fd":             "36 месяцев",
-		"nalogooblozhenie":    "УСН «Доходы»",
-		"aktsiz":              true,
-		"markirovannyy_tovar": false,
+		"model_kassy":            "АТОЛ 30Ф",
+		"organizatsiya":          "ООО «Тест»",
+		"adres_ustanovki":        "ул. Тестовая, 1",
+		"mesto_ustanovki":        "Кассовая зона",
+		"srok_fn":                "15 месяцев",
+		"srok_fd":                "36 месяцев",
+		"nalogooblozhenie":       "УСН «Доходы»",
+		"aktsiz":                 true,
+		"markirovannyy_tovar":    false,
+		"registratsionnyy_nomer": "1234567890123",
+		"zavodskoy_nomer_fn":     "9876543210987",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("attributes = %#v, want %#v", got, want)
@@ -65,6 +69,8 @@ func cashRegisterTaskTypeForTest() *domain.TaskType {
 			{FieldKey: "marked", Label: "Маркированные товары", IsActive: true},
 			{FieldKey: "ffd", Label: "ФФД", IsActive: true},
 			{FieldKey: "phone", Label: "Телефон", IsActive: true},
+			{FieldKey: "registratsionnyy_nomer", Label: "Регистрационный номер", IsActive: true},
+			{FieldKey: "zavodskoy_nomer_fn", Label: "Заводской номер ФН", IsActive: true},
 		},
 	}
 }
@@ -133,6 +139,12 @@ func cashRegisterEquipmentTypeForTest() *domain.EquipmentType {
 				Scope:    domain.EquipmentFieldScopeBoth,
 				IsActive: true,
 			},
+			{
+				FieldKey: "zavodskoy_nomer_fn",
+				Label:    "Заводской номер ФН",
+				Scope:    domain.EquipmentFieldScopeEquipment,
+				IsActive: true,
+			},
 		},
 	}
 }
@@ -186,6 +198,27 @@ func (r *cashRegisterEquipmentTypeRepo) FindTypeByID(
 	return r.equipmentType, nil
 }
 
+type cashRegisterProductRepo struct {
+	repository.ProductRepository
+	item    *domain.Product
+	updated *domain.Product
+}
+
+func (r *cashRegisterProductRepo) FindByID(
+	context.Context,
+	uuid.UUID,
+) (*domain.Product, error) {
+	return r.item, nil
+}
+
+func (r *cashRegisterProductRepo) Update(
+	_ context.Context,
+	product *domain.Product,
+) error {
+	r.updated = product
+	return nil
+}
+
 func TestSyncCashRegisterEquipment(t *testing.T) {
 	taskTypeID := uuid.New()
 	clientEquipmentID := uint64(45)
@@ -228,8 +261,8 @@ func TestSyncCashRegisterEquipment(t *testing.T) {
 		},
 	}
 
-	if err := service.syncCashRegisterEquipment(context.Background(), task); err != nil {
-		t.Fatalf("syncCashRegisterEquipment() error = %v", err)
+	if err := service.syncCashRegisterRequisites(context.Background(), task); err != nil {
+		t.Fatalf("syncCashRegisterRequisites() error = %v", err)
 	}
 
 	attributes := decodeAttributes(equipment.Attributes)
@@ -250,5 +283,70 @@ func TestSyncCashRegisterEquipment(t *testing.T) {
 	}
 	if equipmentRepo.updated == nil {
 		t.Fatal("equipment repository Update was not called")
+	}
+}
+
+func TestSyncCashRegisterProduct(t *testing.T) {
+	taskTypeID := uuid.New()
+	productID := uuid.New()
+	workflow, err := json.Marshal(map[string]any{
+		"step2": map[string]any{
+			"mode": "product",
+			"selection": map[string]any{
+				"kind": "product",
+				"id":   productID.String(),
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("marshal workflow: %v", err)
+	}
+	taskAttributes, err := json.Marshal(map[string]any{
+		"registratsionnyy_nomer": "1234567890123",
+		"zavodskoy_nomer_fn":     "9876543210987",
+		"workflow_steps":         string(workflow),
+	})
+	if err != nil {
+		t.Fatalf("marshal task attributes: %v", err)
+	}
+
+	productRepo := &cashRegisterProductRepo{
+		item: &domain.Product{
+			ID:         productID,
+			Attributes: domain.JSONB(`{"existing":"keep"}`),
+		},
+	}
+	service := &TaskManagement{
+		taskTypes: &cashRegisterTaskTypeRepo{
+			taskType: cashRegisterTaskTypeForTest(),
+		},
+		clientEquipment: &cashRegisterClientEquipmentRepo{},
+		equipment:       &cashRegisterEquipmentRepo{},
+		equipmentTypes:  &cashRegisterEquipmentTypeRepo{equipmentType: cashRegisterEquipmentTypeForTest()},
+		products:        productRepo,
+	}
+	task := &domain.Task{
+		TaskTypeID: &taskTypeID,
+		Attributes: domain.JSONB(taskAttributes),
+		Products: []domain.TaskProductItem{
+			{ProductID: &productID},
+		},
+	}
+
+	if err := service.syncCashRegisterRequisites(context.Background(), task); err != nil {
+		t.Fatalf("syncCashRegisterRequisites() error = %v", err)
+	}
+	if productRepo.updated == nil {
+		t.Fatal("product repository Update was not called")
+	}
+	attributes := decodeAttributes(productRepo.updated.Attributes)
+	if attributes["existing"] != "keep" {
+		t.Fatalf("existing product attribute lost: %#v", attributes)
+	}
+	if attributes["registratsionnyy_nomer"] != "1234567890123" {
+		t.Fatalf("registration number = %#v", attributes["registratsionnyy_nomer"])
+	}
+	if attributes["zavodskoy_nomer_fn"] != "9876543210987" {
+		t.Fatalf("FN serial = %#v", attributes["zavodskoy_nomer_fn"])
 	}
 }

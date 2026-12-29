@@ -57,11 +57,12 @@ type Order struct {
 	FulfillmentType FulfillmentType `gorm:"type:varchar(20);not null;check:fulfillment_type IN ('pickup','remote','delivery')" json:"fulfillment_type"`
 	Address         string          `gorm:"size:500" json:"address"`
 
-	ContactName  string     `gorm:"size:200;not null" json:"contact_name"`
-	ContactPhone string     `gorm:"size:32;not null" json:"contact_phone"`
-	Comment      string     `gorm:"type:text" json:"comment"`
-	IsAsap       bool       `gorm:"not null;default:false" json:"is_asap"`
-	DueDate      *time.Time `json:"due_date,omitempty"`
+	ContactName   string     `gorm:"size:200;not null" json:"contact_name"`
+	ContactPhone  string     `gorm:"size:32;not null" json:"contact_phone"`
+	Comment       string     `gorm:"type:text" json:"comment"`
+	IsAsap        bool       `gorm:"not null;default:false" json:"is_asap"`
+	WorkStartDate *time.Time `gorm:"type:date" json:"work_start_date,omitempty"`
+	DueDate       *time.Time `json:"due_date,omitempty"`
 
 	Status OrderStatus `gorm:"type:varchar(20);not null;default:'new';index;check:status IN ('new','formed','ready','completed')" json:"status"`
 	// StatusCode — числовой код статуса для API и фронтенда.

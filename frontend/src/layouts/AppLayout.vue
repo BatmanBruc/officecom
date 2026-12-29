@@ -6,6 +6,7 @@ import AppBrand from '@/components/ui/AppBrand.vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import { ROLE_LABELS } from '@/constants/roles'
+import type { SectionKey } from '@/constants/sections'
 import { useAuthStore } from '@/stores/auth'
 import type { IconName } from '@/types/ui'
 
@@ -13,6 +14,7 @@ interface NavItem {
   label: string
   to: string
   icon: IconName
+  section?: SectionKey
 }
 
 const auth = useAuthStore()
@@ -24,51 +26,57 @@ const mobileNavRef = ref<HTMLElement | null>(null)
 
 const showMobileNavigation = true
 
-const navItems = computed<NavItem[]>(() => {
+const allNavItems = computed<NavItem[]>(() => {
   switch (auth.role) {
     case 'manager':
       return [
-        { label: 'Заказы', to: '/orders', icon: 'orders' },
-        { label: 'Задачи', to: '/tasks', icon: 'orders' },
-        { label: 'Типы задач', to: '/task-types', icon: 'orders' },
-        { label: 'Оборудование', to: '/equipment', icon: 'catalog' },
-        { label: 'Экземпляры', to: '/equipment-exemplars', icon: 'catalog' },
-        { label: 'Типы оборудования и товаров', to: '/equipment-types', icon: 'catalog' },
-        { label: 'Справочники', to: '/dictionaries', icon: 'catalog' },
-        { label: 'Товары', to: '/products', icon: 'catalog' },
+        { label: 'Заказы', to: '/orders', icon: 'orders', section: 'orders' },
+        { label: 'Задачи', to: '/tasks', icon: 'orders', section: 'tasks' },
+        { label: 'Типы задач', to: '/task-types', icon: 'orders', section: 'task_types' },
+        { label: 'Оборудование', to: '/equipment', icon: 'catalog', section: 'equipment' },
+        { label: 'Экземпляры', to: '/equipment-exemplars', icon: 'catalog', section: 'equipment_exemplars' },
+        { label: 'Типы оборудования и товаров', to: '/equipment-types', icon: 'catalog', section: 'equipment_types' },
+        { label: 'Справочники', to: '/dictionaries', icon: 'catalog', section: 'dictionaries' },
+        { label: 'Товары', to: '/products', icon: 'catalog', section: 'products' },
       ]
     case 'engineer':
       return [
-        { label: 'Заказы', to: '/orders', icon: 'orders' },
-        { label: 'Задачи', to: '/tasks', icon: 'orders' },
-        { label: 'Оборудование', to: '/equipment', icon: 'catalog' },
-        { label: 'Экземпляры', to: '/equipment-exemplars', icon: 'catalog' },
+        { label: 'Заказы', to: '/orders', icon: 'orders', section: 'orders' },
+        { label: 'Задачи', to: '/tasks', icon: 'orders', section: 'tasks' },
+        { label: 'Оборудование', to: '/equipment', icon: 'catalog', section: 'equipment' },
+        { label: 'Экземпляры', to: '/equipment-exemplars', icon: 'catalog', section: 'equipment_exemplars' },
       ]
     case 'admin':
       return [
-        { label: 'Заказы', to: '/orders', icon: 'orders' },
-        { label: 'Задачи', to: '/tasks', icon: 'orders' },
-        { label: 'Общие задачи', to: '/tasks?type=ordinary', icon: 'orders' },
-        { label: 'Типы задач', to: '/task-types', icon: 'orders' },
-        { label: 'Каталог', to: '/catalog', icon: 'catalog' },
-        { label: 'Оборудование', to: '/equipment', icon: 'catalog' },
-        { label: 'Экземпляры', to: '/equipment-exemplars', icon: 'catalog' },
-        { label: 'Склад', to: '/warehouse', icon: 'catalog' },
-        { label: 'Типы оборудования и товаров', to: '/equipment-types', icon: 'catalog' },
-        { label: 'Справочники', to: '/dictionaries', icon: 'catalog' },
-        { label: 'Товары', to: '/products', icon: 'catalog' },
-        { label: 'Команда', to: '/team', icon: 'team' },
-        { label: 'Пользователи', to: '/users', icon: 'shield' },
+        { label: 'Заказы', to: '/orders', icon: 'orders', section: 'orders' },
+        { label: 'Задачи', to: '/tasks', icon: 'orders', section: 'tasks' },
+        { label: 'Общие задачи', to: '/tasks?type=ordinary', icon: 'orders', section: 'tasks' },
+        { label: 'Типы задач', to: '/task-types', icon: 'orders', section: 'task_types' },
+        { label: 'Каталог', to: '/catalog', icon: 'catalog', section: 'catalog' },
+        { label: 'Оборудование', to: '/equipment', icon: 'catalog', section: 'equipment' },
+        { label: 'Экземпляры', to: '/equipment-exemplars', icon: 'catalog', section: 'equipment_exemplars' },
+        { label: 'Склад', to: '/warehouse', icon: 'catalog', section: 'warehouse' },
+        { label: 'Типы оборудования и товаров', to: '/equipment-types', icon: 'catalog', section: 'equipment_types' },
+        { label: 'Справочники', to: '/dictionaries', icon: 'catalog', section: 'dictionaries' },
+        { label: 'Товары', to: '/products', icon: 'catalog', section: 'products' },
+        { label: 'Команда', to: '/team', icon: 'team', section: 'team' },
+        { label: 'Пользователи', to: '/users', icon: 'shield', section: 'users' },
       ]
     case 'client':
       return [
-        { label: 'Мои заказы', to: '/orders', icon: 'orders' },
-        { label: 'Новый заказ', to: '/orders/new', icon: 'plus' },
+        { label: 'Мои заказы', to: '/orders', icon: 'orders', section: 'orders' },
+        { label: 'Новый заказ', to: '/orders/new', icon: 'plus', section: 'orders' },
       ]
     default:
       return []
   }
 })
+
+const navItems = computed<NavItem[]>(() =>
+  allNavItems.value.filter(
+    (item) => !item.section || auth.canAccessSection(item.section),
+  ),
+)
 
 const mobileItems = computed<NavItem[]>(() => [
   ...navItems.value,
@@ -77,7 +85,12 @@ const mobileItems = computed<NavItem[]>(() => [
 
 function isActive(item: NavItem): boolean {
   if (item.to === '/orders') {
-    return route.path === '/orders' || (route.path.startsWith('/orders/') && route.path !== '/orders/new')
+    const hasNewOrderItem = navItems.value.some((entry) => entry.to === '/orders/new')
+    return (
+      route.path === '/orders' ||
+      (route.path.startsWith('/orders/') &&
+        (route.path !== '/orders/new' || !hasNewOrderItem))
+    )
   }
   if (item.to === '/tasks?type=ordinary') {
     return route.path === '/tasks' && String(route.query.type ?? '') === 'ordinary'
@@ -144,7 +157,7 @@ onMounted(() => {
           class="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition"
           :class="
             isActive(item)
-              ? 'bg-brand-600 text-white'
+              ? '!bg-transparent !text-brand-600 font-semibold !no-underline'
               : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
           "
         >
@@ -220,7 +233,7 @@ onMounted(() => {
           class="flex min-w-[4.5rem] flex-1 flex-col items-center gap-1 rounded-xl px-2 py-2.5 text-[11px] font-medium leading-tight transition"
           :class="
             isActive(item)
-              ? 'bg-brand-600 font-semibold text-white'
+              ? '!bg-transparent !text-brand-600 font-semibold !no-underline'
               : 'text-slate-500 hover:bg-slate-50 hover:text-slate-900'
           "
           :data-active="isActive(item) ? 'true' : undefined"

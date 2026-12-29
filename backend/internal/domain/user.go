@@ -18,6 +18,7 @@ type User struct {
 	Role             Role       `gorm:"type:varchar(20);not null;index;check:role IN ('client','engineer','manager','admin')" json:"role"`
 	ClientType       ClientType `gorm:"type:varchar(20);not null;default:'individual'" json:"client_type"`
 	OrganizationName string     `gorm:"size:255;not null;default:''" json:"organization_name"`
+	INN              string     `gorm:"size:12;not null;default:''" json:"inn"`
 	LastName         string     `gorm:"size:100;not null;default:''" json:"last_name"`
 	FirstName        string     `gorm:"size:100;not null;default:''" json:"first_name"`
 	MiddleName       string     `gorm:"size:100;not null;default:''" json:"middle_name"`
@@ -25,6 +26,7 @@ type User struct {
 	Phone            string     `gorm:"size:32" json:"phone"`
 	PasswordHash     string     `gorm:"size:255;not null" json:"-"`
 	IsActive         bool       `gorm:"not null;default:true" json:"is_active"`
+	Sections         []string   `gorm:"type:jsonb;not null;default:'[]';serializer:json" json:"sections"`
 
 	// Competencies — типы задач, которые инженер умеет выполнять.
 	Competencies []TaskType `gorm:"many2many:engineer_task_type_competencies;" json:"competencies,omitempty"`

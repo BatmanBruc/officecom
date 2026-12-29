@@ -288,13 +288,19 @@ const labelClass =
       :class="compact ? 'grid-cols-1' : 'lg:grid-cols-[minmax(260px,1fr)_1.5fr]'"
     >
       <div
-        class="flex h-full flex-col border-b border-slate-100 lg:border-b-0 lg:border-r"
+        class="min-w-0 flex h-full flex-col border-b border-slate-100 lg:border-b-0 lg:border-r"
         :class="pad"
       >
         <div class="space-y-4">
           <section>
             <p :class="labelClass">Клиент</p>
             <p class="mt-1 truncate text-sm font-medium text-slate-900">{{ clientName }}</p>
+            <p
+              v-if="order.client?.client_type === 'organization' && order.client?.inn"
+              class="mt-0.5 text-xs text-slate-500"
+            >
+              ИНН {{ order.client.inn }}
+            </p>
           </section>
 
           <section>
@@ -328,11 +334,11 @@ const labelClass =
         </div>
       </div>
 
-      <div class="space-y-5" :class="pad">
+      <div class="min-w-0 space-y-5" :class="pad">
         <section>
-          <div class="flex items-center justify-between gap-3">
+          <div class="flex flex-wrap items-center justify-between gap-3">
             <h2 class="text-sm font-semibold text-slate-900">{{ listTitle }}</h2>
-            <div class="flex items-center gap-2">
+            <div class="flex flex-wrap items-center gap-2">
               <slot name="tasks-actions" />
             </div>
           </div>
@@ -345,8 +351,8 @@ const labelClass =
             >
               <div class="flex items-start justify-between gap-3">
                 <div class="min-w-0">
-                  <div class="flex items-center gap-2">
-                    <p class="truncate text-sm font-medium text-slate-900">{{ row.title }}</p>
+                  <div class="flex min-w-0 items-center gap-2">
+                    <p class="min-w-0 truncate text-sm font-medium text-slate-900">{{ row.title }}</p>
                     <AppIcon
                       v-if="row.completed"
                       name="check"
@@ -410,8 +416,8 @@ const labelClass =
             >
               <div class="flex items-start justify-between gap-3">
                 <div class="min-w-0">
-                  <div class="flex items-center gap-2">
-                    <p class="truncate text-sm font-medium text-slate-900">{{ row.serviceName }}</p>
+                  <div class="flex min-w-0 items-center gap-2">
+                    <p class="min-w-0 truncate text-sm font-medium text-slate-900">{{ row.serviceName }}</p>
                     <AppIcon
                       v-if="row.completed"
                       name="check"
@@ -440,9 +446,9 @@ const labelClass =
         </section>
 
         <section>
-          <div class="flex items-center justify-between gap-3">
+          <div class="flex flex-wrap items-center justify-between gap-3">
             <h2 class="text-sm font-semibold text-slate-900">Товары</h2>
-            <div class="flex items-center gap-2">
+            <div class="flex flex-wrap items-center gap-2">
               <slot name="products-actions" />
             </div>
           </div>

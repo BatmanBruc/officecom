@@ -203,8 +203,23 @@ type TaskTypeRepository interface {
 	CreateField(ctx context.Context, field *domain.TaskTypeField) error
 	SetFieldActive(ctx context.Context, taskTypeID, fieldID uuid.UUID, active bool) error
 	CreateOption(ctx context.Context, option *domain.TaskTypeFieldOption) error
+	CreateServiceGroup(ctx context.Context, group *domain.TaskTypeServiceGroup) error
 	CreateService(ctx context.Context, service *domain.TaskTypeService) error
 	DeleteService(ctx context.Context, id uuid.UUID) error
+	CountTasks(ctx context.Context, taskTypeID uuid.UUID) (int64, error)
+	Delete(ctx context.Context, id uuid.UUID) error
+}
+
+// AttachmentRepository — доступ к вложениям заказов и задач.
+type AttachmentRepository interface {
+	Create(ctx context.Context, attachment *domain.Attachment) error
+	ListByOwner(
+		ctx context.Context,
+		ownerType domain.AttachmentOwnerType,
+		ownerID uuid.UUID,
+	) ([]domain.Attachment, error)
+	FindByID(ctx context.Context, id uuid.UUID) (*domain.Attachment, error)
+	Delete(ctx context.Context, id uuid.UUID) error
 }
 
 // UserRepository — доступ к пользователям.

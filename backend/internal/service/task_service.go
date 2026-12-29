@@ -109,6 +109,7 @@ type TaskManagement struct {
 	taskTypes       repository.TaskTypeRepository
 	returns         repository.ReturnRepository
 	events          repository.TaskEventRepository
+	attachments     attachmentStorageCleanup
 }
 
 // NewTaskService создаёт сервис задач.
@@ -150,6 +151,14 @@ func (s *TaskManagement) WithEquipmentTypes(
 	equipmentTypes repository.EquipmentTypeRepository,
 ) *TaskManagement {
 	s.equipmentTypes = equipmentTypes
+	return s
+}
+
+// WithAttachments подключает очистку файлов при удалении задачи.
+func (s *TaskManagement) WithAttachments(
+	attachments attachmentStorageCleanup,
+) *TaskManagement {
+	s.attachments = attachments
 	return s
 }
 
@@ -613,12 +622,17 @@ func (s *TaskManagement) Update(ctx context.Context, input UpdateTaskInput) (*do
 	} else {
 		task.CompletedAt = nil
 	}
+	if oldStatus != domain.TaskStatusDone && task.Status == domain.TaskStatusDone {
+		if err := s.ensureCashRegisterRegistrationNumber(ctx, task); err != nil {
+			return nil, err
+		}
+	}
 	if err := s.tasks.Update(ctx, task); err != nil {
 		return nil, mapRepositoryError(err)
 	}
 	s.recordEngineerTransition(ctx, task.ID, input.ActorID, oldEngineerID, task.EngineerID)
 	if task.Status == domain.TaskStatusDone {
-		if err := s.syncCashRegisterEquipment(ctx, task); err != nil {
+		if err := s.syncCashRegisterRequisites(ctx, task); err != nil {
 			return nil, err
 		}
 	}
@@ -714,6 +728,28 @@ func (s *TaskManagement) Update(ctx context.Context, input UpdateTaskInput) (*do
 	return s.tasks.FindByID(ctx, task.ID)
 }
 
+func (s *TaskManagement) ensureCashRegisterRegistrationNumber(
+	ctx context.Context,
+	task *domain.Task,
+) error {
+	if task.TaskTypeID == nil || s.taskTypes == nil {
+		return nil
+	}
+	taskType, err := s.taskTypes.FindByID(ctx, *task.TaskTypeID)
+	if err != nil {
+		return mapRepositoryError(err)
+	}
+	if taskType.Code != "cash_register_registration" {
+		return nil
+	}
+	attributes := decodeAttributes(task.Attributes)
+	value, ok := attributes["registratsionnyy_nomer"]
+	if !ok || strings.TrimSpace(fmt.Sprint(value)) == "" {
+		return invalid("укажите регистрационный номер кассы")
+	}
+	return nil
+}
+
 var cashRegisterEquipmentSourceKeys = map[string]string{
 	"model_kassy":         "model",
 	"organizatsiya":       "organization",
@@ -783,7 +819,7 @@ func cashRegisterEquipmentAttributes(
 	return result
 }
 
-func (s *TaskManagement) syncCashRegisterEquipment(
+func (s *TaskManagement) syncCashRegisterRequisites(
 	ctx context.Context,
 	task *domain.Task,
 ) error {
@@ -839,7 +875,101 @@ func (s *TaskManagement) syncCashRegisterEquipment(
 			return mapRepositoryError(err)
 		}
 	}
+	return s.syncCashRegisterProduct(ctx, task, taskAttributes)
+}
+
+func (s *TaskManagement) syncCashRegisterProduct(
+	ctx context.Context,
+	task *domain.Task,
+	taskAttributes map[string]any,
+) error {
+	if s.products == nil {
+		return nil
+	}
+	productID := cashRegisterTaskProductID(task, taskAttributes)
+	if productID == nil {
+		return nil
+	}
+	values := cashRegisterProductRequisites(taskAttributes)
+	if len(values) == 0 {
+		return nil
+	}
+	product, err := s.products.FindByID(ctx, *productID)
+	if err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return nil
+		}
+		return mapRepositoryError(err)
+	}
+	attributes := decodeAttributes(product.Attributes)
+	for key, value := range values {
+		attributes[key] = value
+	}
+	raw, err := json.Marshal(attributes)
+	if err != nil {
+		return fmt.Errorf("сохранить реквизиты товара: %w", err)
+	}
+	product.Attributes = domain.JSONB(raw)
+	if err := s.products.Update(ctx, product); err != nil {
+		return mapRepositoryError(err)
+	}
 	return nil
+}
+
+type cashRegisterWorkflowStep struct {
+	Selection struct {
+		Kind string `json:"kind"`
+		ID   string `json:"id"`
+	} `json:"selection"`
+}
+
+func cashRegisterTaskProductID(
+	task *domain.Task,
+	taskAttributes map[string]any,
+) *uuid.UUID {
+	rawValue, ok := taskAttributes["workflow_steps"]
+	if !ok {
+		return nil
+	}
+	raw, ok := rawValue.(string)
+	if !ok || strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	var workflow struct {
+		Step2 cashRegisterWorkflowStep `json:"step2"`
+	}
+	if err := json.Unmarshal([]byte(raw), &workflow); err != nil {
+		return nil
+	}
+	if workflow.Step2.Selection.Kind != "product" ||
+		strings.TrimSpace(workflow.Step2.Selection.ID) == "" {
+		return nil
+	}
+	productID, err := uuid.Parse(strings.TrimSpace(workflow.Step2.Selection.ID))
+	if err != nil {
+		return nil
+	}
+	for _, item := range task.Products {
+		if item.ProductID != nil && *item.ProductID == productID {
+			return &productID
+		}
+	}
+	return nil
+}
+
+func cashRegisterProductRequisites(taskAttributes map[string]any) map[string]any {
+	result := make(map[string]any)
+	for _, key := range []string{"registratsionnyy_nomer", "zavodskoy_nomer_fn"} {
+		value, ok := taskAttributes[key]
+		if !ok || value == nil {
+			continue
+		}
+		if strings.TrimSpace(fmt.Sprint(value)) == "" {
+			continue
+		}
+		result[key] = value
+	}
+	return result
 }
 
 func (s *TaskManagement) cashRegisterEquipmentForLink(
@@ -1243,8 +1373,23 @@ func (s *TaskManagement) Delete(
 	if order == nil && !isEditableStandaloneTask(task) {
 		return conflict("импортированная задача доступна только для просмотра")
 	}
+	storagePaths := make([]string, 0)
+	if s.attachments != nil {
+		paths, err := s.attachments.StoragePathsForOwner(
+			ctx,
+			domain.AttachmentOwnerTask,
+			taskID,
+		)
+		if err != nil {
+			return err
+		}
+		storagePaths = append(storagePaths, paths...)
+	}
 	if err := s.tasks.Delete(ctx, taskID); err != nil {
 		return mapRepositoryError(err)
+	}
+	if s.attachments != nil {
+		s.attachments.RemoveStorageFiles(storagePaths)
 	}
 	if order != nil {
 		if err := s.recordTaskEvent(

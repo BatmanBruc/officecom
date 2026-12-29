@@ -166,12 +166,49 @@ func (s *TaskTypeManagement) UpdateMeta(
 	return s.types.FindByID(ctx, id)
 }
 
-// AttachService прикрепляет услугу к типу задачи. Услуга без группы
-// включается в каждую задачу этого типа и добавляется в заказ.
+var protectedTaskTypeCodes = map[string]struct{}{
+	"cartridge_work":             {},
+	"ordinary":                   {},
+	"cash_register_registration": {},
+}
+
+// Delete удаляет тип задачи, если он не системный и по нему ещё нет задач.
+func (s *TaskTypeManagement) Delete(
+	ctx context.Context,
+	role domain.Role,
+	id uuid.UUID,
+) error {
+	if role != domain.RoleManager && role != domain.RoleAdmin {
+		return fmt.Errorf("%w: удалять типы задач может менеджер или администратор", ErrForbidden)
+	}
+	existing, err := s.types.FindByID(ctx, id)
+	if err != nil {
+		return mapRepositoryError(err)
+	}
+	if _, protected := protectedTaskTypeCodes[existing.Code]; protected {
+		return conflict("системный тип задачи нельзя удалить")
+	}
+	count, err := s.types.CountTasks(ctx, id)
+	if err != nil {
+		return mapRepositoryError(err)
+	}
+	if count > 0 {
+		return conflict("нельзя удалить тип задачи: по нему есть задачи")
+	}
+	if err := s.types.Delete(ctx, id); err != nil {
+		return mapRepositoryError(err)
+	}
+	return nil
+}
+
+// AttachService прикрепляет услугу к типу задачи как вариант выбора.
+// Если группа не указана, услуга попадает в первую группу типа задачи;
+// при отсутствии групп создаётся группа «Услуги».
 func (s *TaskTypeManagement) AttachService(
 	ctx context.Context,
 	role domain.Role,
 	taskTypeID, serviceID uuid.UUID,
+	groupID *uuid.UUID,
 ) (*domain.TaskTypeService, error) {
 	if role != domain.RoleManager && role != domain.RoleAdmin {
 		return nil, fmt.Errorf("%w: изменять услуги типа задачи может менеджер или администратор", ErrForbidden)
@@ -192,6 +229,35 @@ func (s *TaskTypeManagement) AttachService(
 			return nil, invalid("услуга %q уже привязана к типу задачи", service.Name)
 		}
 	}
+
+	var group *domain.TaskTypeServiceGroup
+	if groupID != nil {
+		for index := range taskType.ServiceGroups {
+			if taskType.ServiceGroups[index].ID == *groupID {
+				group = &taskType.ServiceGroups[index]
+				break
+			}
+		}
+		if group == nil {
+			return nil, invalid("группа услуг не найдена")
+		}
+	} else if len(taskType.ServiceGroups) > 0 {
+		group = &taskType.ServiceGroups[0]
+	} else {
+		group = &domain.TaskTypeServiceGroup{
+			ID:         uuid.New(),
+			TaskTypeID: taskTypeID,
+			Code:       "services",
+			Name:       "Услуги",
+			MinSelect:  0,
+			MaxSelect:  100,
+			SortOrder:  0,
+		}
+		if err := s.types.CreateServiceGroup(ctx, group); err != nil {
+			return nil, mapRepositoryError(err)
+		}
+	}
+
 	maxSort := -10
 	for _, existing := range taskType.Services {
 		if existing.SortOrder > maxSort {
@@ -201,6 +267,7 @@ func (s *TaskTypeManagement) AttachService(
 	item := &domain.TaskTypeService{
 		ID:         uuid.New(),
 		TaskTypeID: taskTypeID,
+		GroupID:    &group.ID,
 		ServiceID:  serviceID,
 		Quantity:   1,
 		SortOrder:  maxSort + 10,
@@ -212,7 +279,7 @@ func (s *TaskTypeManagement) AttachService(
 	return item, nil
 }
 
-// DetachService убирает автоматически добавляемую услугу из типа задачи.
+// DetachService убирает вариант услуги из типа задачи.
 func (s *TaskTypeManagement) DetachService(
 	ctx context.Context,
 	role domain.Role,
@@ -234,9 +301,6 @@ func (s *TaskTypeManagement) DetachService(
 	}
 	if target == nil {
 		return ErrNotFound
-	}
-	if target.GroupID != nil {
-		return invalid("можно убрать только услугу, добавляемую в заказ автоматически")
 	}
 	if err := s.types.DeleteService(ctx, taskTypeServiceID); err != nil {
 		return mapRepositoryError(err)

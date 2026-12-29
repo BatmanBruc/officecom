@@ -90,6 +90,15 @@ func run() error {
 		WithBarcodes(barcodeService).
 		WithReturns(repos.Returns).
 		WithTasks(repos.Tasks)
+	attachmentService := service.NewAttachmentService(
+		repos.Attachments,
+		orderService,
+		taskService,
+		repos.Users,
+		cfg.AttachmentsDir,
+	)
+	orderService.WithAttachments(attachmentService)
+	taskService.WithAttachments(attachmentService)
 	tokens := auth.NewManager(cfg.JWTSecret, cfg.AccessTokenTTL)
 	userService := service.NewUserService(
 		tokens,
@@ -135,6 +144,7 @@ func run() error {
 			ClientEquipment:    clientEquipmentService,
 			Tasks:              taskService,
 			TaskTypes:          taskTypeService,
+			Attachments:        attachmentService,
 			Barcodes:           barcodeService,
 			NomenclatureImport: nomenclatureImporter,
 		}),

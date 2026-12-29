@@ -65,6 +65,15 @@ async function onLogout(): Promise<void> {
                 {{ auth.user?.phone || '—' }}
               </dd>
             </div>
+            <div
+              v-if="auth.user?.client_type === 'organization'"
+              class="flex items-center justify-between gap-4 py-3"
+            >
+              <dt class="text-sm text-slate-500">ИНН</dt>
+              <dd class="text-right text-sm font-medium text-slate-900">
+                {{ auth.user?.inn || '—' }}
+              </dd>
+            </div>
             <div class="flex items-center justify-between gap-4 py-3">
               <dt class="text-sm text-slate-500">Аккаунт создан</dt>
               <dd class="text-right text-sm font-medium text-slate-900">{{ createdAt }}</dd>

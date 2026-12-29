@@ -34,10 +34,13 @@ services:
       UPLOAD_ORDERS_URL: http://host.docker.internal:8282/uploadOrders
       UPLOAD_INTERVAL: 30s
       UPLOAD_NOMENCLATURE_URL: http://host.docker.internal:8282/uploadNomenclature
+      ATTACHMENTS_DIR: /app/data/attachments
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:
       - "8080:8080"
+    volumes:
+      - officecom-attachments:/app/data/attachments
     depends_on:
       db:
         condition: service_healthy
@@ -60,3 +63,4 @@ services:
 
 volumes:
   pgdata:
+  officecom-attachments:

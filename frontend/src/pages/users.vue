@@ -11,6 +11,7 @@ import { usersApi, type UserListParams } from '@/api/users'
 import AppBadge from '@/components/ui/AppBadge.vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppCard from '@/components/ui/AppCard.vue'
+import AppCheckbox from '@/components/ui/AppCheckbox.vue'
 import AppEmptyState from '@/components/ui/AppEmptyState.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import AppInput from '@/components/ui/AppInput.vue'
@@ -19,6 +20,12 @@ import AppPhoneInput from '@/components/ui/AppPhoneInput.vue'
 import AppSelect from '@/components/ui/AppSelect.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import { ROLE_LABELS } from '@/constants/roles'
+import {
+  MANDATORY_SECTION,
+  normalizeSections,
+  sectionsForRole,
+  type SectionKey,
+} from '@/constants/sections'
 import { useAuthStore } from '@/stores/auth'
 import type { ClientType, Role, User } from '@/types'
 import { errorText, showErrors } from '@/utils/errors'
@@ -42,6 +49,7 @@ const selected = ref<User | null>(null)
 const createForm = reactive({
   client_type: 'individual' as ClientType,
   organization_name: '',
+  inn: '',
   last_name: '',
   first_name: '',
   middle_name: '',
@@ -49,11 +57,13 @@ const createForm = reactive({
   phone: '',
   password: '',
   role: 'client' as Exclude<Role, 'admin'>,
+  sections: [] as SectionKey[],
 })
 
 const editForm = reactive({
   client_type: 'individual' as ClientType,
   organization_name: '',
+  inn: '',
   last_name: '',
   first_name: '',
   middle_name: '',
@@ -61,12 +71,14 @@ const editForm = reactive({
   phone: '',
   role: 'manager' as Exclude<Role, 'client'>,
   is_active: true,
+  sections: [] as SectionKey[],
 })
 
 function validateUserForm(
   form: {
     client_type: ClientType
     organization_name: string
+    inn: string
     last_name: string
     first_name: string
     email: string
@@ -79,6 +91,9 @@ function validateUserForm(
   const errors: string[] = []
   if (isClient && form.client_type === 'organization') {
     if (!form.organization_name.trim()) errors.push('Заполните поле «Название организации»')
+    if (form.inn.trim() && !/^(\d{10}|\d{12})$/.test(form.inn.trim())) {
+      errors.push('ИНН должен содержать 10 или 12 цифр')
+    }
   } else {
     if (!form.last_name.trim()) errors.push('Заполните поле «Фамилия»')
     if (!form.first_name.trim()) errors.push('Заполните поле «Имя»')
@@ -147,11 +162,40 @@ watch([role, search], () => {
   }, 300)
 })
 
+watch(
+  () => createForm.role,
+  (nextRole) => {
+    if (!showCreate.value) return
+    createForm.sections = normalizeSections(nextRole)
+  },
+)
+
+watch(
+  () => editForm.role,
+  (nextRole) => {
+    if (!showEdit.value || selected.value?.role === 'client') return
+    editForm.sections = normalizeSections(nextRole, editForm.sections)
+  },
+)
+
+function toggleSection(
+  form: { role: Role; sections: SectionKey[] },
+  key: SectionKey,
+  checked: boolean,
+): void {
+  if (key === MANDATORY_SECTION) return
+  const next = checked
+    ? [...form.sections, key]
+    : form.sections.filter((item) => item !== key)
+  form.sections = normalizeSections(form.role, next)
+}
+
 onMounted(load)
 
 function openCreate(): void {
   createForm.client_type = 'individual'
   createForm.organization_name = ''
+  createForm.inn = ''
   createForm.last_name = ''
   createForm.first_name = ''
   createForm.middle_name = ''
@@ -159,6 +203,7 @@ function openCreate(): void {
   createForm.phone = ''
   createForm.password = ''
   createForm.role = 'client'
+  createForm.sections = []
   showCreate.value = true
 }
 
@@ -170,7 +215,10 @@ async function submitCreate(): Promise<void> {
   }
   saving.value = true
   try {
-    await usersApi.create({ ...createForm })
+    await usersApi.create({
+      ...createForm,
+      ...(createForm.role !== 'client' ? { sections: createForm.sections } : {}),
+    })
     showCreate.value = false
     page.value = 1
     await load()
@@ -185,6 +233,7 @@ function openEdit(user: User): void {
   selected.value = user
   editForm.client_type = user.client_type ?? 'individual'
   editForm.organization_name = user.organization_name ?? ''
+  editForm.inn = user.inn ?? ''
   editForm.last_name = user.last_name
   editForm.first_name = user.first_name
   editForm.middle_name = user.middle_name
@@ -192,6 +241,10 @@ function openEdit(user: User): void {
   editForm.phone = user.phone ?? ''
   editForm.role = user.role === 'engineer' ? 'engineer' : 'manager'
   editForm.is_active = user.is_active
+  editForm.sections =
+    user.role === 'client'
+      ? []
+      : normalizeSections(editForm.role, user.sections)
   showEdit.value = true
 }
 
@@ -211,13 +264,16 @@ async function submitEdit(): Promise<void> {
     await usersApi.update(selected.value.id, {
       client_type: editForm.client_type,
       organization_name: editForm.organization_name,
+      inn: editForm.inn,
       last_name: editForm.last_name,
       first_name: editForm.first_name,
       middle_name: editForm.middle_name,
       email: editForm.email,
       phone: editForm.phone,
       is_active: editForm.is_active,
-      ...(selected.value.role !== 'client' ? { role: editForm.role } : {}),
+      ...(selected.value.role !== 'client'
+        ? { role: editForm.role, sections: editForm.sections }
+        : {}),
     })
     showEdit.value = false
     await load()
@@ -320,6 +376,9 @@ function changePage(next: number): void {
                     <div class="min-w-0">
                       <p class="truncate font-medium text-slate-900">{{ formatPersonName(user) }}</p>
                       <p class="truncate text-xs text-slate-500">{{ user.email }}</p>
+                      <p v-if="user.inn" class="truncate text-xs text-slate-400">
+                        ИНН {{ user.inn }}
+                      </p>
                     </div>
                   </div>
                 </td>
@@ -380,6 +439,20 @@ function changePage(next: number): void {
     >
       <form class="space-y-4" novalidate @submit.prevent="submitCreate">
         <AppSelect v-model="createForm.role" label="Роль" :options="createRoleOptions" />
+        <div v-if="createForm.role !== 'client'" class="space-y-2">
+          <p class="text-sm font-medium text-slate-800">Разделы</p>
+          <div class="grid gap-2 sm:grid-cols-2">
+            <AppCheckbox
+              v-for="section in sectionsForRole(createForm.role)"
+              :key="section.key"
+              :model-value="createForm.sections.includes(section.key)"
+              :disabled="section.key === MANDATORY_SECTION"
+              @update:model-value="toggleSection(createForm, section.key, $event)"
+            >
+              {{ section.label }}
+            </AppCheckbox>
+          </div>
+        </div>
         <AppSelect
           v-if="createForm.role === 'client'"
           v-model="createForm.client_type"
@@ -391,6 +464,11 @@ function changePage(next: number): void {
           v-model="createForm.organization_name"
           label="Название организации"
           required
+        />
+        <AppInput
+          v-if="createForm.role === 'client' && createForm.client_type === 'organization'"
+          v-model="createForm.inn"
+          label="ИНН"
         />
         <template v-else>
           <AppInput v-model="createForm.last_name" label="Фамилия" required />
@@ -431,6 +509,11 @@ function changePage(next: number): void {
           label="Название организации"
           required
         />
+        <AppInput
+          v-if="selected.role === 'client' && editForm.client_type === 'organization'"
+          v-model="editForm.inn"
+          label="ИНН"
+        />
         <template v-else>
           <AppInput v-model="editForm.last_name" label="Фамилия" required />
           <AppInput v-model="editForm.first_name" label="Имя" required />
@@ -444,6 +527,20 @@ function changePage(next: number): void {
           label="Роль"
           :options="editRoleOptions"
         />
+        <div v-if="selected.role !== 'client'" class="space-y-2">
+          <p class="text-sm font-medium text-slate-800">Разделы</p>
+          <div class="grid gap-2 sm:grid-cols-2">
+            <AppCheckbox
+              v-for="section in sectionsForRole(editForm.role)"
+              :key="section.key"
+              :model-value="editForm.sections.includes(section.key)"
+              :disabled="section.key === MANDATORY_SECTION"
+              @update:model-value="toggleSection(editForm, section.key, $event)"
+            >
+              {{ section.label }}
+            </AppCheckbox>
+          </div>
+        </div>
         <a-checkbox v-model:checked="editForm.is_active">Аккаунт активен</a-checkbox>
         <div class="flex justify-end gap-2 pt-2">
           <AppButton variant="secondary" @click="showEdit = false">Отмена</AppButton>

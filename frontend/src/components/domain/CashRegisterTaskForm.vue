@@ -45,6 +45,7 @@ interface CatalogItem {
   fnTerm?: string
   productTypeId?: number | null
   productTypeCode?: string
+  registered?: boolean
   price?: number
 }
 
@@ -74,7 +75,11 @@ const emit = defineEmits<{
 const initialWorkflow = parseCashRegisterWorkflow(props.initialTask?.attributes?.workflow_steps)
 const fields = computed(() => activeTaskFields(props.taskType.fields))
 const visibleFields = computed(() =>
-  fields.value.filter((field) => field.field_key !== 'ffd'),
+  fields.value.filter(
+    (field) =>
+      field.field_key !== 'ffd' &&
+      field.field_key !== 'registratsionnyy_nomer',
+  ),
 )
 const fieldValues = ref<Record<string, unknown>>(
   initTaskFieldValues(props.taskType.fields, props.initialTask?.attributes),
@@ -199,6 +204,7 @@ function productItems(): CatalogItem[] {
     fnTerm: fnTermFromAttributes(item.attributes),
     productTypeId: item.product_type_id,
     productTypeCode: item.product_type?.code,
+    registered: hasCashRegisterRegistrationNumber(item.attributes),
     price: item.price,
   }))
 }
@@ -222,7 +228,22 @@ function isCashRegisterProduct(product: Product): boolean {
   ) {
     return false
   }
-  return productTypeMatches(product, ['cash_register', 'kassa'], (name) => name.includes('касс'))
+  return productTypeMatches(
+    product,
+    ['cash_register', 'kassa'],
+    (typeName) =>
+      typeName.trim() === 'касса' ||
+      typeName.trim() === 'кассы',
+  )
+}
+
+function hasCashRegisterRegistrationNumber(
+  attributes: Record<string, unknown> | undefined,
+): boolean {
+  if (!attributes) return false
+  return ['registratsionnyy_nomer', 'registration_number', 'reg_number'].some(
+    (key) => String(attributes[key] ?? '').trim() !== '',
+  )
 }
 
 function isFnProduct(product: Product): boolean {
@@ -329,7 +350,7 @@ const step2Modes = [
 const productCatalog = computed(() => productItems())
 const step2Options = computed(() => {
   if (step2Mode.value === 'product') {
-    return productCatalog.value.filter((item) => item.cashRegister)
+    return productCatalog.value.filter((item) => item.cashRegister && !item.registered)
   }
   return []
 })
@@ -608,6 +629,10 @@ async function handleScannedCode(rawCode: string): Promise<void> {
     if (product) {
       if (!isCashRegisterProduct(product)) {
         message.error('Товар не относится к типу «Касса»')
+        return
+      }
+      if (hasCashRegisterRegistrationNumber(product.attributes)) {
+        message.error('Касса уже зарегистрирована')
         return
       }
       if (!products.value.some((item) => item.id === product.id)) {

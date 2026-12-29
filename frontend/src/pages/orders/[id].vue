@@ -19,7 +19,8 @@ import { taskTypesApi } from '@/api/taskTypes'
 import { usersApi } from '@/api/users'
 import { useAutoRefresh } from '@/composables/autoRefresh'
 import { useBarcodeContext } from '@/composables/barcodeContext'
-import CartridgeTaskForm from '@/components/domain/CartridgeTaskForm.vue'
+import TaskTypeForm from '@/components/domain/TaskTypeForm.vue'
+import AttachmentPanel from '@/components/domain/AttachmentPanel.vue'
 import DetailRow from '@/components/domain/DetailRow.vue'
 import NewCompanyEquipmentModal from '@/components/domain/NewCompanyEquipmentModal.vue'
 import OrderSketchCard from '@/components/domain/OrderSketchCard.vue'
@@ -44,6 +45,7 @@ import {
   PAYMENT_METHOD_LABELS,
   TASK_STATUS_META,
 } from '@/constants/orders'
+import { CASH_REGISTER_TASK_TYPE_ID } from '@/constants/taskTypes'
 import { useAuthStore } from '@/stores/auth'
 import type {
   ClientEquipment,
@@ -65,7 +67,7 @@ import type {
 import { errorText, showErrors } from '@/utils/errors'
 import { isPhoneComplete } from '@/utils/phone'
 import { printBarcodeLabel, printQrLabel, qrCodePngDataUrl } from '@/utils/barcode'
-import { formatDate, formatDateTime, formatPersonName, formatPrice, shortId } from '@/utils/format'
+import { formatDate, formatDateTime, formatPersonName, formatPrice, shortId, toDateInput } from '@/utils/format'
 
 const props = defineProps<{ id: string }>()
 const auth = useAuthStore()
@@ -93,6 +95,7 @@ const editOrderForm = ref<EditOrderForm>({
   address: '',
   comment: '',
   isAsap: false,
+  workStartDate: '',
   dueDate: '',
 })
 
@@ -152,6 +155,7 @@ const taskStatusTask = ref<OrderTask | null>(null)
 const taskStatusTarget = ref<TaskStatus | null>(null)
 const taskStatusReason = ref('')
 const taskStatusWorkDone = ref('')
+const taskStatusRegistrationNumber = ref('')
 const taskStatusSaving = ref(false)
 
 const showTaskModal = ref(false)
@@ -445,6 +449,7 @@ interface EditOrderForm {
   address: string
   comment: string
   isAsap: boolean
+  workStartDate: string
   dueDate: string
 }
 
@@ -569,6 +574,7 @@ function openEditOrder(): void {
     address: order.value.address ?? '',
     comment: order.value.comment ?? '',
     isAsap: order.value.is_asap,
+    workStartDate: toDateInput(order.value.work_start_date),
     dueDate: toDateTimeLocal(order.value.due_date),
   }
   showEditOrderModal.value = true
@@ -606,6 +612,10 @@ async function saveOrderEdit(): Promise<void> {
       address: form.fulfillment === 'delivery' ? form.address.trim() : '',
       comment: form.comment.trim(),
       is_asap: form.isAsap,
+      work_start_date: form.workStartDate
+        ? new Date(`${form.workStartDate}T00:00:00.000Z`).toISOString()
+        : null,
+      clear_work_start_date: !form.workStartDate,
       due_date: !form.isAsap && form.dueDate ? new Date(form.dueDate).toISOString() : null,
       clear_due_date: !form.isAsap && !form.dueDate,
     })
@@ -975,6 +985,10 @@ function openTaskDetails(task: OrderTask, syncQuery = true): void {
   }
 }
 
+function openTaskPage(task: OrderTask): void {
+  void router.push({ name: 'task-detail', params: { id: task.id } })
+}
+
 function closeTaskDetails(): void {
   showTaskDetailsModal.value = false
   detailsTask.value = null
@@ -1075,6 +1089,9 @@ function openTaskStatusModal(task: OrderTask, target: TaskStatus): void {
   taskStatusTarget.value = target
   taskStatusReason.value = ''
   taskStatusWorkDone.value = ''
+  taskStatusRegistrationNumber.value = String(
+    task.attributes?.registratsionnyy_nomer ?? '',
+  ).trim()
   showTaskStatusModal.value = true
 }
 
@@ -1088,6 +1105,9 @@ async function saveTaskStatus(): Promise<void> {
   const task = taskStatusTask.value
   const reason = taskStatusReason.value.trim()
   const workDone = taskStatusWorkDone.value.trim()
+  const registrationNumber = taskStatusRegistrationNumber.value.trim()
+  const needsRegistration =
+    target === 'done' && task.task_type_id === CASH_REGISTER_TASK_TYPE_ID
   const errors: string[] = []
   if (target === 'postponed' && !reason) {
     errors.push('Укажите причину откладывания')
@@ -1097,6 +1117,9 @@ async function saveTaskStatus(): Promise<void> {
   }
   if (target === 'refused' && !reason) {
     errors.push('Укажите причину отказа')
+  }
+  if (needsRegistration && !registrationNumber) {
+    errors.push('Укажите регистрационный номер кассы')
   }
   if (errors.length) {
     showErrors(errors)
@@ -1110,6 +1133,14 @@ async function saveTaskStatus(): Promise<void> {
       ...(target === 'postponed' ? { postpone_reason: reason } : {}),
       ...(target === 'done' ? { work_done: workDone } : {}),
       ...(target === 'refused' ? { return_reason: reason } : {}),
+      ...(needsRegistration
+        ? {
+            attributes: {
+              ...(task.attributes ?? {}),
+              registratsionnyy_nomer: registrationNumber,
+            },
+          }
+        : {}),
     })
     showTaskStatusModal.value = false
     await load()
@@ -1635,10 +1666,18 @@ async function saveItems(): Promise<void> {
           <AppButton
             v-if="canManage || isEngineer"
             size="sm"
-            variant="primary"
+            variant="secondary"
             @click="openTaskDetails(task)"
           >
-            Открыть
+            Детали
+          </AppButton>
+          <AppButton
+            v-if="canManage || isEngineer"
+            size="sm"
+            variant="primary"
+            @click="openTaskPage(task)"
+          >
+            Открыть задачу
           </AppButton>
           <AppButton
             v-for="target in taskStatusActions(task)"
@@ -1759,6 +1798,7 @@ async function saveItems(): Promise<void> {
                 <DetailRow label="Менеджер">{{ order.manager ? formatPersonName(order.manager) : '—' }}</DetailRow>
                 <DetailRow v-if="order.master" label="Мастер">{{ order.master }}</DetailRow>
                 <DetailRow label="Создан">{{ formatDateTime(order.created_at) }}</DetailRow>
+                <DetailRow label="Начало работ">{{ formatDate(order.work_start_date) }}</DetailRow>
                 <DetailRow label="Выполнение">
                   {{ order.is_asap ? 'Как можно скорее' : formatDateTime(order.due_date) }}
                 </DetailRow>
@@ -1858,6 +1898,8 @@ async function saveItems(): Promise<void> {
         </template>
       </OrderSketchCard>
 
+      <AttachmentPanel owner-type="order" :owner-id="order.id" />
+
       <div class="grid gap-6">
         <section class="space-y-4 rounded-2xl border border-slate-200 bg-white p-5">
           <h2 class="text-base font-semibold text-slate-900">История</h2>
@@ -1945,6 +1987,16 @@ async function saveItems(): Promise<void> {
           :rows="3"
           :maxlength="2000"
         />
+        <div>
+          <label class="mb-1.5 block text-sm font-medium text-slate-700">
+            Дата начала работ
+          </label>
+          <a-input
+            v-model:value="editOrderForm.workStartDate"
+            type="date"
+            class="w-full"
+          />
+        </div>
         <div>
           <a-checkbox v-model:checked="editOrderForm.isAsap">Как можно скорее</a-checkbox>
         </div>
@@ -2202,7 +2254,7 @@ async function saveItems(): Promise<void> {
           :options="taskTypes.map((type) => ({ value: type.id, label: type.name }))"
           placeholder="Выберите тип задачи"
         />
-        <CartridgeTaskForm
+        <TaskTypeForm
           v-if="selectedTaskTypeId"
           :key="selectedTaskTypeId"
           :client-id="order?.client?.id || ''"
@@ -2230,7 +2282,7 @@ async function saveItems(): Promise<void> {
           Тип задачи: <span class="font-medium text-slate-900">{{ editingTask.task_type_name }}</span>
         </p>
         <a-spin :spinning="editTaskSaving">
-          <CartridgeTaskForm
+          <TaskTypeForm
             :key="editingTask.id"
             :client-id="order?.client?.id || ''"
             :client-phone="order?.contact_phone || order?.client?.phone || ''"
@@ -2394,9 +2446,19 @@ async function saveItems(): Promise<void> {
               Заказ: {{ order ? `#${order.number || order.external_id || shortId(order.id)}` : shortId(detailsTask.order_id ?? '') }}
             </p>
           </div>
-          <AppBadge :tone="TASK_STATUS_META[detailsTask.status].tone">
-            {{ TASK_STATUS_META[detailsTask.status].label }}
-          </AppBadge>
+          <div class="flex shrink-0 items-center gap-2">
+            <AppButton
+              v-if="canManage || isEngineer"
+              size="sm"
+              variant="secondary"
+              @click="openTaskPage(detailsTask)"
+            >
+              Открыть задачу
+            </AppButton>
+            <AppBadge :tone="TASK_STATUS_META[detailsTask.status].tone">
+              {{ TASK_STATUS_META[detailsTask.status].label }}
+            </AppBadge>
+          </div>
         </div>
 
         <dl class="grid gap-x-6 gap-y-3 rounded-xl border border-slate-200 bg-slate-50/60 p-4 text-sm sm:grid-cols-2">
@@ -2585,6 +2647,15 @@ async function saveItems(): Promise<void> {
           label="Что сделано"
           :rows="4"
           :maxlength="2000"
+        />
+        <AppInput
+          v-if="
+            taskStatusTarget === 'done' &&
+            taskStatusTask?.task_type_id === CASH_REGISTER_TASK_TYPE_ID
+          "
+          v-model="taskStatusRegistrationNumber"
+          label="Регистрационный номер"
+          required
         />
         <AppTextarea
           v-if="taskStatusTarget === 'refused'"

@@ -11,7 +11,6 @@ import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { ApiError } from '@/api/client'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppInput from '@/components/ui/AppInput.vue'
-import { homeRouteName } from '@/constants/roles'
 import { useAuthStore } from '@/stores/auth'
 import { showErrors } from '@/utils/errors'
 
@@ -39,9 +38,7 @@ async function submit(): Promise<void> {
   try {
     await auth.login({ email: form.email, password: form.password })
     const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : ''
-    await router.replace(
-      redirect.startsWith('/') ? redirect : { name: homeRouteName(auth.role) },
-    )
+    await router.replace(redirect.startsWith('/') ? redirect : auth.homePath)
   } catch (e) {
     message.error(e instanceof ApiError ? e.message : 'Не удалось войти')
   } finally {

@@ -68,6 +68,10 @@ export const taskTypesApi = {
     return data
   },
 
+  async remove(id: string): Promise<void> {
+    await http.delete(`/task-types/${id}`)
+  },
+
   async createField(
     typeId: string,
     payload: CreateTaskTypeFieldPayload,
@@ -95,10 +99,14 @@ export const taskTypesApi = {
     return data
   },
 
-  async attachService(taskTypeId: string, serviceId: string): Promise<TaskTypeService> {
+  async attachService(
+    taskTypeId: string,
+    serviceId: string,
+    groupId?: string,
+  ): Promise<TaskTypeService> {
     const { data } = await http.post<TaskTypeService>(
       `/task-types/${taskTypeId}/services`,
-      { service_id: serviceId },
+      { service_id: serviceId, ...(groupId ? { group_id: groupId } : {}) },
     )
     return data
   },

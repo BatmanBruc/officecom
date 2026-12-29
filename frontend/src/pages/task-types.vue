@@ -63,6 +63,7 @@ const editType = ref<TaskType | null>(null)
 const editForm = reactive({ name: '', description: '', isActive: true })
 const showEdit = ref(false)
 const editSaving = ref(false)
+const deletingTypeId = ref('')
 
 const fieldType = ref<TaskType | null>(null)
 const fieldForm = reactive({
@@ -80,6 +81,7 @@ const showOption = ref(false)
 const optionSaving = ref(false)
 
 const serviceTarget = ref<TaskType | null>(null)
+const serviceGroupId = ref('')
 const showService = ref(false)
 const serviceForm = reactive({ serviceId: '' })
 const serviceSaving = ref(false)
@@ -284,6 +286,20 @@ async function saveEditType(): Promise<void> {
   }
 }
 
+async function removeType(type: TaskType): Promise<void> {
+  if (!window.confirm(`Удалить тип задачи «${type.name}»? Действие необратимо.`)) return
+  deletingTypeId.value = type.id
+  try {
+    await taskTypesApi.remove(type.id)
+    await load()
+    message.success('Тип задачи удалён')
+  } catch (caught) {
+    message.error(apiErrorText(caught, 'Не удалось удалить тип задачи'))
+  } finally {
+    deletingTypeId.value = ''
+  }
+}
+
 function openAddField(type: TaskType): void {
   fieldType.value = type
   fieldForm.label = ''
@@ -384,14 +400,19 @@ function optionsSummary(field: TaskTypeField): string {
     .join(', ')
 }
 
-function automaticServices(type: TaskType): TaskTypeService[] {
-  return [...type.services]
-    .filter((item) => !item.group_id)
+function serviceGroups(type: TaskType) {
+  return [...type.service_groups].sort((left, right) => left.sort_order - right.sort_order)
+}
+
+function serviceItems(type: TaskType, groupId: string): TaskTypeService[] {
+  return type.services
+    .filter((item) => item.group_id === groupId)
     .sort((left, right) => left.sort_order - right.sort_order)
 }
 
-function openAddService(type: TaskType): void {
+function openAddService(type: TaskType, groupId = ''): void {
   serviceTarget.value = type
+  serviceGroupId.value = groupId
   serviceForm.serviceId = ''
   showService.value = true
   serviceOptions.value = []
@@ -414,7 +435,7 @@ async function saveService(): Promise<void> {
   }
   serviceSaving.value = true
   try {
-    await taskTypesApi.attachService(type.id, serviceForm.serviceId)
+    await taskTypesApi.attachService(type.id, serviceForm.serviceId, serviceGroupId.value || undefined)
     showService.value = false
     await load()
   } catch (caught) {
@@ -480,6 +501,15 @@ async function removeService(type: TaskType, item: TaskTypeService): Promise<voi
                   <template #icon><AppIcon name="plus" class="size-4" /></template>
                   Поле
                 </AppButton>
+                <a-button
+                  type="text"
+                  danger
+                  size="small"
+                  :loading="deletingTypeId === type.id"
+                  @click="removeType(type)"
+                >
+                  Удалить
+                </a-button>
               </div>
             </div>
 
@@ -528,33 +558,63 @@ async function removeService(type: TaskType, item: TaskTypeService): Promise<voi
             <div class="mt-4 border-t border-slate-100 pt-4">
               <div class="flex items-center justify-between gap-2">
                 <p class="text-xs font-medium uppercase tracking-wide text-slate-400">
-                  Услуги в заказе
+                  Варианты услуг
                 </p>
-                <AppButton size="sm" variant="secondary" @click="openAddService(type)">
+                <AppButton
+                  v-if="serviceGroups(type).length === 0"
+                  size="sm"
+                  variant="secondary"
+                  @click="openAddService(type)"
+                >
                   <template #icon><AppIcon name="plus" class="size-4" /></template>
                   Услуга
                 </AppButton>
               </div>
-              <div v-if="automaticServices(type).length === 0" class="mt-2 text-sm text-slate-500">
-                Услуги не прикреплены.
+              <div v-if="serviceGroups(type).length === 0" class="mt-2 text-sm text-slate-500">
+                Варианты услуг не добавлены.
               </div>
               <div v-else class="mt-2 space-y-2">
                 <div
-                  v-for="item in automaticServices(type)"
-                  :key="item.id"
-                  class="flex items-center justify-between gap-3 rounded-xl border border-slate-200 px-3 py-2.5"
+                  v-for="group in serviceGroups(type)"
+                  :key="group.id"
+                  class="rounded-xl border border-slate-200"
                 >
-                  <p class="truncate text-sm font-medium text-slate-900">
-                    {{ item.service?.name ?? 'Услуга' }}
-                  </p>
-                  <a-button
-                    type="text"
-                    danger
-                    size="small"
-                    @click="removeService(type, item)"
+                  <div class="flex items-center justify-between gap-2 px-3 py-2">
+                    <p class="text-sm font-medium text-slate-900">{{ group.name }}</p>
+                    <AppButton
+                      size="sm"
+                      variant="ghost"
+                      @click="openAddService(type, group.id)"
+                    >
+                      <template #icon><AppIcon name="plus" class="size-4" /></template>
+                      Услуга
+                    </AppButton>
+                  </div>
+                  <div
+                    v-if="serviceItems(type, group.id).length"
+                    class="max-h-40 overflow-y-auto border-t border-slate-100 px-3 py-1"
                   >
-                    Убрать
-                  </a-button>
+                    <div
+                      v-for="item in serviceItems(type, group.id)"
+                      :key="item.id"
+                      class="flex items-center justify-between gap-2 py-1"
+                    >
+                      <p class="truncate text-sm text-slate-700">
+                        {{ item.service?.name ?? 'Услуга' }}
+                      </p>
+                      <a-button
+                        type="text"
+                        danger
+                        size="small"
+                        @click="removeService(type, item)"
+                      >
+                        Убрать
+                      </a-button>
+                    </div>
+                  </div>
+                  <p v-else class="border-t border-slate-100 px-3 py-2 text-sm text-slate-500">
+                    Нет услуг
+                  </p>
                 </div>
               </div>
             </div>
@@ -684,7 +744,7 @@ async function removeService(type: TaskType, item: TaskTypeService): Promise<voi
 
     <AppModal
       v-if="showService && serviceTarget"
-      title="Услуга в заказе"
+      title="Вариант услуги"
       @close="showService = false"
     >
       <div class="space-y-4">
@@ -704,7 +764,7 @@ async function removeService(type: TaskType, item: TaskTypeService): Promise<voi
       </div>
       <template #footer>
         <AppButton variant="secondary" @click="showService = false">Отмена</AppButton>
-        <AppButton :loading="serviceSaving" @click="saveService">Прикрепить</AppButton>
+        <AppButton :loading="serviceSaving" @click="saveService">Добавить</AppButton>
       </template>
     </AppModal>
   </div>

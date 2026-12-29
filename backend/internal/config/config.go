@@ -41,6 +41,9 @@ type Config struct {
 	// UploadNomenclatureURL — адрес источника номенклатуры.
 	UploadNomenclatureURL string
 
+	// AttachmentsDir — каталог для файлов, прикреплённых к заказам и задачам.
+	AttachmentsDir string
+
 	// PublicBaseURL — адрес фронтенда для формирования публичных ссылок.
 	PublicBaseURL string
 
@@ -68,8 +71,9 @@ func Load() (*Config, error) {
 			"UPLOAD_NOMENCLATURE_URL",
 			"http://localhost:8282/uploadNomenclature",
 		),
-		PublicBaseURL: strings.TrimRight(env("PUBLIC_BASE_URL", "http://localhost:5173"), "/"),
-		LogLevel:      logLevel(env("LOG_LEVEL", "info")),
+		AttachmentsDir: env("ATTACHMENTS_DIR", "./data/attachments"),
+		PublicBaseURL:  strings.TrimRight(env("PUBLIC_BASE_URL", "http://localhost:5173"), "/"),
+		LogLevel:       logLevel(env("LOG_LEVEL", "info")),
 	}
 
 	var problems []string

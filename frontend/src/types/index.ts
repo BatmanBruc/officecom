@@ -18,12 +18,14 @@ export interface User {
   role: Role
   client_type?: ClientType
   organization_name?: string
+  inn?: string
   last_name: string
   first_name: string
   middle_name: string
   email: string
   phone?: string
   is_active: boolean
+  sections?: string[]
   created_at: string
   competencies?: TaskType[]
 }
@@ -95,6 +97,7 @@ export interface OrderParticipant {
   id: string
   client_type?: ClientType
   organization_name?: string
+  inn?: string
   last_name: string
   first_name: string
   middle_name: string
@@ -274,6 +277,19 @@ export interface TaskHistoryItem {
   created_at: string
 }
 
+export interface Attachment {
+  id: string
+  order_id?: string
+  task_id?: string
+  file_name: string
+  content_type: string
+  size: number
+  uploaded_by_id?: string | null
+  uploaded_by_name: string
+  url?: string
+  created_at: string
+}
+
 export interface Order {
   id: string
   external_id?: string
@@ -303,6 +319,7 @@ export interface Order {
   address: string
   comment: string
   is_asap: boolean
+  work_start_date: string | null
   due_date: string | null
 
   status_history: OrderStatusHistory[]
@@ -398,6 +415,7 @@ export interface CreateOrderPayload {
   address?: string
   comment?: string
   is_asap?: boolean
+  work_start_date?: string | null
   due_date?: string | null
   payment_method: PaymentMethod
 }
@@ -409,6 +427,8 @@ export type UpdateOrderPayload = Partial<CreateOrderPayload> & {
   address?: string
   comment?: string
   is_asap?: boolean
+  work_start_date?: string | null
+  clear_work_start_date?: boolean
   due_date?: string | null
   clear_due_date?: boolean
 }

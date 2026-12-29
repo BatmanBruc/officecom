@@ -22,10 +22,11 @@ type TaskTypeManagementService interface {
 	Create(ctx context.Context, role domain.Role, input domain.TaskType) (*domain.TaskType, error)
 	Update(ctx context.Context, role domain.Role, id uuid.UUID, input domain.TaskType) (*domain.TaskType, error)
 	UpdateMeta(ctx context.Context, role domain.Role, id uuid.UUID, input service.UpdateTaskTypeMetaInput) (*domain.TaskType, error)
+	Delete(ctx context.Context, role domain.Role, id uuid.UUID) error
 	CreateField(ctx context.Context, role domain.Role, taskTypeID uuid.UUID, input service.CreateTaskTypeFieldInput) (*domain.TaskTypeField, error)
 	SetFieldActive(ctx context.Context, role domain.Role, taskTypeID, fieldID uuid.UUID, active bool) error
 	CreateFieldOption(ctx context.Context, role domain.Role, taskTypeID, fieldID uuid.UUID, input service.CreateTaskTypeFieldOptionInput) (*domain.TaskTypeFieldOption, error)
-	AttachService(ctx context.Context, role domain.Role, taskTypeID, serviceID uuid.UUID) (*domain.TaskTypeService, error)
+	AttachService(ctx context.Context, role domain.Role, taskTypeID, serviceID uuid.UUID, groupID *uuid.UUID) (*domain.TaskTypeService, error)
 	DetachService(ctx context.Context, role domain.Role, taskTypeID, taskTypeServiceID uuid.UUID) error
 }
 
@@ -151,6 +152,25 @@ func (h *TaskTypeHandler) UpdateMeta(c *gin.Context) {
 		return
 	}
 	response.JSON(c, http.StatusOK, item)
+}
+
+// Delete — DELETE /task-types/:taskTypeID.
+func (h *TaskTypeHandler) Delete(c *gin.Context) {
+	claims, ok := middleware.CurrentClaims(c)
+	if !ok {
+		response.Error(c, http.StatusUnauthorized, "unauthorized", "Требуется авторизация")
+		return
+	}
+	id, err := uuid.Parse(c.Param("taskTypeID"))
+	if err != nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "taskTypeID должен быть UUID")
+		return
+	}
+	if err := h.types.Delete(c.Request.Context(), claims.Role, id); err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
 }
 
 type createTaskTypeFieldRequest struct {
@@ -285,7 +305,8 @@ func (h *TaskTypeHandler) CreateFieldOption(c *gin.Context) {
 }
 
 type attachTaskTypeServiceRequest struct {
-	ServiceID uuid.UUID `json:"service_id"`
+	ServiceID uuid.UUID  `json:"service_id"`
+	GroupID   *uuid.UUID `json:"group_id"`
 }
 
 // AttachService — POST /task-types/:taskTypeID/services.
@@ -310,7 +331,7 @@ func (h *TaskTypeHandler) AttachService(c *gin.Context) {
 		return
 	}
 	item, err := h.types.AttachService(
-		c.Request.Context(), claims.Role, taskTypeID, request.ServiceID,
+		c.Request.Context(), claims.Role, taskTypeID, request.ServiceID, request.GroupID,
 	)
 	if err != nil {
 		writeServiceError(c, err)

@@ -36,6 +36,14 @@ export function formatDate(value?: string | null): string {
   }).format(date)
 }
 
+/** Преобразует ISO-дату в значение для поля type="date". */
+export function toDateInput(value?: string | null): string {
+  if (!value) return ''
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return ''
+  return date.toISOString().slice(0, 10)
+}
+
 /** Короткий идентификатор для карточек и заголовков. */
 export function shortId(id: string): string {
   return id.slice(0, 8).toUpperCase()

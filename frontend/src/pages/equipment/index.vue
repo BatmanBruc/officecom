@@ -68,6 +68,7 @@ const clientSaving = ref(false)
 const clientForm = reactive({
   clientType: 'individual' as ClientType,
   organizationName: '',
+  inn: '',
   last_name: '',
   first_name: '',
   middle_name: '',
@@ -269,6 +270,7 @@ async function searchClients(query: string): Promise<void> {
 function openClientModal(): void {
   clientForm.clientType = 'individual'
   clientForm.organizationName = ''
+  clientForm.inn = ''
   clientForm.last_name = ''
   clientForm.first_name = ''
   clientForm.middle_name = ''
@@ -299,6 +301,7 @@ async function createClient(): Promise<void> {
       client_type: clientForm.clientType,
       organization_name:
         clientForm.clientType === 'organization' ? clientForm.organizationName.trim() : '',
+      inn: clientForm.clientType === 'organization' ? clientForm.inn.trim() : '',
       last_name: clientForm.clientType === 'individual' ? clientForm.last_name.trim() : '',
       first_name: clientForm.clientType === 'individual' ? clientForm.first_name.trim() : '',
       middle_name: clientForm.clientType === 'individual' ? clientForm.middle_name.trim() : '',
@@ -649,6 +652,11 @@ function attributeSummary(item: EquipmentItem): string {
           v-model="clientForm.organizationName"
           label="Название организации"
           required
+        />
+        <AppInput
+          v-if="clientForm.clientType === 'organization'"
+          v-model="clientForm.inn"
+          label="ИНН"
         />
         <div v-else class="grid gap-4 sm:grid-cols-2">
           <AppInput v-model="clientForm.last_name" label="Фамилия" required />

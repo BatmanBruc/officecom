@@ -80,8 +80,10 @@ type UpdateUserInput struct {
 	Phone            *string
 	ClientType       *domain.ClientType
 	OrganizationName *string
+	INN              *string
 	Role             *domain.Role
 	IsActive         *bool
+	Sections         *[]string
 }
 
 // UpdateCompetenciesInput — замена набора типов задач инженера.
@@ -190,8 +192,10 @@ type CreateUserInput struct {
 	Phone            string
 	ClientType       domain.ClientType
 	OrganizationName string
+	INN              string
 	Password         string
 	Role             domain.Role
+	Sections         *[]string
 }
 
 // CreateUser создаёт клиента, менеджера или инженера.
@@ -224,6 +228,7 @@ func (s *UserService) CreateUser(
 	middleName := strings.TrimSpace(input.MiddleName)
 	clientType := domain.ClientTypeIndividual
 	organizationName := ""
+	inn := ""
 	if input.Role == domain.RoleClient {
 		if input.ClientType != "" {
 			clientType = input.ClientType
@@ -236,6 +241,10 @@ func (s *UserService) CreateUser(
 				return nil, err
 			}
 			organizationName, err = normalizeOrganizationName(input.OrganizationName)
+			if err != nil {
+				return nil, err
+			}
+			inn, err = normalizeINN(input.INN)
 			if err != nil {
 				return nil, err
 			}
@@ -274,17 +283,23 @@ func (s *UserService) CreateUser(
 		return nil, err
 	}
 
+	sections := domain.DefaultSectionsForRole(input.Role)
+	if input.Sections != nil {
+		sections = domain.NormalizeSections(input.Role, *input.Sections)
+	}
 	user := &domain.User{
 		ID:               uuid.New(),
 		Role:             input.Role,
 		ClientType:       clientType,
 		OrganizationName: organizationName,
+		INN:              inn,
 		LastName:         lastName,
 		FirstName:        firstName,
 		MiddleName:       middleName,
 		Email:            email,
 		Phone:            phone,
 		PasswordHash:     passwordHash,
+		Sections:         sections,
 		IsActive:         true,
 	}
 
@@ -373,8 +388,8 @@ func (s *UserService) UpdateUser(
 
 	if input.LastName == nil && input.FirstName == nil && input.MiddleName == nil &&
 		input.Email == nil && input.Phone == nil &&
-		input.ClientType == nil && input.OrganizationName == nil &&
-		input.Role == nil && input.IsActive == nil {
+		input.ClientType == nil && input.OrganizationName == nil && input.INN == nil &&
+		input.Role == nil && input.IsActive == nil && input.Sections == nil {
 		return nil, invalid("нет полей для изменения")
 	}
 
@@ -411,6 +426,13 @@ func (s *UserService) UpdateUser(
 				return nil, err
 			}
 			user.OrganizationName = organizationName
+			if input.INN != nil {
+				inn, err := normalizeINN(*input.INN)
+				if err != nil {
+					return nil, err
+				}
+				user.INN = inn
+			}
 		} else {
 			if input.LastName != nil || input.FirstName != nil || input.MiddleName != nil ||
 				input.ClientType != nil {
@@ -425,6 +447,7 @@ func (s *UserService) UpdateUser(
 				user.MiddleName = middleName
 			}
 			user.OrganizationName = ""
+			user.INN = ""
 		}
 	} else if input.LastName != nil || input.FirstName != nil || input.MiddleName != nil {
 		lastName, firstName, middleName, err := normalizePersonName(
@@ -436,6 +459,10 @@ func (s *UserService) UpdateUser(
 		user.LastName = lastName
 		user.FirstName = firstName
 		user.MiddleName = middleName
+	}
+
+	if user.Role != domain.RoleClient {
+		user.INN = ""
 	}
 
 	if input.Email != nil {
@@ -460,6 +487,17 @@ func (s *UserService) UpdateUser(
 	if input.Role != nil && *input.Role != user.Role {
 		user.Role = *input.Role
 		roleChanged = true
+	}
+
+	if input.Sections != nil {
+		user.Sections = domain.NormalizeSections(user.Role, *input.Sections)
+	} else if roleChanged || len(user.Sections) == 0 {
+		user.Sections = domain.DefaultSectionsForRole(user.Role)
+	} else {
+		user.Sections = domain.NormalizeSections(user.Role, user.Sections)
+	}
+	if user.Role == domain.RoleClient {
+		user.Sections = []string{}
 	}
 
 	deactivated := false
@@ -808,6 +846,22 @@ func normalizeOrganizationName(raw string) (string, error) {
 		return "", invalid("название организации обязательно и не должно превышать 255 символов")
 	}
 	return name, nil
+}
+
+func normalizeINN(raw string) (string, error) {
+	inn := strings.TrimSpace(raw)
+	if inn == "" {
+		return "", nil
+	}
+	if len(inn) != 10 && len(inn) != 12 {
+		return "", invalid("ИНН должен содержать 10 или 12 цифр")
+	}
+	for _, char := range inn {
+		if char < '0' || char > '9' {
+			return "", invalid("ИНН должен содержать только цифры")
+		}
+	}
+	return inn, nil
 }
 
 func normalizeEmail(raw string) (string, error) {

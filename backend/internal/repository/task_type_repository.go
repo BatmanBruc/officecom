@@ -150,6 +150,26 @@ func (r *taskTypeRepository) CreateOption(
 	return wrapError("create task type field option", r.db.WithContext(ctx).Create(option).Error)
 }
 
+func (r *taskTypeRepository) CreateServiceGroup(
+	ctx context.Context,
+	group *domain.TaskTypeServiceGroup,
+) error {
+	if group.ID == uuid.Nil {
+		group.ID = uuid.New()
+	}
+	return wrapError(
+		"create task type service group",
+		r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			// GORM подставляет DB-default для нулевого MinSelect; сохраняем
+			// переданное значение, в том числе 0 (необязательная группа).
+			if err := tx.Omit("MinSelect").Create(group).Error; err != nil {
+				return err
+			}
+			return tx.Model(group).Update("min_select", group.MinSelect).Error
+		}),
+	)
+}
+
 func (r *taskTypeRepository) CreateService(
 	ctx context.Context,
 	service *domain.TaskTypeService,
@@ -164,6 +184,31 @@ func (r *taskTypeRepository) DeleteService(ctx context.Context, id uuid.UUID) er
 	result := r.db.WithContext(ctx).Delete(&domain.TaskTypeService{}, "id = ?", id)
 	if result.Error != nil {
 		return wrapError("delete task type service", result.Error)
+	}
+	if result.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (r *taskTypeRepository) CountTasks(
+	ctx context.Context,
+	taskTypeID uuid.UUID,
+) (int64, error) {
+	var count int64
+	if err := r.db.WithContext(ctx).
+		Model(&domain.Task{}).
+		Where("task_type_id = ?", taskTypeID).
+		Count(&count).Error; err != nil {
+		return 0, wrapError("count tasks by task type", err)
+	}
+	return count, nil
+}
+
+func (r *taskTypeRepository) Delete(ctx context.Context, id uuid.UUID) error {
+	result := r.db.WithContext(ctx).Delete(&domain.TaskType{}, "id = ?", id)
+	if result.Error != nil {
+		return wrapError("delete task type", result.Error)
 	}
 	if result.RowsAffected == 0 {
 		return ErrNotFound

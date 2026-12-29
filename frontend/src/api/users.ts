@@ -18,8 +18,10 @@ export interface CreateUserPayload {
   phone: string
   client_type?: ClientType
   organization_name?: string
+  inn?: string
   password: string
   role: Exclude<Role, 'admin'>
+  sections?: string[]
 }
 
 export interface UpdateUserPayload {
@@ -30,8 +32,10 @@ export interface UpdateUserPayload {
   phone?: string
   client_type?: ClientType
   organization_name?: string
+  inn?: string
   role?: Exclude<Role, 'client'>
   is_active?: boolean
+  sections?: string[]
 }
 
 export const usersApi = {

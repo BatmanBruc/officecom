@@ -71,8 +71,18 @@ type CreateOrderInput struct {
 	Address         string
 	Comment         string
 	IsAsap          bool
+	WorkStartDate   *time.Time
 	DueDate         *time.Time
 	PaymentMethod   domain.PaymentMethod
+}
+
+func normalizeOrderDate(value *time.Time) *time.Time {
+	if value == nil {
+		return nil
+	}
+	date := value.UTC()
+	normalized := time.Date(date.Year(), date.Month(), date.Day(), 0, 0, 0, 0, time.UTC)
+	return &normalized
 }
 
 // CreateOrderProductInput — товар, добавляемый вместе с заказом.
@@ -162,6 +172,7 @@ type OrderService struct {
 	tasks          repository.TaskRepository
 	taskManager    *TaskManagement
 	barcodes       *BarcodeService
+	attachments    attachmentStorageCleanup
 }
 
 // NewOrderService создаёт сервис заказов.
@@ -226,6 +237,12 @@ func (s *OrderService) WithTasks(tasks repository.TaskRepository) *OrderService 
 	return s
 }
 
+// WithAttachments подключает очистку файлов при удалении заказа.
+func (s *OrderService) WithAttachments(attachments attachmentStorageCleanup) *OrderService {
+	s.attachments = attachments
+	return s
+}
+
 // Create создаёт заказ-корзину, проверяет опции и считает цены.
 func (s *OrderService) Create(ctx context.Context, input CreateOrderInput) (*domain.Order, error) {
 	if !input.ActorRole.Valid() || input.ActorRole == domain.RoleEngineer {
@@ -269,6 +286,7 @@ func (s *OrderService) Create(ctx context.Context, input CreateOrderInput) (*dom
 		ContactPhone:    strings.TrimSpace(input.ContactPhone),
 		Comment:         strings.TrimSpace(input.Comment),
 		IsAsap:          input.IsAsap,
+		WorkStartDate:   normalizeOrderDate(input.WorkStartDate),
 		Status:          domain.OrderStatusFormed,
 		PaymentMethod:   input.PaymentMethod,
 		PaymentStatus:   domain.PaymentStatusUnpaid,
@@ -1035,8 +1053,34 @@ func (s *OrderService) Delete(
 		return conflict("нельзя удалить оплаченный заказ")
 	}
 
+	storagePaths := make([]string, 0)
+	if s.attachments != nil {
+		orderPaths, err := s.attachments.StoragePathsForOwner(
+			ctx,
+			domain.AttachmentOwnerOrder,
+			orderID,
+		)
+		if err != nil {
+			return err
+		}
+		storagePaths = append(storagePaths, orderPaths...)
+		for _, task := range order.Tasks {
+			taskPaths, err := s.attachments.StoragePathsForOwner(
+				ctx,
+				domain.AttachmentOwnerTask,
+				task.ID,
+			)
+			if err != nil {
+				return err
+			}
+			storagePaths = append(storagePaths, taskPaths...)
+		}
+	}
 	if err := s.orders.Delete(ctx, orderID); err != nil {
 		return mapRepositoryError(err)
+	}
+	if s.attachments != nil {
+		s.attachments.RemoveStorageFiles(storagePaths)
 	}
 	return nil
 }

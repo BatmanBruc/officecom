@@ -17,7 +17,7 @@ import { clientEquipmentApi } from '@/api/clientEquipment'
 import { tasksApi } from '@/api/tasks'
 import { taskTypesApi } from '@/api/taskTypes'
 import { usersApi } from '@/api/users'
-import CartridgeTaskForm from '@/components/domain/CartridgeTaskForm.vue'
+import TaskTypeForm from '@/components/domain/TaskTypeForm.vue'
 import { useAutoRefresh } from '@/composables/autoRefresh'
 import AppBadge from '@/components/ui/AppBadge.vue'
 import AppButton from '@/components/ui/AppButton.vue'
@@ -30,6 +30,7 @@ import AppTextarea from '@/components/ui/AppTextarea.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import { useBarcodeContext } from '@/composables/barcodeContext'
 import { TASK_STATUS_META } from '@/constants/orders'
+import { CASH_REGISTER_TASK_TYPE_ID } from '@/constants/taskTypes'
 import { useAuthStore } from '@/stores/auth'
 import type {
   OrderReturn,
@@ -108,6 +109,7 @@ const actionModalOpen = ref(false)
 const actionSaving = ref(false)
 const actionReason = ref('')
 const actionWorkDone = ref('')
+const actionRegistrationNumber = ref('')
 const actionRefundAmount = ref<number | null>(null)
 const actionRefundFinal = ref(false)
 const directSavingId = ref('')
@@ -124,7 +126,13 @@ const actionCanSubmit = computed(() => {
   if (!target) return false
   const reason = actionReason.value.trim()
   const workDone = actionWorkDone.value.trim()
-  if (target === 'done') return workDone.length > 0
+  if (target === 'done') {
+    if (workDone.length === 0) return false
+    if (actionTask.value?.task_type_id === CASH_REGISTER_TASK_TYPE_ID) {
+      return actionRegistrationNumber.value.trim().length > 0
+    }
+    return true
+  }
   if (target === 'postponed' || target === 'refused' || target === 'returned') {
     return reason.length > 0
   }
@@ -456,6 +464,9 @@ async function handleTaskAction(task: OrderTask, target: TaskStatus): Promise<vo
   actionStatus.value = target
   actionReason.value = ''
   actionWorkDone.value = ''
+  actionRegistrationNumber.value = String(
+    task.attributes?.registratsionnyy_nomer ?? '',
+  ).trim()
   actionRefundAmount.value =
     target === 'returned'
       ? task.services.reduce(
@@ -479,6 +490,9 @@ async function submitTaskAction(): Promise<void> {
 
   const reason = actionReason.value.trim()
   const workDone = actionWorkDone.value.trim()
+  const registrationNumber = actionRegistrationNumber.value.trim()
+  const needsRegistration =
+    target === 'done' && task.task_type_id === CASH_REGISTER_TASK_TYPE_ID
   const errors: string[] = []
 
   if (target === 'postponed' && !reason) {
@@ -486,6 +500,9 @@ async function submitTaskAction(): Promise<void> {
   }
   if (target === 'done' && !workDone) {
     errors.push('Опишите, что сделано по задаче')
+  }
+  if (needsRegistration && !registrationNumber) {
+    errors.push('Укажите регистрационный номер кассы')
   }
   if ((target === 'refused' || target === 'returned') && !reason) {
     errors.push('Укажите причину отказа или возврата')
@@ -501,6 +518,14 @@ async function submitTaskAction(): Promise<void> {
       status: target,
       ...(target === 'postponed' ? { postpone_reason: reason } : {}),
       ...(target === 'done' ? { work_done: workDone } : {}),
+      ...(needsRegistration
+        ? {
+            attributes: {
+              ...(task.attributes ?? {}),
+              registratsionnyy_nomer: registrationNumber,
+            },
+          }
+        : {}),
       ...(target === 'refused' || target === 'returned'
         ? { return_reason: reason }
         : {}),
@@ -699,7 +724,11 @@ useAutoRefresh(() => load(true), {
                 Только просмотр
               </span>
               <AppButton
-                v-if="task.order_id && (canManage || auth.role === 'engineer')"
+                v-if="
+                  task.order_id &&
+                  (canManage || auth.role === 'engineer') &&
+                  auth.canAccessSection('orders')
+                "
                 size="sm"
                 variant="secondary"
                 @click="openOrder(task)"
@@ -761,6 +790,16 @@ useAutoRefresh(() => load(true), {
           :maxlength="2000"
         />
 
+        <AppInput
+          v-if="
+            actionStatus === 'done' &&
+            actionTask?.task_type_id === CASH_REGISTER_TASK_TYPE_ID
+          "
+          v-model="actionRegistrationNumber"
+          label="Регистрационный номер"
+          required
+        />
+
         <AppTextarea
           v-if="actionStatus === 'refused' || actionStatus === 'returned'"
           v-model="actionReason"
@@ -810,7 +849,7 @@ useAutoRefresh(() => load(true), {
           :options="createTaskTypeOptions"
           placeholder="Выберите тип задачи"
         />
-        <CartridgeTaskForm
+        <TaskTypeForm
           v-if="canShowCreateTaskForm"
           :key="`standalone-${createTaskTypeId}`"
           client-id=""
