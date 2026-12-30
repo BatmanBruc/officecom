@@ -81,8 +81,7 @@ func normalizeOrderDate(value *time.Time) *time.Time {
 		return nil
 	}
 	date := value.UTC()
-	normalized := time.Date(date.Year(), date.Month(), date.Day(), 0, 0, 0, 0, time.UTC)
-	return &normalized
+	return &date
 }
 
 // CreateOrderProductInput — товар, добавляемый вместе с заказом.

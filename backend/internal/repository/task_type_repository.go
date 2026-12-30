@@ -170,6 +170,38 @@ func (r *taskTypeRepository) CreateServiceGroup(
 	)
 }
 
+func (r *taskTypeRepository) CreateEquipment(
+	ctx context.Context,
+	equipment *domain.TaskTypeEquipment,
+) error {
+	if equipment.ID == uuid.Nil {
+		equipment.ID = uuid.New()
+	}
+	return wrapError(
+		"create task type equipment",
+		r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			if err := tx.Omit("MinQuantity").Create(equipment).Error; err != nil {
+				return err
+			}
+			return tx.Model(equipment).Update("min_quantity", equipment.MinQuantity).Error
+		}),
+	)
+}
+
+func (r *taskTypeRepository) DeleteEquipment(
+	ctx context.Context,
+	id uuid.UUID,
+) error {
+	result := r.db.WithContext(ctx).Delete(&domain.TaskTypeEquipment{}, "id = ?", id)
+	if result.Error != nil {
+		return wrapError("delete task type equipment", result.Error)
+	}
+	if result.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (r *taskTypeRepository) CreateService(
 	ctx context.Context,
 	service *domain.TaskTypeService,

@@ -1,4 +1,10 @@
-import type { TaskType, TaskTypeField, TaskTypeFieldOption, TaskTypeService } from '@/types'
+import type {
+  TaskType,
+  TaskTypeEquipment,
+  TaskTypeField,
+  TaskTypeFieldOption,
+  TaskTypeService,
+} from '@/types'
 import { http } from './client'
 import {
   cacheItemKey,
@@ -113,5 +119,20 @@ export const taskTypesApi = {
 
   async detachService(taskTypeId: string, taskTypeServiceId: string): Promise<void> {
     await http.delete(`/task-types/${taskTypeId}/services/${taskTypeServiceId}`)
+  },
+
+  async attachEquipment(
+    taskTypeId: string,
+    payload: { equipment_type_id: number; min_quantity: number; max_quantity: number },
+  ): Promise<TaskTypeEquipment> {
+    const { data } = await http.post<TaskTypeEquipment>(
+      `/task-types/${taskTypeId}/equipment`,
+      payload,
+    )
+    return data
+  },
+
+  async detachEquipment(taskTypeId: string, equipmentId: string): Promise<void> {
+    await http.delete(`/task-types/${taskTypeId}/equipment/${equipmentId}`)
   },
 }

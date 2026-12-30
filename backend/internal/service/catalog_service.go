@@ -17,20 +17,12 @@ var slugPattern = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
 
 // CatalogService — управление каталогом услуг.
 type CatalogService struct {
-	services  repository.ServiceRepository
-	taskTypes repository.TaskTypeRepository
+	services repository.ServiceRepository
 }
 
 // NewCatalogService создаёт сервис каталога.
 func NewCatalogService(services repository.ServiceRepository) *CatalogService {
 	return &CatalogService{services: services}
-}
-
-// WithTaskTypes подключает типы задач, чтобы новые услуги попадали в «Общую»
-// задачу.
-func (s *CatalogService) WithTaskTypes(taskTypes repository.TaskTypeRepository) *CatalogService {
-	s.taskTypes = taskTypes
-	return s
 }
 
 // ListServicesInput — параметры списка услуг.
@@ -192,9 +184,6 @@ func (s *CatalogService) CreateService(
 	if err != nil {
 		return nil, mapRepositoryError(err)
 	}
-	if err := s.syncOrdinaryTaskService(ctx, created); err != nil {
-		return nil, err
-	}
 	return created, nil
 }
 
@@ -293,61 +282,7 @@ func (s *CatalogService) UpdateService(
 	if err != nil {
 		return nil, mapRepositoryError(err)
 	}
-	if err := s.syncOrdinaryTaskService(ctx, updated); err != nil {
-		return nil, err
-	}
 	return updated, nil
-}
-
-func (s *CatalogService) syncOrdinaryTaskService(
-	ctx context.Context,
-	service *domain.Service,
-) error {
-	if s.taskTypes == nil || !service.IsActive {
-		return nil
-	}
-	taskTypes, err := s.taskTypes.List(ctx, false)
-	if err != nil {
-		return mapRepositoryError(err)
-	}
-	for _, taskType := range taskTypes {
-		if taskType.Code != "ordinary" {
-			continue
-		}
-		var group *domain.TaskTypeServiceGroup
-		for index := range taskType.ServiceGroups {
-			if taskType.ServiceGroups[index].Code == "services" {
-				group = &taskType.ServiceGroups[index]
-				break
-			}
-		}
-		if group == nil {
-			return nil
-		}
-		for _, existing := range taskType.Services {
-			if existing.ServiceID == service.ID {
-				return nil
-			}
-		}
-		maxSort := -10
-		for _, existing := range taskType.Services {
-			if existing.GroupID != nil && *existing.GroupID == group.ID && existing.SortOrder > maxSort {
-				maxSort = existing.SortOrder
-			}
-		}
-		if err := s.taskTypes.CreateService(ctx, &domain.TaskTypeService{
-			ID:         uuid.New(),
-			TaskTypeID: taskType.ID,
-			GroupID:    &group.ID,
-			ServiceID:  service.ID,
-			Quantity:   1,
-			SortOrder:  maxSort + 10,
-		}); err != nil {
-			return mapRepositoryError(err)
-		}
-		return nil
-	}
-	return nil
 }
 
 func normalizeSlug(raw string) (string, error) {

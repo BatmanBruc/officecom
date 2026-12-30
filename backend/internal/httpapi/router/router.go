@@ -289,6 +289,8 @@ func New(
 	createTaskTypeFieldOptionHandler := gin.HandlerFunc(handlers.NotImplemented)
 	attachTaskTypeServiceHandler := gin.HandlerFunc(handlers.NotImplemented)
 	detachTaskTypeServiceHandler := gin.HandlerFunc(handlers.NotImplemented)
+	attachTaskTypeEquipmentHandler := gin.HandlerFunc(handlers.NotImplemented)
+	detachTaskTypeEquipmentHandler := gin.HandlerFunc(handlers.NotImplemented)
 	listOrderAttachmentsHandler := gin.HandlerFunc(handlers.NotImplemented)
 	uploadOrderAttachmentHandler := gin.HandlerFunc(handlers.NotImplemented)
 	listTaskAttachmentsHandler := gin.HandlerFunc(handlers.NotImplemented)
@@ -308,6 +310,8 @@ func New(
 		createTaskTypeFieldOptionHandler = taskTypeHandler.CreateFieldOption
 		attachTaskTypeServiceHandler = taskTypeHandler.AttachService
 		detachTaskTypeServiceHandler = taskTypeHandler.DetachService
+		attachTaskTypeEquipmentHandler = taskTypeHandler.AttachEquipment
+		detachTaskTypeEquipmentHandler = taskTypeHandler.DetachEquipment
 	}
 	if deps.Attachments != nil {
 		attachmentHandler := handlers.NewAttachmentHandler(deps.Attachments)
@@ -675,6 +679,16 @@ func New(
 				"/task-types/:taskTypeID/services/:taskTypeServiceID",
 				middleware.RequireManager(),
 				detachTaskTypeServiceHandler,
+			)
+			protected.POST(
+				"/task-types/:taskTypeID/equipment",
+				middleware.RequireManager(),
+				attachTaskTypeEquipmentHandler,
+			)
+			protected.DELETE(
+				"/task-types/:taskTypeID/equipment/:equipmentID",
+				middleware.RequireManager(),
+				detachTaskTypeEquipmentHandler,
 			)
 			protected.GET(
 				"/orders/:orderID/attachments",

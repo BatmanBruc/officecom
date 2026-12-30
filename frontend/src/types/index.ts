@@ -678,7 +678,7 @@ export interface TaskType {
 }
 
 export interface OrderTaskServiceSelection {
-  task_type_service_id: string
+  task_type_service_id?: string
   service_id: string
 }
 

@@ -46,7 +46,7 @@ func run() error {
 	}
 
 	repos := repository.New(db)
-	catalogService := service.NewCatalogService(repos.Services).WithTaskTypes(repos.TaskTypes)
+	catalogService := service.NewCatalogService(repos.Services)
 	productService := service.NewProductService(repos.Products, repos.EquipmentTypes)
 	actionService := service.NewActionService(repos.Actions)
 	equipmentService := service.NewEquipmentService(repos.EquipmentTypes, repos.Equipment).

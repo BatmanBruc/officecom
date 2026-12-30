@@ -1,6 +1,7 @@
 import type {
   OrderTask,
   OrderTaskPayload,
+  OrderTaskServiceSelection,
   Paginated,
   TaskHistoryItem,
   TaskScanResult,
@@ -66,10 +67,7 @@ export const tasksApi = {
     task_type_id: string
     engineer_id?: string
     equipment_ids?: number[]
-    service_selections?: {
-      task_type_service_id: string
-      service_id: string
-    }[]
+    service_selections?: OrderTaskServiceSelection[]
     product_selections?: {
       task_type_product_id: string
       product_id: string
@@ -120,7 +118,7 @@ export const tasksApi = {
   async updateComposition(
     id: string,
     payload: {
-      services?: { task_type_service_id: string; service_id: string }[]
+      services?: OrderTaskServiceSelection[]
       products?: { task_type_product_id: string; product_id: string }[]
     },
   ): Promise<OrderTask> {

@@ -5,9 +5,11 @@ import { useRoute, useRouter } from 'vue-router'
 
 import { clientEquipmentApi } from '@/api/clientEquipment'
 import { productsApi } from '@/api/products'
+import { listAllActiveServices } from '@/api/services'
 import { tasksApi } from '@/api/tasks'
 import { taskTypesApi } from '@/api/taskTypes'
 import AttachmentPanel from '@/components/domain/AttachmentPanel.vue'
+import TaskFreeServicesField from '@/components/domain/TaskFreeServicesField.vue'
 import TaskFieldInputs from '@/components/domain/TaskFieldInputs.vue'
 import TaskTypeForm from '@/components/domain/TaskTypeForm.vue'
 import AppBadge from '@/components/ui/AppBadge.vue'
@@ -25,6 +27,7 @@ import type {
   OrderTask,
   OrderTaskPayload,
   Product,
+  Service,
   TaskEquipment,
   TaskHistoryItem,
   TaskType,
@@ -68,6 +71,9 @@ const descriptionDraft = ref('')
 const descriptionSaving = ref(false)
 const showServicesModal = ref(false)
 const selectedServiceIds = ref<string[]>([])
+const selectedFreeServiceIds = ref<string[]>([])
+const catalogServices = ref<Service[]>([])
+const catalogServicesLoading = ref(false)
 const servicesSaving = ref(false)
 const showOrdinaryStatusModal = ref(false)
 const showFieldsModal = ref(false)
@@ -245,6 +251,27 @@ const ordinaryServiceOptions = computed(() =>
       value: item.id,
       label: item.service?.name ?? 'Услуга',
     })),
+)
+const serviceGroups = computed(() =>
+  (taskType.value?.service_groups ?? []).filter((group) =>
+    (taskType.value?.services ?? []).some((item) => item.group_id === group.id),
+  ),
+)
+const freeServiceMode = computed(
+  () => Boolean(taskType.value) && (taskType.value?.services.length ?? 0) === 0,
+)
+const freeServiceOptions = computed(() =>
+  catalogServices.value.map((service) => ({ value: service.id, label: service.name })),
+)
+const serviceFieldLabel = computed(() =>
+  serviceGroups.value.length === 1 ? serviceGroups.value[0].name : 'Услуги',
+)
+const showNonOrdinaryServices = computed(
+  () =>
+    !isOrdinaryTask.value &&
+    (Boolean(task.value?.services.length) ||
+      serviceGroups.value.length > 0 ||
+      freeServiceMode.value),
 )
 const canEditOrdinaryServices = computed(() => {
   const current = task.value
@@ -586,11 +613,15 @@ function openTaskEdit(): void {
       .map((item) => item.client_equipment_id)
       .filter((id): id is number => id != null),
     service_selections: current.services
-      .filter((item) => item.task_type_service_id)
-      .map((item) => ({
-        task_type_service_id: item.task_type_service_id!,
-        service_id: item.service_id,
-      })),
+      .filter((item) => item.task_type_service_id || item.service_id)
+      .map((item) =>
+        item.task_type_service_id
+          ? {
+              task_type_service_id: item.task_type_service_id,
+              service_id: item.service_id,
+            }
+          : { service_id: item.service_id },
+      ),
     product_selections: current.products
       .filter((item) => item.task_type_product_id)
       .map((item) => ({
@@ -668,9 +699,26 @@ async function saveTaskFields(): Promise<void> {
 }
 
 function openServicesModal(): void {
-  selectedServiceIds.value = (task.value?.services ?? [])
-    .map((item) => item.task_type_service_id)
-    .filter((id): id is string => Boolean(id))
+  if (freeServiceMode.value) {
+    selectedFreeServiceIds.value = (task.value?.services ?? []).map(
+      (item) => item.service_id,
+    )
+    catalogServicesLoading.value = true
+    void listAllActiveServices()
+      .then((services) => {
+        catalogServices.value = services
+      })
+      .catch(() => {
+        message.error('Не удалось загрузить услуги')
+      })
+      .finally(() => {
+        catalogServicesLoading.value = false
+      })
+  } else {
+    selectedServiceIds.value = (task.value?.services ?? [])
+      .map((item) => item.task_type_service_id)
+      .filter((id): id is string => Boolean(id))
+  }
   showServicesModal.value = true
 }
 
@@ -678,14 +726,20 @@ async function saveServices(): Promise<void> {
   const current = task.value
   if (!current) return
   const templates = taskType.value?.services ?? []
-  const services: { task_type_service_id: string; service_id: string }[] = []
-  for (const serviceId of selectedServiceIds.value) {
-    const template = templates.find((item) => item.id === serviceId)
-    if (!template) {
-      message.error('Выбрана недоступная услуга')
-      return
+  const services: OrderTaskPayload['service_selections'] = []
+  if (freeServiceMode.value) {
+    for (const serviceId of selectedFreeServiceIds.value) {
+      services.push({ service_id: serviceId })
     }
-    services.push({ task_type_service_id: template.id, service_id: template.service_id })
+  } else {
+    for (const serviceId of selectedServiceIds.value) {
+      const template = templates.find((item) => item.id === serviceId)
+      if (!template) {
+        message.error('Выбрана недоступная услуга')
+        return
+      }
+      services.push({ task_type_service_id: template.id, service_id: template.service_id })
+    }
   }
   servicesSaving.value = true
   try {
@@ -966,6 +1020,30 @@ onUnmounted(() => {
       </section>
 
       <section
+        v-if="showNonOrdinaryServices"
+        class="rounded-2xl border border-slate-200 bg-white px-4 py-3"
+      >
+        <div class="flex items-start justify-between gap-2">
+          <p class="text-xs text-slate-400">{{ serviceFieldLabel }}</p>
+          <AppButton
+            v-if="canEditTaskForm"
+            size="sm"
+            variant="secondary"
+            @click="openTaskEdit"
+          >
+            Изменить
+          </AppButton>
+        </div>
+        <div v-if="task.services.length" class="mt-1 flex flex-wrap gap-1.5">
+          <AppBadge v-for="service in task.services" :key="service.id" tone="info">
+            {{ service.service_name }}
+            <template v-if="service.quantity > 1"> × {{ service.quantity }}</template>
+          </AppBadge>
+        </div>
+        <p v-else class="mt-1 text-sm text-slate-400">—</p>
+      </section>
+
+      <section
         v-if="isOrdinaryTask"
         class="rounded-2xl border border-slate-200 bg-white px-4 py-3"
       >
@@ -1021,7 +1099,10 @@ onUnmounted(() => {
             </dd>
             <dd v-else class="mt-0.5 text-slate-400">—</dd>
           </div>
-          <div v-if="task.services.length || isOrdinaryTask" class="sm:col-span-2 lg:col-span-4">
+          <div
+            v-if="task.services.length || serviceGroups.length || freeServiceMode"
+            class="sm:col-span-2 lg:col-span-4"
+          >
             <dt class="flex flex-wrap items-center gap-2 text-slate-400">
               <span>Услуги</span>
               <AppButton
@@ -1281,13 +1362,22 @@ onUnmounted(() => {
       title="Услуги задачи"
       @close="showServicesModal = false"
     >
-      <div v-if="ordinaryServiceOptions.length" class="space-y-3">
+      <div v-if="freeServiceMode" class="space-y-3">
+        <TaskFreeServicesField
+          v-model="selectedFreeServiceIds"
+          :options="freeServiceOptions"
+          :loading="catalogServicesLoading"
+        />
+      </div>
+      <div v-else-if="ordinaryServiceOptions.length" class="space-y-3">
         <label class="block text-sm font-medium text-slate-700">Услуги</label>
         <a-select
           v-model:value="selectedServiceIds"
           :options="ordinaryServiceOptions"
           mode="multiple"
           size="large"
+          show-search
+          option-filter-prop="label"
           allow-clear
           class="w-full"
         />
@@ -1299,7 +1389,9 @@ onUnmounted(() => {
         <AppButton variant="secondary" @click="showServicesModal = false">Отмена</AppButton>
         <AppButton
           :loading="servicesSaving"
-          :disabled="ordinaryServiceOptions.length === 0 || servicesSaving"
+          :disabled="
+            (!freeServiceMode && ordinaryServiceOptions.length === 0) || servicesSaving
+          "
           @click="saveServices"
         >
           Сохранить

@@ -16,7 +16,7 @@ import (
 
 // TaskServiceSelection — выбор варианта услуги из группы типа задачи.
 type TaskServiceSelection struct {
-	TaskTypeServiceID uuid.UUID
+	TaskTypeServiceID *uuid.UUID
 	ServiceID         uuid.UUID
 }
 
@@ -231,7 +231,7 @@ func (s *TaskManagement) CreateStandaloneTask(
 	if err != nil {
 		return nil, err
 	}
-	services, err := s.buildServices(taskType, input.ServiceSelections)
+	services, err := s.buildServices(ctx, taskType, input.ServiceSelections)
 	if err != nil {
 		return nil, err
 	}
@@ -294,7 +294,7 @@ func (s *TaskManagement) Build(
 	if err != nil {
 		return nil, err
 	}
-	services, err := s.buildServices(taskType, input.ServiceSelections)
+	services, err := s.buildServices(ctx, taskType, input.ServiceSelections)
 	if err != nil {
 		return nil, err
 	}
@@ -1098,7 +1098,7 @@ func (s *TaskManagement) UpdateComposition(
 	servicesChanged := false
 	var oldServices []domain.TaskServiceItem
 	if input.Services != nil {
-		services, err := s.buildServices(taskType, *input.Services)
+		services, err := s.buildServices(ctx, taskType, *input.Services)
 		if err != nil {
 			return nil, err
 		}
@@ -1483,18 +1483,41 @@ func (s *TaskManagement) buildEquipment(
 }
 
 func (s *TaskManagement) buildServices(
+	ctx context.Context,
 	taskType *domain.TaskType,
 	selections []TaskServiceSelection,
 ) ([]domain.TaskServiceItem, error) {
 	selected := make(map[uuid.UUID]TaskServiceSelection, len(selections))
+	freeServiceIDs := make(map[uuid.UUID]struct{})
+	freeServices := make([]uuid.UUID, 0)
 	for _, selection := range selections {
-		if _, exists := selected[selection.TaskTypeServiceID]; exists {
+		if selection.TaskTypeServiceID == nil {
+			if selection.ServiceID == uuid.Nil {
+				return nil, invalid("не выбрана услуга")
+			}
+			if len(taskType.Services) > 0 {
+				return nil, invalid("услуга должна быть выбрана из вариантов типа задачи")
+			}
+			if _, exists := freeServiceIDs[selection.ServiceID]; exists {
+				return nil, invalid("услуга выбрана дважды")
+			}
+			freeServiceIDs[selection.ServiceID] = struct{}{}
+			freeServices = append(freeServices, selection.ServiceID)
+			continue
+		}
+		if _, exists := selected[*selection.TaskTypeServiceID]; exists {
 			return nil, invalid("строка услуги выбрана дважды")
 		}
-		selected[selection.TaskTypeServiceID] = selection
+		selected[*selection.TaskTypeServiceID] = selection
 	}
 
 	groupSelections := make(map[uuid.UUID]int)
+	groupHasServices := make(map[uuid.UUID]bool)
+	for _, template := range taskType.Services {
+		if template.GroupID != nil {
+			groupHasServices[*template.GroupID] = true
+		}
+	}
 	items := make([]domain.TaskServiceItem, 0, len(taskType.Services))
 	for _, template := range taskType.Services {
 		if template.GroupID == nil {
@@ -1545,11 +1568,35 @@ func (s *TaskManagement) buildServices(
 		items = append(items, item)
 	}
 	for _, group := range taskType.ServiceGroups {
+		if !groupHasServices[group.ID] {
+			continue
+		}
 		count := groupSelections[group.ID]
 		if count < group.MinSelect || count > group.MaxSelect {
 			return nil, invalid("группа услуг %q: выбрано %d, требуется от %d до %d",
 				group.Name, count, group.MinSelect, group.MaxSelect)
 		}
+	}
+	for _, serviceID := range freeServices {
+		service, err := s.services.FindByID(ctx, serviceID)
+		if errors.Is(err, repository.ErrNotFound) {
+			return nil, invalid("услуга не найдена")
+		}
+		if err != nil {
+			return nil, mapRepositoryError(err)
+		}
+		if !service.IsActive {
+			return nil, invalid("услуга %q недоступна", service.Name)
+		}
+		item := domain.TaskServiceItem{
+			ServiceID:        service.ID,
+			ServiceName:      service.Name,
+			Quantity:         1,
+			UnitPrice:        service.BasePrice,
+			InitialUnitPrice: service.BasePrice,
+		}
+		item.RecalculateTotal()
+		items = append(items, item)
 	}
 	for id := range selected {
 		found := false

@@ -203,6 +203,8 @@ type TaskTypeRepository interface {
 	CreateField(ctx context.Context, field *domain.TaskTypeField) error
 	SetFieldActive(ctx context.Context, taskTypeID, fieldID uuid.UUID, active bool) error
 	CreateOption(ctx context.Context, option *domain.TaskTypeFieldOption) error
+	CreateEquipment(ctx context.Context, equipment *domain.TaskTypeEquipment) error
+	DeleteEquipment(ctx context.Context, id uuid.UUID) error
 	CreateServiceGroup(ctx context.Context, group *domain.TaskTypeServiceGroup) error
 	CreateService(ctx context.Context, service *domain.TaskTypeService) error
 	DeleteService(ctx context.Context, id uuid.UUID) error

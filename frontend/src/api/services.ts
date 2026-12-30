@@ -22,6 +22,7 @@ export type ServiceWritePayload = Pick<Service, 'name' | 'slug'> &
 export interface ServiceListParams {
   search?: string
   includeInactive?: boolean
+  page?: number
   limit?: number
 }
 
@@ -31,6 +32,7 @@ export const servicesApi = {
       params: {
         search: params.search,
         include_inactive: params.includeInactive || undefined,
+        page: params.page || undefined,
         limit: params.limit,
       },
     })
@@ -51,4 +53,14 @@ export const servicesApi = {
     const { data } = await http.patch<Service>(`/services/${id}`, payload)
     return data
   },
+}
+
+export async function listAllActiveServices(): Promise<Service[]> {
+  const all: Service[] = []
+  for (let page = 1; page <= 100; page += 1) {
+    const batch = await servicesApi.list({ page, limit: 100 })
+    all.push(...batch)
+    if (batch.length < 100) break
+  }
+  return all
 }

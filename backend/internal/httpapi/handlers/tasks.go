@@ -45,8 +45,8 @@ func NewTaskHandler(tasks TaskManagementService) *TaskHandler {
 }
 
 type taskServiceSelectionRequest struct {
-	TaskTypeServiceID uuid.UUID `json:"task_type_service_id"`
-	ServiceID         uuid.UUID `json:"service_id"`
+	TaskTypeServiceID *uuid.UUID `json:"task_type_service_id"`
+	ServiceID         uuid.UUID  `json:"service_id"`
 }
 
 type taskProductSelectionRequest struct {

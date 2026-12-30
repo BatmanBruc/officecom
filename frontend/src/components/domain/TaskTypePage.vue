@@ -4,7 +4,6 @@ import { computed, onMounted, ref, watch, type Component } from 'vue'
 import { tasksApi } from '@/api/tasks'
 import CartridgeTaskPage from '@/components/domain/CartridgeTaskPage.vue'
 import CashRegisterTaskPage from '@/components/domain/CashRegisterTaskPage.vue'
-import GenericTaskPage from '@/components/domain/GenericTaskPage.vue'
 import OrdinaryTaskPage from '@/components/domain/OrdinaryTaskPage.vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import {
@@ -28,7 +27,7 @@ const error = ref('')
 const task = ref<OrderTask | null>(null)
 
 const pageComponent = computed<Component>(
-  () => taskPageComponents[task.value?.task_type_id ?? ''] ?? GenericTaskPage,
+  () => taskPageComponents[task.value?.task_type_id ?? ''] ?? OrdinaryTaskPage,
 )
 
 async function load(): Promise<void> {

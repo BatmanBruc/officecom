@@ -38,7 +38,7 @@ const error = ref('')
 const taskType = ref<TaskType | null>(null)
 
 const formComponent = computed<Component>(
-  () => taskFormComponents[props.taskTypeId] ?? CartridgeTaskForm,
+  () => taskFormComponents[props.taskTypeId] ?? OrdinaryTaskForm,
 )
 
 const formProps = computed(() => {

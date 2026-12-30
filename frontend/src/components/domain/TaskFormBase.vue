@@ -4,9 +4,11 @@ import { message } from 'antdv-next'
 
 import { clientEquipmentApi } from '@/api/clientEquipment'
 import { productsApi } from '@/api/products'
+import { listAllActiveServices } from '@/api/services'
 import { taskTypesApi } from '@/api/taskTypes'
 import { useBarcodeContext } from '@/composables/barcodeContext'
 import ClientEquipmentField from '@/components/domain/ClientEquipmentField.vue'
+import TaskFreeServicesField from '@/components/domain/TaskFreeServicesField.vue'
 import TaskFieldInputs from '@/components/domain/TaskFieldInputs.vue'
 import AppSelect from '@/components/ui/AppSelect.vue'
 import { useAuthStore } from '@/stores/auth'
@@ -14,7 +16,9 @@ import type {
   ClientEquipment,
   OrderTaskPayload,
   Product,
+  Service,
   TaskType,
+  TaskTypeService,
   User,
 } from '@/types'
 import { apiErrorText, showErrors } from '@/utils/errors'
@@ -54,7 +58,7 @@ const auth = useAuthStore()
 const loading = ref(false)
 const error = ref('')
 const taskType = ref<TaskType | null>(null)
-const requiresEquipment = computed(() => Boolean(taskType.value?.equipment.length))
+const requiresEquipment = computed(() => Boolean(taskType.value))
 const equipmentRequired = computed(() =>
   (taskType.value?.equipment ?? []).some((item) => item.min_quantity > 0),
 )
@@ -66,6 +70,9 @@ const equipmentToAdd = ref('')
 const equipmentFieldRef = ref<{ openCreate: (barcode?: string) => void } | null>(null)
 const selectedEquipmentIds = ref<string[]>([])
 const selectedServices = reactive<Record<string, string[]>>({})
+const selectedFreeServiceIds = ref<string[]>([])
+const catalogServices = ref<Service[]>([])
+const catalogServicesLoading = ref(false)
 const selectedProducts = reactive<Record<string, string>>({})
 const comment = ref('')
 const engineerId = ref(props.initialTask?.engineer_id ?? props.defaultEngineerId ?? '')
@@ -95,6 +102,11 @@ const equipmentFilterTypeName = computed(
       : '',
 )
 const taskFields = computed(() => taskType.value?.fields ?? [])
+const availableServiceGroups = computed(() =>
+  (taskType.value?.service_groups ?? []).filter((group) =>
+    (taskType.value?.services ?? []).some((item) => item.group_id === group.id),
+  ),
+)
 
 const selectedEquipment = computed(() =>
   selectedEquipmentIds.value
@@ -112,9 +124,30 @@ const groupServiceItems = computed(() => {
 const automaticServiceItems = computed(() =>
   (taskType.value?.services ?? []).filter((item) => !item.group_id),
 )
+const freeServiceMode = computed(
+  () => Boolean(taskType.value) && (taskType.value?.services.length ?? 0) === 0,
+)
+const freeServiceOptions = computed(() =>
+  catalogServices.value.map((service) => ({ value: service.id, label: service.name })),
+)
+const freeServiceItems = computed<TaskTypeService[]>(() =>
+  selectedFreeServiceIds.value
+    .map((id) => catalogServices.value.find((service) => service.id === id))
+    .filter((service): service is Service => Boolean(service))
+    .map((service) => ({
+      id: service.id,
+      task_type_id: '',
+      service_id: service.id,
+      service,
+      quantity: 1,
+      is_default: false,
+      sort_order: 0,
+    })),
+)
 const selectedServiceItems = computed(() => [
   ...automaticServiceItems.value,
   ...groupServiceItems.value,
+  ...freeServiceItems.value,
 ])
 
 const totalPerTask = computed(() => {
@@ -197,7 +230,15 @@ async function load(): Promise<void> {
     fieldValues.value = initTaskFieldValues(type.fields, props.initialTask?.attributes)
     const productPage = await productsApi.list({ limit: 100 })
     products.value = productPage.items
-    for (const group of type.service_groups) {
+    if (type.services.length === 0) {
+      catalogServicesLoading.value = true
+      try {
+        catalogServices.value = await listAllActiveServices()
+      } finally {
+        catalogServicesLoading.value = false
+      }
+    }
+    for (const group of availableServiceGroups.value) {
       const options = serviceOptions(group.id)
       const defaultOption = type.services.find(
         (item) => item.group_id === group.id && item.is_default,
@@ -217,7 +258,7 @@ async function load(): Promise<void> {
       }
       equipmentCache.value = next
       comment.value = props.initialTask.comment ?? ''
-      for (const group of type.service_groups) {
+      for (const group of availableServiceGroups.value) {
         const selected = props.initialTask.service_selections
           .filter((selection) => {
             const template = type.services.find(
@@ -226,10 +267,14 @@ async function load(): Promise<void> {
             return template?.group_id === group.id
           })
           .map((selection) => selection.task_type_service_id)
+          .filter((id): id is string => Boolean(id))
         if (selected.length > 0) {
           selectedServices[group.id] = selected
         }
       }
+      selectedFreeServiceIds.value = props.initialTask.service_selections
+        .filter((selection) => !selection.task_type_service_id)
+        .map((selection) => selection.service_id)
       for (const selection of props.initialTask.product_selections) {
         selectedProducts[selection.task_type_product_id] = selection.product_id
       }
@@ -390,7 +435,7 @@ function save(): void {
         : 'Выберите оборудование нужного типа',
     )
   }
-  for (const group of taskType.value.service_groups) {
+  for (const group of availableServiceGroups.value) {
     const selectedCount = selectedServices[group.id]?.length ?? 0
     if (selectedCount < group.min_select) {
       errors.push(
@@ -411,10 +456,13 @@ function save(): void {
     showErrors(errors)
     return
   }
-  const serviceSelections = groupServiceItems.value.map((item) => ({
-    task_type_service_id: item.id,
-    service_id: item.service_id,
-  }))
+  const serviceSelections = [
+    ...groupServiceItems.value.map((item) => ({
+      task_type_service_id: item.id,
+      service_id: item.service_id,
+    })),
+    ...selectedFreeServiceIds.value.map((serviceId) => ({ service_id: serviceId })),
+  ]
   const productSelections = taskType.value.products
     .filter((group) => selectedProducts[group.id])
     .map((group) => ({
@@ -512,7 +560,7 @@ function save(): void {
       </template>
 
       <a-form-item
-        v-for="group in taskType.service_groups"
+        v-for="group in availableServiceGroups"
         :key="group.id"
         :label="group.name === 'Что делаем с картриджем' ? 'Услуга' : group.name"
       >
@@ -522,6 +570,8 @@ function save(): void {
           :options="serviceOptions(group.id)"
           mode="multiple"
           size="large"
+          show-search
+          option-filter-prop="label"
           :allow-clear="group.min_select === 0"
           placeholder="Выберите услуги"
         />
@@ -530,11 +580,20 @@ function save(): void {
           :value="selectedServices[group.id]?.[0]"
           :options="serviceOptions(group.id)"
           size="large"
+          show-search
+          option-filter-prop="label"
           :allow-clear="group.min_select === 0"
           :placeholder="group.min_select === 0 ? 'Не выбрано' : undefined"
           @update:value="(value: string | undefined) => setSingleService(group.id, value)"
         />
       </a-form-item>
+
+      <TaskFreeServicesField
+        v-if="freeServiceMode"
+        v-model="selectedFreeServiceIds"
+        :options="freeServiceOptions"
+        :loading="catalogServicesLoading"
+      />
 
       <a-form-item v-if="automaticServiceItems.length" label="Услуги в заказе">
         <div class="flex flex-wrap gap-2">

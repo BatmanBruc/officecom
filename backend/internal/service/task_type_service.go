@@ -166,6 +166,87 @@ func (s *TaskTypeManagement) UpdateMeta(
 	return s.types.FindByID(ctx, id)
 }
 
+// AttachEquipmentInput — добавление требования к оборудованию в тип задачи.
+type AttachEquipmentInput struct {
+	EquipmentTypeID uint64
+	MinQuantity     int
+	MaxQuantity     int
+}
+
+// AttachEquipment прикрепляет требование к оборудованию к типу задачи.
+func (s *TaskTypeManagement) AttachEquipment(
+	ctx context.Context,
+	role domain.Role,
+	taskTypeID uuid.UUID,
+	input AttachEquipmentInput,
+) (*domain.TaskTypeEquipment, error) {
+	if role != domain.RoleManager && role != domain.RoleAdmin {
+		return nil, fmt.Errorf("%w: изменять оборудование типа задачи может менеджер или администратор", ErrForbidden)
+	}
+	taskType, err := s.types.FindByID(ctx, taskTypeID)
+	if err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	if input.EquipmentTypeID == 0 {
+		return nil, invalid("выберите тип оборудования")
+	}
+	for _, existing := range taskType.Equipment {
+		if existing.EquipmentTypeID == input.EquipmentTypeID {
+			return nil, invalid("тип оборудования уже привязан к типу задачи")
+		}
+	}
+	equipmentType, err := s.equipment.FindTypeByID(ctx, input.EquipmentTypeID)
+	if err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	if input.MinQuantity < 0 || input.MaxQuantity < 1 || input.MinQuantity > input.MaxQuantity {
+		return nil, invalid("некорректное количество оборудования")
+	}
+	maxSort := -10
+	for _, existing := range taskType.Equipment {
+		if existing.SortOrder > maxSort {
+			maxSort = existing.SortOrder
+		}
+	}
+	item := &domain.TaskTypeEquipment{
+		ID:              uuid.New(),
+		TaskTypeID:      taskTypeID,
+		EquipmentTypeID: input.EquipmentTypeID,
+		MinQuantity:     input.MinQuantity,
+		MaxQuantity:     input.MaxQuantity,
+		SortOrder:       maxSort + 10,
+	}
+	if err := s.types.CreateEquipment(ctx, item); err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	item.EquipmentType = equipmentType
+	return item, nil
+}
+
+// DetachEquipment убирает требование к оборудованию из типа задачи.
+func (s *TaskTypeManagement) DetachEquipment(
+	ctx context.Context,
+	role domain.Role,
+	taskTypeID, equipmentID uuid.UUID,
+) error {
+	if role != domain.RoleManager && role != domain.RoleAdmin {
+		return fmt.Errorf("%w: изменять оборудование типа задачи может менеджер или администратор", ErrForbidden)
+	}
+	taskType, err := s.types.FindByID(ctx, taskTypeID)
+	if err != nil {
+		return mapRepositoryError(err)
+	}
+	for _, existing := range taskType.Equipment {
+		if existing.ID == equipmentID {
+			if err := s.types.DeleteEquipment(ctx, equipmentID); err != nil {
+				return mapRepositoryError(err)
+			}
+			return nil
+		}
+	}
+	return ErrNotFound
+}
+
 var protectedTaskTypeCodes = map[string]struct{}{
 	"cartridge_work":             {},
 	"ordinary":                   {},

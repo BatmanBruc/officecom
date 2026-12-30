@@ -5,17 +5,21 @@ import { message } from 'antdv-next'
 import { clientEquipmentApi } from '@/api/clientEquipment'
 import { equipmentApi } from '@/api/equipment'
 import { productsApi } from '@/api/products'
+import { listAllActiveServices } from '@/api/services'
 import ClientEquipmentField from '@/components/domain/ClientEquipmentField.vue'
 import { useBarcodeContext } from '@/composables/barcodeContext'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppCheckbox from '@/components/ui/AppCheckbox.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import AppSelect from '@/components/ui/AppSelect.vue'
+import TaskFreeServicesField from '@/components/domain/TaskFreeServicesField.vue'
 import TaskFieldInputs from '@/components/domain/TaskFieldInputs.vue'
+import TaskServiceFields from '@/components/domain/TaskServiceFields.vue'
 import type {
   ClientEquipment,
   OrderTaskPayload,
   Product,
+  Service,
   TaskType,
 } from '@/types'
 import { apiErrorText, showErrors } from '@/utils/errors'
@@ -87,6 +91,77 @@ const fieldValues = ref<Record<string, unknown>>(
 const automaticServiceItems = computed(() =>
   props.taskType.services.filter((item) => !item.group_id),
 )
+const selectedServices = ref<Record<string, string[]>>({})
+const selectedFreeServiceIds = ref<string[]>([])
+const catalogServices = ref<Service[]>([])
+const catalogServicesLoading = ref(false)
+const availableServiceGroups = computed(() =>
+  props.taskType.service_groups.filter((group) =>
+    props.taskType.services.some((item) => item.group_id === group.id),
+  ),
+)
+const freeServiceMode = computed(() => props.taskType.services.length === 0)
+const freeServiceOptions = computed(() =>
+  catalogServices.value.map((service) => ({ value: service.id, label: service.name })),
+)
+const selectedFreeServices = computed(() =>
+  selectedFreeServiceIds.value
+    .map((id) => catalogServices.value.find((service) => service.id === id))
+    .filter((service): service is Service => Boolean(service)),
+)
+const selectedGroupServiceItems = computed(() =>
+  props.taskType.services.filter(
+    (item) =>
+      item.group_id &&
+      (selectedServices.value[item.group_id] ?? []).includes(item.id),
+  ),
+)
+const selectedServiceItems = computed(() => [
+  ...automaticServiceItems.value,
+  ...selectedGroupServiceItems.value,
+])
+
+function initSelectedServices(): void {
+  for (const group of availableServiceGroups.value) {
+    const options = props.taskType.services
+      .filter((item) => item.group_id === group.id)
+      .sort((left, right) => left.sort_order - right.sort_order)
+    const defaultOption = options.find((item) => item.is_default)
+    const fallback = group.min_select > 0 ? (options[0]?.id ?? '') : ''
+    const selected = defaultOption?.id ?? fallback
+    selectedServices.value[group.id] = selected ? [selected] : []
+  }
+  for (const group of availableServiceGroups.value) {
+    const selected = (props.initialTask?.service_selections ?? [])
+      .filter((selection) => {
+        const template = props.taskType.services.find(
+          (item) => item.id === selection.task_type_service_id,
+        )
+        return template?.group_id === group.id
+      })
+      .map((selection) => selection.task_type_service_id)
+      .filter((id): id is string => Boolean(id))
+    if (selected.length > 0) {
+      selectedServices.value[group.id] = selected
+    }
+  }
+  selectedFreeServiceIds.value = (props.initialTask?.service_selections ?? [])
+    .filter((selection) => !selection.task_type_service_id)
+    .map((selection) => selection.service_id)
+}
+
+initSelectedServices()
+
+if (freeServiceMode.value) {
+  catalogServicesLoading.value = true
+  void listAllActiveServices()
+    .then((services) => {
+      catalogServices.value = services
+    })
+    .finally(() => {
+      catalogServicesLoading.value = false
+    })
+}
 if (fields.value.some((field) => field.field_key === 'ffd')) {
   fieldValues.value = { ...fieldValues.value, ffd: '1.2' }
 }
@@ -586,6 +661,16 @@ function validationErrors(step: StepNumber): string[] {
     ) {
       errors.push('Для выбранного товара-кассы не настроена группа товара в типе задачи')
     }
+    for (const group of availableServiceGroups.value) {
+      const count = selectedServices.value[group.id]?.length ?? 0
+      if (count < group.min_select) {
+        errors.push(
+          group.min_select === 1
+            ? `Выберите услугу: ${group.name}`
+            : `Выберите не менее ${group.min_select} услуг: ${group.name}`,
+        )
+      }
+    }
     return errors
   }
   if (step === 2) {
@@ -796,10 +881,15 @@ function submitStep(): void {
     },
     0,
   )
-  const serviceTotal = automaticServiceItems.value.reduce(
-    (sum, item) => sum + (item.service?.base_price ?? 0) * item.quantity,
-    0,
-  )
+  const serviceTotal =
+    selectedServiceItems.value.reduce(
+      (sum, item) => sum + (item.service?.base_price ?? 0) * item.quantity,
+      0,
+    ) +
+    selectedFreeServices.value.reduce(
+      (sum, service) => sum + (service.base_price ?? 0),
+      0,
+    )
   const totalWithServices = total + serviceTotal
   const clientEquipmentIDs = [step2Selection.value]
     .filter((selection) => selection?.kind === 'client_equipment' && selection.id)
@@ -809,7 +899,15 @@ function submitStep(): void {
   const payload: OrderTaskPayload = {
     task_type_id: props.taskType.id,
     equipment_ids: [...new Set(clientEquipmentIDs)],
-    service_selections: [],
+    service_selections: [
+      ...selectedServiceItems.value
+        .filter((item) => item.group_id && item.id)
+        .map((item) => ({
+          task_type_service_id: item.id,
+          service_id: item.service_id,
+        })),
+      ...selectedFreeServiceIds.value.map((serviceId) => ({ service_id: serviceId })),
+    ],
     product_selections: productSelections,
     attributes,
   }
@@ -825,9 +923,10 @@ function submitStep(): void {
         total: totalWithServices,
         equipmentName,
         equipmentId: clientEquipmentID,
-        serviceNames: automaticServiceItems.value.map(
-          (item) => item.service?.name ?? 'Услуга',
-        ),
+        serviceNames: [
+          ...selectedServiceItems.value.map((item) => item.service?.name ?? 'Услуга'),
+          ...selectedFreeServices.value.map((service) => service.name),
+        ],
         productNames,
       },
     ],
@@ -848,6 +947,17 @@ useBarcodeContext({
 
 <template>
   <div class="space-y-3">
+    <TaskServiceFields
+      v-if="availableServiceGroups.length"
+      v-model="selectedServices"
+      :task-type="props.taskType"
+    />
+    <TaskFreeServicesField
+      v-else-if="freeServiceMode"
+      v-model="selectedFreeServiceIds"
+      :options="freeServiceOptions"
+      :loading="catalogServicesLoading"
+    />
     <section
       v-for="step in steps"
       :key="step.number"

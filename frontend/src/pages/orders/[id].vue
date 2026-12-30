@@ -67,7 +67,7 @@ import type {
 import { errorText, showErrors } from '@/utils/errors'
 import { isPhoneComplete } from '@/utils/phone'
 import { printBarcodeLabel, printQrLabel, qrCodePngDataUrl } from '@/utils/barcode'
-import { formatDate, formatDateTime, formatPersonName, formatPrice, shortId, toDateInput } from '@/utils/format'
+import { formatDate, formatDateTime, formatPersonName, formatPrice, shortId } from '@/utils/format'
 
 const props = defineProps<{ id: string }>()
 const auth = useAuthStore()
@@ -574,7 +574,7 @@ function openEditOrder(): void {
     address: order.value.address ?? '',
     comment: order.value.comment ?? '',
     isAsap: order.value.is_asap,
-    workStartDate: toDateInput(order.value.work_start_date),
+    workStartDate: toDateTimeLocal(order.value.work_start_date),
     dueDate: toDateTimeLocal(order.value.due_date),
   }
   showEditOrderModal.value = true
@@ -613,7 +613,7 @@ async function saveOrderEdit(): Promise<void> {
       comment: form.comment.trim(),
       is_asap: form.isAsap,
       work_start_date: form.workStartDate
-        ? new Date(`${form.workStartDate}T00:00:00.000Z`).toISOString()
+        ? new Date(form.workStartDate).toISOString()
         : null,
       clear_work_start_date: !form.workStartDate,
       due_date: !form.isAsap && form.dueDate ? new Date(form.dueDate).toISOString() : null,
@@ -1798,7 +1798,7 @@ async function saveItems(): Promise<void> {
                 <DetailRow label="Менеджер">{{ order.manager ? formatPersonName(order.manager) : '—' }}</DetailRow>
                 <DetailRow v-if="order.master" label="Мастер">{{ order.master }}</DetailRow>
                 <DetailRow label="Создан">{{ formatDateTime(order.created_at) }}</DetailRow>
-                <DetailRow label="Начало работ">{{ formatDate(order.work_start_date) }}</DetailRow>
+                <DetailRow label="Начало работ">{{ formatDateTime(order.work_start_date) }}</DetailRow>
                 <DetailRow label="Выполнение">
                   {{ order.is_asap ? 'Как можно скорее' : formatDateTime(order.due_date) }}
                 </DetailRow>
@@ -1989,11 +1989,11 @@ async function saveItems(): Promise<void> {
         />
         <div>
           <label class="mb-1.5 block text-sm font-medium text-slate-700">
-            Дата начала работ
+            Дата и время начала работ
           </label>
           <a-input
             v-model:value="editOrderForm.workStartDate"
-            type="date"
+            type="datetime-local"
             class="w-full"
           />
         </div>
@@ -2532,7 +2532,7 @@ async function saveItems(): Promise<void> {
         <div v-if="detailsTask.client_comment || detailsTask.work_done || detailsTask.postpone_reason" class="space-y-2">
           <div v-if="detailsTask.client_comment">
             <h3 class="text-sm font-semibold text-slate-900">
-              {{ detailsTask.task_type_name === 'Общая' ? 'Описание задачи' : 'Комментарий' }}
+              {{ detailsTask.task_type_name === 'По умолчанию' ? 'Описание задачи' : 'Комментарий' }}
             </h3>
             <p class="mt-1 whitespace-pre-line rounded-xl border border-slate-200 bg-slate-50/60 p-3 text-sm text-slate-700">
               {{ detailsTask.client_comment }}

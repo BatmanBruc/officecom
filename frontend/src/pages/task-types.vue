@@ -9,9 +9,10 @@ definePage({
   },
 })
 
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { message } from 'antdv-next'
 
+import { equipmentApi } from '@/api/equipment'
 import { servicesApi } from '@/api/services'
 import { taskTypesApi } from '@/api/taskTypes'
 import AppButton from '@/components/ui/AppButton.vue'
@@ -26,8 +27,10 @@ import AppTextarea from '@/components/ui/AppTextarea.vue'
 import EntitySelect from '@/components/ui/EntitySelect.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import type {
+  EquipmentType,
   TaskFieldDataType,
   TaskType,
+  TaskTypeEquipment,
   TaskTypeField,
   TaskTypeService,
 } from '@/types'
@@ -88,6 +91,19 @@ const serviceSaving = ref(false)
 const serviceOptions = ref<{ value: string; label: string }[]>([])
 const serviceSearchLoading = ref(false)
 let serviceSearchTimer: number | undefined
+
+const equipmentTarget = ref<TaskType | null>(null)
+const showEquipment = ref(false)
+const equipmentSaving = ref(false)
+const equipmentTypes = ref<EquipmentType[]>([])
+const equipmentForm = reactive({
+  equipmentTypeId: '',
+  minQuantity: 1,
+  maxQuantity: 1,
+})
+const equipmentTypeOptions = computed(() =>
+  equipmentTypes.value.map((type) => ({ value: String(type.id), label: type.name })),
+)
 
 const fieldTypeLabels = new Map(dataTypeOptions.map((item) => [item.value, item.label]))
 const translit: Record<string, string> = {
@@ -180,7 +196,18 @@ async function searchServices(query = ''): Promise<void> {
   }
 }
 
-onMounted(load)
+async function loadEquipmentTypes(): Promise<void> {
+  try {
+    equipmentTypes.value = await equipmentApi.listTypes()
+  } catch {
+    equipmentTypes.value = []
+  }
+}
+
+onMounted(() => {
+  void load()
+  void loadEquipmentTypes()
+})
 
 function openCreate(): void {
   createForm.name = ''
@@ -455,6 +482,57 @@ async function removeService(type: TaskType, item: TaskTypeService): Promise<voi
     message.error(apiErrorText(caught, 'Не удалось убрать услугу'))
   }
 }
+
+function openAddEquipment(type: TaskType): void {
+  equipmentTarget.value = type
+  equipmentForm.equipmentTypeId = ''
+  equipmentForm.minQuantity = 1
+  equipmentForm.maxQuantity = 1
+  showEquipment.value = true
+  if (equipmentTypes.value.length === 0) void loadEquipmentTypes()
+}
+
+async function saveEquipment(): Promise<void> {
+  const type = equipmentTarget.value
+  if (!type) return
+  if (!equipmentForm.equipmentTypeId) {
+    message.error('Выберите тип оборудования')
+    return
+  }
+  if (
+    equipmentForm.minQuantity < 0 ||
+    equipmentForm.maxQuantity < 1 ||
+    equipmentForm.minQuantity > equipmentForm.maxQuantity
+  ) {
+    message.error('Некорректное количество оборудования')
+    return
+  }
+  equipmentSaving.value = true
+  try {
+    await taskTypesApi.attachEquipment(type.id, {
+      equipment_type_id: Number(equipmentForm.equipmentTypeId),
+      min_quantity: equipmentForm.minQuantity,
+      max_quantity: equipmentForm.maxQuantity,
+    })
+    showEquipment.value = false
+    await load()
+  } catch (caught) {
+    message.error(apiErrorText(caught, 'Не удалось привязать оборудование'))
+  } finally {
+    equipmentSaving.value = false
+  }
+}
+
+async function removeEquipment(type: TaskType, item: TaskTypeEquipment): Promise<void> {
+  const name = item.equipment_type?.name ?? `Тип #${item.equipment_type_id}`
+  if (!window.confirm(`Убрать оборудование «${name}» из типа задачи?`)) return
+  try {
+    await taskTypesApi.detachEquipment(type.id, item.id)
+    await load()
+  } catch (caught) {
+    message.error(apiErrorText(caught, 'Не удалось убрать оборудование'))
+  }
+}
 </script>
 
 <template>
@@ -551,6 +629,49 @@ async function removeService(type: TaskType, item: TaskTypeService): Promise<voi
                       </AppButton>
                     </div>
                   </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="mt-4 border-t border-slate-100 pt-4">
+              <div class="flex items-center justify-between gap-2">
+                <p class="text-xs font-medium uppercase tracking-wide text-slate-400">
+                  Оборудование
+                </p>
+                <AppButton
+                  size="sm"
+                  variant="secondary"
+                  @click="openAddEquipment(type)"
+                >
+                  <template #icon><AppIcon name="plus" class="size-4" /></template>
+                  Оборудование
+                </AppButton>
+              </div>
+              <div v-if="type.equipment.length === 0" class="mt-2 text-sm text-slate-500">
+                Оборудование не привязано.
+              </div>
+              <div v-else class="mt-2 space-y-2">
+                <div
+                  v-for="item in type.equipment"
+                  :key="item.id"
+                  class="flex items-center justify-between gap-3 rounded-xl border border-slate-200 px-3 py-2.5"
+                >
+                  <div class="min-w-0">
+                    <p class="truncate text-sm font-medium text-slate-900">
+                      {{ item.equipment_type?.name ?? `Тип #${item.equipment_type_id}` }}
+                    </p>
+                    <p class="mt-0.5 text-xs text-slate-500">
+                      от {{ item.min_quantity }} до {{ item.max_quantity }}
+                    </p>
+                  </div>
+                  <a-button
+                    type="text"
+                    danger
+                    size="small"
+                    @click="removeEquipment(type, item)"
+                  >
+                    Убрать
+                  </a-button>
                 </div>
               </div>
             </div>
@@ -765,6 +886,44 @@ async function removeService(type: TaskType, item: TaskTypeService): Promise<voi
       <template #footer>
         <AppButton variant="secondary" @click="showService = false">Отмена</AppButton>
         <AppButton :loading="serviceSaving" @click="saveService">Добавить</AppButton>
+      </template>
+    </AppModal>
+
+    <AppModal
+      v-if="showEquipment && equipmentTarget"
+      title="Оборудование в типе задачи"
+      @close="showEquipment = false"
+    >
+      <div class="space-y-4">
+        <AppSelect
+          v-model="equipmentForm.equipmentTypeId"
+          label="Тип оборудования"
+          :options="equipmentTypeOptions"
+          show-search
+          option-filter-prop="label"
+        />
+        <div class="grid gap-4 sm:grid-cols-2">
+          <div>
+            <label class="mb-1.5 block text-sm font-medium text-slate-700">Минимум</label>
+            <a-input-number
+              v-model:value="equipmentForm.minQuantity"
+              :min="0"
+              class="w-full"
+            />
+          </div>
+          <div>
+            <label class="mb-1.5 block text-sm font-medium text-slate-700">Максимум</label>
+            <a-input-number
+              v-model:value="equipmentForm.maxQuantity"
+              :min="1"
+              class="w-full"
+            />
+          </div>
+        </div>
+      </div>
+      <template #footer>
+        <AppButton variant="secondary" @click="showEquipment = false">Отмена</AppButton>
+        <AppButton :loading="equipmentSaving" @click="saveEquipment">Добавить</AppButton>
       </template>
     </AppModal>
   </div>

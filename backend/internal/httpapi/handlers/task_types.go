@@ -28,6 +28,8 @@ type TaskTypeManagementService interface {
 	CreateFieldOption(ctx context.Context, role domain.Role, taskTypeID, fieldID uuid.UUID, input service.CreateTaskTypeFieldOptionInput) (*domain.TaskTypeFieldOption, error)
 	AttachService(ctx context.Context, role domain.Role, taskTypeID, serviceID uuid.UUID, groupID *uuid.UUID) (*domain.TaskTypeService, error)
 	DetachService(ctx context.Context, role domain.Role, taskTypeID, taskTypeServiceID uuid.UUID) error
+	AttachEquipment(ctx context.Context, role domain.Role, taskTypeID uuid.UUID, input service.AttachEquipmentInput) (*domain.TaskTypeEquipment, error)
+	DetachEquipment(ctx context.Context, role domain.Role, taskTypeID, equipmentID uuid.UUID) error
 }
 
 // TaskTypeHandler — HTTP-обработчики типов задач.
@@ -359,6 +361,72 @@ func (h *TaskTypeHandler) DetachService(c *gin.Context) {
 	}
 	if err := h.types.DetachService(
 		c.Request.Context(), claims.Role, taskTypeID, taskTypeServiceID,
+	); err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+type attachTaskTypeEquipmentRequest struct {
+	EquipmentTypeID uint64 `json:"equipment_type_id"`
+	MinQuantity     int    `json:"min_quantity"`
+	MaxQuantity     int    `json:"max_quantity"`
+}
+
+// AttachEquipment — POST /task-types/:taskTypeID/equipment.
+func (h *TaskTypeHandler) AttachEquipment(c *gin.Context) {
+	claims, ok := middleware.CurrentClaims(c)
+	if !ok {
+		response.Error(c, http.StatusUnauthorized, "unauthorized", "Требуется авторизация")
+		return
+	}
+	taskTypeID, err := uuid.Parse(c.Param("taskTypeID"))
+	if err != nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "taskTypeID должен быть UUID")
+		return
+	}
+	var request attachTaskTypeEquipmentRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "Некорректный JSON запроса")
+		return
+	}
+	item, err := h.types.AttachEquipment(
+		c.Request.Context(),
+		claims.Role,
+		taskTypeID,
+		service.AttachEquipmentInput{
+			EquipmentTypeID: request.EquipmentTypeID,
+			MinQuantity:     request.MinQuantity,
+			MaxQuantity:     request.MaxQuantity,
+		},
+	)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	response.JSON(c, http.StatusCreated, item)
+}
+
+// DetachEquipment — DELETE /task-types/:taskTypeID/equipment/:equipmentID.
+func (h *TaskTypeHandler) DetachEquipment(c *gin.Context) {
+	claims, ok := middleware.CurrentClaims(c)
+	if !ok {
+		response.Error(c, http.StatusUnauthorized, "unauthorized", "Требуется авторизация")
+		return
+	}
+	taskTypeID, err := uuid.Parse(c.Param("taskTypeID"))
+	if err != nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "taskTypeID должен быть UUID")
+		return
+	}
+	equipmentID, err := uuid.Parse(c.Param("equipmentID"))
+	if err != nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "equipmentID должен быть UUID")
+		return
+	}
+	if err := h.types.DetachEquipment(
+		c.Request.Context(), claims.Role, taskTypeID, equipmentID,
 	); err != nil {
 		writeServiceError(c, err)
 		return

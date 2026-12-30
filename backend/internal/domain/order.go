@@ -61,7 +61,7 @@ type Order struct {
 	ContactPhone  string     `gorm:"size:32;not null" json:"contact_phone"`
 	Comment       string     `gorm:"type:text" json:"comment"`
 	IsAsap        bool       `gorm:"not null;default:false" json:"is_asap"`
-	WorkStartDate *time.Time `gorm:"type:date" json:"work_start_date,omitempty"`
+	WorkStartDate *time.Time `json:"work_start_date,omitempty"`
 	DueDate       *time.Time `json:"due_date,omitempty"`
 
 	Status OrderStatus `gorm:"type:varchar(20);not null;default:'new';index;check:status IN ('new','formed','ready','completed')" json:"status"`

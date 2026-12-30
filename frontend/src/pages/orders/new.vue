@@ -51,7 +51,7 @@ import type {
 import { errorText, showErrors } from '@/utils/errors'
 import { isPhoneComplete } from '@/utils/phone'
 import { printQrLabel, qrCodePngDataUrl } from '@/utils/barcode'
-import { formatPersonName, formatPrice, shortId, toDateInput } from '@/utils/format'
+import { formatPersonName, formatPrice, shortId } from '@/utils/format'
 
 interface CartItem {
   key: string
@@ -349,7 +349,7 @@ async function loadDraft(orderId: string): Promise<void> {
     form.address = order.address ?? ''
     form.comment = order.comment ?? ''
     form.isAsap = order.is_asap
-    form.workStartDate = toDateInput(order.work_start_date)
+    form.workStartDate = toDateTimeLocal(order.work_start_date)
     form.dueDate = toDateTimeLocal(order.due_date)
     form.paymentMethod = order.payment_method
     form.engineerId = order.engineer_id ?? ''
@@ -1236,7 +1236,7 @@ function buildOrderPayload(): CreateOrderPayload {
     comment: form.comment.trim(),
     is_asap: form.isAsap,
     work_start_date: form.workStartDate
-      ? new Date(`${form.workStartDate}T00:00:00.000Z`).toISOString()
+      ? new Date(form.workStartDate).toISOString()
       : null,
     due_date: form.dueDate ? new Date(form.dueDate).toISOString() : null,
     payment_method: form.paymentMethod,
@@ -1406,11 +1406,11 @@ async function submit(): Promise<void> {
                   />
                   <div>
                     <label class="mb-1.5 block text-sm font-medium text-slate-900">
-                      Дата начала работ
+                      Дата и время начала работ
                     </label>
                     <a-input
                       v-model:value="form.workStartDate"
-                      type="date"
+                      type="datetime-local"
                       class="w-full"
                     />
                   </div>
