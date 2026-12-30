@@ -117,6 +117,7 @@ export const PAYMENT_STATUS_META: Record<
   { label: string; tone: BadgeTone }
 > = {
   unpaid: { label: 'Не оплачен', tone: 'warning' },
+  partially_paid: { label: 'Частично оплачен', tone: 'warning' },
   paid: { label: 'Оплачен', tone: 'success' },
   partial_refunded: { label: 'Частичный возврат', tone: 'warning' },
   refunded: { label: 'Возврат', tone: 'neutral' },

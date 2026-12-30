@@ -3,6 +3,7 @@ import type {
   TaskTypeEquipment,
   TaskTypeField,
   TaskTypeFieldOption,
+  TaskTypeProduct,
   TaskTypeService,
 } from '@/types'
 import { http } from './client'
@@ -119,6 +120,18 @@ export const taskTypesApi = {
 
   async detachService(taskTypeId: string, taskTypeServiceId: string): Promise<void> {
     await http.delete(`/task-types/${taskTypeId}/services/${taskTypeServiceId}`)
+  },
+
+  async attachProduct(taskTypeId: string, productId: string): Promise<TaskTypeProduct> {
+    const { data } = await http.post<TaskTypeProduct>(
+      `/task-types/${taskTypeId}/products`,
+      { product_id: productId },
+    )
+    return data
+  },
+
+  async detachProduct(taskTypeId: string, taskTypeProductId: string): Promise<void> {
+    await http.delete(`/task-types/${taskTypeId}/products/${taskTypeProductId}`)
   },
 
   async attachEquipment(

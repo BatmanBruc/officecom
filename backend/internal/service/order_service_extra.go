@@ -233,8 +233,21 @@ type PublicOrder struct {
 	TotalPrice      float64                    `json:"total_price"`
 	Currency        string                     `json:"currency"`
 	PaymentStatus   domain.PaymentStatus       `json:"payment_status"`
+	PaidAmount      float64                    `json:"paid_amount"`
+	RefundedAmount  float64                    `json:"refunded_amount"`
+	Payments        []PublicOrderPayment       `json:"payments"`
 	StatusHistory   []PublicOrderStatusHistory `json:"status_history"`
 	CreatedAt       time.Time                  `json:"created_at"`
+}
+
+// PublicOrderPayment — платёж или возврат в публичной карточке заказа.
+type PublicOrderPayment struct {
+	ID        uuid.UUID                   `json:"id"`
+	Kind      domain.PaymentOperationKind `json:"kind"`
+	Amount    float64                     `json:"amount"`
+	Method    string                      `json:"method"`
+	Comment   string                      `json:"comment"`
+	CreatedAt time.Time                   `json:"created_at"`
 }
 
 // PublicOrderItem — позиция публичной карточки без служебных ID.
@@ -341,6 +354,18 @@ func (s *OrderService) GetPublic(ctx context.Context, token string) (*PublicOrde
 		})
 	}
 
+	payments := make([]PublicOrderPayment, 0, len(order.Payments))
+	for _, operation := range order.Payments {
+		payments = append(payments, PublicOrderPayment{
+			ID:        operation.ID,
+			Kind:      operation.Kind,
+			Amount:    operation.Amount,
+			Method:    operation.Method,
+			Comment:   operation.Comment,
+			CreatedAt: operation.CreatedAt,
+		})
+	}
+
 	var managerPhone *string
 	if order.Manager != nil && strings.TrimSpace(order.Manager.Phone) != "" {
 		phone := order.Manager.Phone
@@ -360,6 +385,9 @@ func (s *OrderService) GetPublic(ctx context.Context, token string) (*PublicOrde
 		TotalPrice:      order.TotalPrice,
 		Currency:        order.Currency,
 		PaymentStatus:   order.PaymentStatus,
+		PaidAmount:      order.PaidAmount,
+		RefundedAmount:  order.RefundedAmount,
+		Payments:        payments,
 		StatusHistory:   history,
 		CreatedAt:       order.CreatedAt,
 	}, nil

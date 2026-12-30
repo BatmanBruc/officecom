@@ -7,7 +7,7 @@ export type OrderStatus =
   | 'ready'
   | 'completed'
 
-export type PaymentStatus = 'unpaid' | 'paid' | 'partial_refunded' | 'refunded'
+export type PaymentStatus = 'unpaid' | 'partially_paid' | 'paid' | 'partial_refunded' | 'refunded'
 
 export type PaymentMethod = 'cash'
 
@@ -51,7 +51,7 @@ export interface RegisterPayload {
   password: string
 }
 
-export type ServiceOptionType = 'select' | 'text' | 'number' | 'boolean'
+export type ServiceOptionType = 'select' | 'text' | 'number' | 'boolean' | 'quantity'
 
 export interface ServiceOptionChoice {
   value: string
@@ -67,6 +67,11 @@ export interface ServiceOption {
   required: boolean
   placeholder?: string
   choices?: ServiceOptionChoice[]
+  unit?: string
+  price_per_unit?: number
+  min?: number
+  max?: number
+  step?: number
 }
 
 /** Выбранная опция в позиции заказа (order_items.options, JSONB). */
@@ -76,6 +81,8 @@ export interface SelectedOption {
   value: string
   value_label?: string
   price_delta?: number
+  unit?: string
+  price_per_unit?: number
 }
 
 export interface Service {
@@ -152,6 +159,7 @@ export interface OrderProduct {
   product?: Product | null
   equipment_id?: number | null
   equipment?: EquipmentItem | null
+  equipment_issued_at?: string | null
   product_name: string
   quantity: number
   unit_price: number
@@ -185,6 +193,7 @@ export interface TaskServiceItem {
   service_group_code?: string
   service_id: string
   service_name: string
+  options?: SelectedOption[]
   quantity: number
   unit_price?: number
   total_price?: number
@@ -305,6 +314,7 @@ export interface Order {
   tasks?: OrderTask[]
   products?: OrderProduct[]
   returns?: OrderReturn[]
+  payments?: OrderPaymentOperation[]
   equipment: OrderEquipment[]
 
   client?: OrderParticipant | null
@@ -370,6 +380,9 @@ export interface PublicOrder {
   total_price: number
   currency: string
   payment_status: PaymentStatus
+  paid_amount: number
+  refunded_amount: number
+  payments: OrderPaymentOperation[]
   status_history: OrderStatusHistory[]
   created_at: string
 }
@@ -624,6 +637,8 @@ export interface TaskTypeProduct {
   task_type_id: string
   product_type_id: number
   product_type?: ProductType
+  product_id?: string | null
+  product?: Product | null
   quantity: number
   required: boolean
   sort_order: number
@@ -680,11 +695,27 @@ export interface TaskType {
 export interface OrderTaskServiceSelection {
   task_type_service_id?: string
   service_id: string
+  quantity?: number
+  options?: Record<string, string>
 }
 
 export interface OrderTaskProductSelection {
   task_type_product_id: string
   product_id: string
+}
+
+export type PaymentOperationKind = 'payment' | 'refund'
+
+export interface OrderPaymentOperation {
+  id: string
+  order_id: string
+  kind: PaymentOperationKind
+  amount: number
+  method: 'cash' | 'card' | 'transfer'
+  comment: string
+  created_by_id?: string | null
+  created_by?: OrderParticipant | null
+  created_at: string
 }
 
 export interface OrderTaskPayload {

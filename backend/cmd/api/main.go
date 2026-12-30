@@ -76,7 +76,7 @@ func run() error {
 		repos.TaskTypes,
 		repos.Services,
 		repos.EquipmentTypes,
-	)
+	).WithProducts(repos.Products)
 	barcodeService := service.NewBarcodeService(db)
 	orderService := service.NewOrderService(
 		repos.Orders,

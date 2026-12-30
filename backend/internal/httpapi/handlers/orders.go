@@ -69,6 +69,9 @@ type OrderManagementService interface {
 		orderID, orderProductID uuid.UUID,
 	) (*domain.Order, error)
 	ConfirmPayment(ctx context.Context, actorID uuid.UUID, role domain.Role, orderID uuid.UUID) (*domain.Order, error)
+	IssueEquipment(ctx context.Context, actorID uuid.UUID, role domain.Role, orderID uuid.UUID, productIDs []uuid.UUID) (*domain.Order, error)
+	RecordPayment(ctx context.Context, actorID uuid.UUID, role domain.Role, orderID uuid.UUID, amount float64, method, comment string) (*domain.Order, error)
+	RecordRefund(ctx context.Context, actorID uuid.UUID, role domain.Role, orderID uuid.UUID, amount float64, method, comment string) (*domain.Order, error)
 	CreateProductReturn(
 		ctx context.Context,
 		actorID uuid.UUID,
@@ -346,6 +349,8 @@ func (h *OrderManagementHandler) Create(c *gin.Context) {
 			serviceSelections = append(serviceSelections, service.TaskServiceSelection{
 				TaskTypeServiceID: selection.TaskTypeServiceID,
 				ServiceID:         selection.ServiceID,
+				Quantity:          selection.Quantity,
+				Options:           selection.Options,
 			})
 		}
 		productSelections := make([]service.TaskProductSelection, 0, len(item.ProductSelections))
@@ -802,6 +807,99 @@ func (h *OrderManagementHandler) ConfirmPayment(c *gin.Context) {
 	}
 
 	order, err := h.orders.ConfirmPayment(c.Request.Context(), claims.UserID, claims.Role, orderID)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	response.JSON(c, http.StatusOK, order)
+}
+
+type issueEquipmentRequest struct {
+	ProductIDs []uuid.UUID `json:"product_ids"`
+}
+
+// IssueEquipment — POST /orders/:orderID/equipment/issue.
+func (h *OrderManagementHandler) IssueEquipment(c *gin.Context) {
+	if h.unavailable(c) {
+		return
+	}
+	claims, orderID, ok := h.actorAndOrder(c)
+	if !ok {
+		return
+	}
+	var request issueEquipmentRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "Некорректный JSON")
+		return
+	}
+	order, err := h.orders.IssueEquipment(
+		c.Request.Context(),
+		claims.UserID,
+		claims.Role,
+		orderID,
+		request.ProductIDs,
+	)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	response.JSON(c, http.StatusOK, order)
+}
+
+type recordPaymentRequest struct {
+	Amount  float64 `json:"amount"`
+	Method  string  `json:"method"`
+	Comment string  `json:"comment"`
+}
+
+// RecordPayment — POST /orders/:orderID/payments.
+func (h *OrderManagementHandler) RecordPayment(c *gin.Context) {
+	h.recordPaymentOperation(c, false)
+}
+
+// RecordRefund — POST /orders/:orderID/refunds.
+func (h *OrderManagementHandler) RecordRefund(c *gin.Context) {
+	h.recordPaymentOperation(c, true)
+}
+
+func (h *OrderManagementHandler) recordPaymentOperation(c *gin.Context, refund bool) {
+	if h.unavailable(c) {
+		return
+	}
+	claims, orderID, ok := h.actorAndOrder(c)
+	if !ok {
+		return
+	}
+	var request recordPaymentRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "Некорректный JSON")
+		return
+	}
+	var (
+		order *domain.Order
+		err   error
+	)
+	if refund {
+		order, err = h.orders.RecordRefund(
+			c.Request.Context(),
+			claims.UserID,
+			claims.Role,
+			orderID,
+			request.Amount,
+			request.Method,
+			request.Comment,
+		)
+	} else {
+		order, err = h.orders.RecordPayment(
+			c.Request.Context(),
+			claims.UserID,
+			claims.Role,
+			orderID,
+			request.Amount,
+			request.Method,
+			request.Comment,
+		)
+	}
 	if err != nil {
 		writeServiceError(c, err)
 		return

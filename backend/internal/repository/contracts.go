@@ -180,6 +180,8 @@ type TaskRepository interface {
 	CountByOrderEquipmentExcluding(ctx context.Context, orderID uuid.UUID, equipmentID uint64, excludeTaskID uuid.UUID) (int64, error)
 	CountActiveOrdersForEquipment(ctx context.Context, equipmentID uint64, excludeOrderID uuid.UUID) (int64, error)
 	AddServiceHistory(ctx context.Context, history *domain.TaskServiceHistory) error
+	UpdateServiceItem(ctx context.Context, item *domain.TaskServiceItem) error
+	SaveProductItem(ctx context.Context, item *domain.TaskProductItem) error
 	ListServiceHistory(ctx context.Context, taskID uuid.UUID) ([]domain.TaskServiceHistory, error)
 	AddStatusHistory(ctx context.Context, history *domain.TaskStatusHistory) error
 	ListStatusHistory(ctx context.Context, taskID uuid.UUID) ([]domain.TaskStatusHistory, error)
@@ -208,6 +210,8 @@ type TaskTypeRepository interface {
 	CreateServiceGroup(ctx context.Context, group *domain.TaskTypeServiceGroup) error
 	CreateService(ctx context.Context, service *domain.TaskTypeService) error
 	DeleteService(ctx context.Context, id uuid.UUID) error
+	CreateProduct(ctx context.Context, product *domain.TaskTypeProduct) error
+	DeleteProduct(ctx context.Context, id uuid.UUID) error
 	CountTasks(ctx context.Context, taskTypeID uuid.UUID) (int64, error)
 	Delete(ctx context.Context, id uuid.UUID) error
 }
@@ -258,6 +262,8 @@ type OrderRepository interface {
 	UpdateEquipment(ctx context.Context, order *domain.Order) error
 	AddEquipment(ctx context.Context, equipment *domain.OrderEquipment) error
 	AddProduct(ctx context.Context, product *domain.OrderProduct) error
+	UpdateProduct(ctx context.Context, product *domain.OrderProduct) error
+	AddPaymentOperation(ctx context.Context, operation *domain.OrderPaymentOperation) error
 	FindProduct(ctx context.Context, orderID, productID uuid.UUID) (*domain.OrderProduct, error)
 	DeleteProduct(ctx context.Context, product *domain.OrderProduct) error
 	RecalculateTotal(ctx context.Context, orderID uuid.UUID) error

@@ -23,6 +23,7 @@ import TaskTypeForm from '@/components/domain/TaskTypeForm.vue'
 import AttachmentPanel from '@/components/domain/AttachmentPanel.vue'
 import DetailRow from '@/components/domain/DetailRow.vue'
 import NewCompanyEquipmentModal from '@/components/domain/NewCompanyEquipmentModal.vue'
+import AppCheckbox from '@/components/ui/AppCheckbox.vue'
 import OrderSketchCard from '@/components/domain/OrderSketchCard.vue'
 import ServiceOptionsFields from '@/components/domain/ServiceOptionsFields.vue'
 import AppBadge from '@/components/ui/AppBadge.vue'
@@ -50,6 +51,7 @@ import { useAuthStore } from '@/stores/auth'
 import type {
   ClientEquipment,
   Order,
+  OrderPaymentOperation,
   EquipmentItem,
   EquipmentType,
   OrderItem,
@@ -83,6 +85,19 @@ const loading = ref(true)
 const actionLoading = ref(false)
 const purchasedEquipment = ref<ClientEquipment[]>([])
 const showPurchasedEquipmentModal = ref(false)
+const showPaymentModal = ref(false)
+const paymentSaving = ref(false)
+const paymentMode = ref<'payment' | 'refund'>('payment')
+const paymentForm = reactive({
+  amount: '',
+  method: 'cash',
+  comment: '',
+})
+const paymentMethodLabels: Record<string, string> = {
+  cash: 'Наличные',
+  card: 'Карта',
+  transfer: 'Перевод',
+}
 
 const showEditOrderModal = ref(false)
 const editOrderSaving = ref(false)
@@ -103,6 +118,9 @@ const showProductModal = ref(false)
 const selectedProductId = ref('')
 const productQuantity = ref(1)
 const productSaving = ref(false)
+const showIssueEquipmentModal = ref(false)
+const issueEquipmentSaving = ref(false)
+const selectedIssueProductIds = ref<string[]>([])
 
 const showEquipmentModal = ref(false)
 const showNewEquipmentModal = ref(false)
@@ -456,6 +474,22 @@ interface EditOrderForm {
 const canAddProducts = computed(
   () => canManage.value && order.value?.status !== 'completed',
 )
+const paymentBalance = computed(() => {
+  const current = order.value
+  if (!current) return 0
+  return (
+    Math.round(
+      (current.total_price - (current.paid_amount - current.refunded_amount)) * 100,
+    ) / 100
+  )
+})
+const eligibleOrderProducts = computed(() =>
+  (order.value?.products ?? []).filter(
+    (product) =>
+      !product.equipment_issued_at &&
+      (Boolean(product.product_id) || Boolean(product.equipment_id)),
+  ),
+)
 async function load(silent = false): Promise<void> {
   if (!silent) {
     loading.value = true
@@ -676,10 +710,13 @@ function openEditTask(key: string): void {
       .map((item) => item.client_equipment_id)
       .filter((id): id is number => id != null),
     service_selections: task.services
-      .filter((item) => item.task_type_service_id)
+      .filter((item) => item.task_type_service_id || item.service_id)
       .map((item) => ({
-        task_type_service_id: item.task_type_service_id!,
+        ...(item.task_type_service_id
+          ? { task_type_service_id: item.task_type_service_id }
+          : {}),
         service_id: item.service_id,
+        quantity: item.quantity,
       })),
     product_selections: task.products
       .filter((item) => item.task_type_product_id)
@@ -1356,13 +1393,7 @@ async function confirmPayment(): Promise<void> {
   try {
     const updated = await ordersApi.confirmPayment(current.id)
     order.value = updated
-    if (updated.purchased_equipment?.length) {
-      purchasedEquipment.value = updated.purchased_equipment
-      showPurchasedEquipmentModal.value = true
-      message.success(`Создано единиц оборудования: ${updated.purchased_equipment.length}`)
-    } else {
-      message.success('Оплата подтверждена')
-    }
+    message.success('Оплата подтверждена')
   } catch (caught) {
     message.error(errorText(caught, 'Не удалось подтвердить оплату'))
   } finally {
@@ -1370,9 +1401,106 @@ async function confirmPayment(): Promise<void> {
   }
 }
 
+function openPaymentModal(mode: 'payment' | 'refund'): void {
+  paymentMode.value = mode
+  const amount = Math.abs(paymentBalance.value)
+  paymentForm.amount = amount ? amount.toFixed(2) : ''
+  paymentForm.method = 'cash'
+  paymentForm.comment = ''
+  showPaymentModal.value = true
+}
+
+async function savePayment(): Promise<void> {
+  const current = order.value
+  if (!current || paymentSaving.value) return
+  const amount = Number(paymentForm.amount.replace(',', '.'))
+  if (!Number.isFinite(amount) || amount <= 0) {
+    message.error('Укажите сумму')
+    return
+  }
+  paymentSaving.value = true
+  try {
+    const payload = {
+      amount,
+      method: paymentForm.method,
+      comment: paymentForm.comment.trim(),
+    }
+    order.value =
+      paymentMode.value === 'payment'
+        ? await ordersApi.recordPayment(current.id, payload)
+        : await ordersApi.recordRefund(current.id, payload)
+    showPaymentModal.value = false
+    message.success(paymentMode.value === 'payment' ? 'Платёж внесён' : 'Возврат оформлен')
+  } catch (caught) {
+    message.error(errorText(caught, 'Не удалось сохранить операцию'))
+  } finally {
+    paymentSaving.value = false
+  }
+}
+
+function paymentOperationLabel(item: OrderPaymentOperation): string {
+  return item.kind === 'payment' ? 'Платёж' : 'Возврат'
+}
+
 function printPurchasedBarcode(item: ClientEquipment): void {
-  if (!printBarcodeLabel(item.barcode)) {
+  if (!printBarcodeLabel(item.barcode) && !printQrLabel(item.barcode)) {
     message.error('Разрешите всплывающие окна для печати штрихкода')
+  }
+}
+
+function openIssueEquipmentModal(): void {
+  selectedIssueProductIds.value = []
+  showIssueEquipmentModal.value = true
+}
+
+function toggleIssueProduct(productId: string, checked: boolean): void {
+  if (checked) {
+    if (!selectedIssueProductIds.value.includes(productId)) {
+      selectedIssueProductIds.value = [...selectedIssueProductIds.value, productId]
+    }
+  } else {
+    selectedIssueProductIds.value = selectedIssueProductIds.value.filter(
+      (id) => id !== productId,
+    )
+  }
+}
+
+function printIssuedEquipment(items: ClientEquipment[]): void {
+  let blocked = false
+  for (const item of items) {
+    if (!item.barcode || (!printBarcodeLabel(item.barcode) && !printQrLabel(item.barcode))) {
+      blocked = true
+    }
+  }
+  if (blocked) {
+    purchasedEquipment.value = items
+    showPurchasedEquipmentModal.value = true
+    message.error('Разрешите всплывающие окна для печати QR-кодов')
+  }
+}
+
+async function issueOrderEquipment(): Promise<void> {
+  const current = order.value
+  if (!current || issueEquipmentSaving.value) return
+  if (selectedIssueProductIds.value.length === 0) {
+    message.error('Выберите товары')
+    return
+  }
+  issueEquipmentSaving.value = true
+  try {
+    const updated = await ordersApi.issueEquipment(
+      current.id,
+      selectedIssueProductIds.value,
+    )
+    order.value = updated
+    showIssueEquipmentModal.value = false
+    const issued = updated.purchased_equipment ?? []
+    message.success(`Оформлено оборудование: ${issued.length}`)
+    printIssuedEquipment(issued)
+  } catch (caught) {
+    message.error(errorText(caught, 'Не удалось оформить оборудование'))
+  } finally {
+    issueEquipmentSaving.value = false
   }
 }
 
@@ -1460,10 +1588,16 @@ function choiceDelta(service: Service, key: string, value: string): number {
 }
 
 function calcUnitPrice(service: Service, values: Record<string, string>): number {
-  return service.options.reduce(
-    (price, option) => price + choiceDelta(service, option.key, values[option.key] ?? ''),
-    service.base_price,
-  )
+  let price = service.base_price
+  for (const option of service.options) {
+    const value = values[option.key] ?? ''
+    price += choiceDelta(service, option.key, value)
+    if (option.type === 'quantity' && value) {
+      const amount = Number(value.replace(',', '.'))
+      if (Number.isFinite(amount)) price += amount * (option.price_per_unit ?? 0)
+    }
+  }
+  return Math.round(price * 100) / 100
 }
 
 function optionsSummary(service: Service, values: Record<string, string>): string {
@@ -1472,6 +1606,9 @@ function optionsSummary(service: Service, values: Record<string, string>): strin
       const value = values[option.key]
       if (!value) return ''
       const choice = option.choices?.find((item) => item.value === value)
+      if (option.type === 'quantity') {
+        return `${option.label}: ${value}${option.unit ? ` ${option.unit}` : ''}`
+      }
       return `${option.label}: ${choice?.label ?? (value === 'true' ? 'Да' : value === 'false' ? 'Нет' : value)}`
     })
     .filter(Boolean)
@@ -1733,6 +1870,15 @@ async function saveItems(): Promise<void> {
         </template>
 
         <template #products-actions>
+          <AppButton
+            v-if="canManage && eligibleOrderProducts.length"
+            size="sm"
+            variant="secondary"
+            @click="openIssueEquipmentModal"
+          >
+            <template #icon><AppIcon name="printer" class="size-4" /></template>
+            Оформить оборудование
+          </AppButton>
           <AppButton v-if="canAddProducts" size="sm" variant="secondary" @click="openProductModal">
             <template #icon><AppIcon name="plus" class="size-4" /></template>
             Товар
@@ -1861,6 +2007,32 @@ async function saveItems(): Promise<void> {
                 </div>
               </div>
             </section>
+            <section v-if="order.payments?.length" class="space-y-2 border-t border-slate-100 pt-3">
+              <h3 class="text-sm font-semibold text-slate-900">Платежи</h3>
+              <div class="space-y-2">
+                <div
+                  v-for="item in order.payments"
+                  :key="item.id"
+                  class="rounded-xl border border-slate-200 p-3"
+                >
+                  <div class="flex items-start justify-between gap-2">
+                    <p class="min-w-0 text-sm font-medium text-slate-900">
+                      {{ paymentOperationLabel(item) }}
+                    </p>
+                    <p class="text-sm font-semibold tabular-nums text-slate-900">
+                      {{ formatPrice(item.amount, order.currency) }}
+                    </p>
+                  </div>
+                  <p class="mt-0.5 text-xs text-slate-500">
+                    {{ paymentMethodLabels[item.method] ?? item.method }}
+                    · {{ formatDateTime(item.created_at) }}
+                  </p>
+                  <p v-if="item.comment" class="mt-0.5 whitespace-pre-line text-xs text-slate-600">
+                    {{ item.comment }}
+                  </p>
+                </div>
+              </div>
+            </section>
           </div>
         </template>
 
@@ -1878,22 +2050,45 @@ async function saveItems(): Promise<void> {
             <p v-if="order.refunded_amount" class="text-xs text-slate-500">
               Возвращено: {{ formatPrice(order.refunded_amount, order.currency) }}
             </p>
+            <p
+              v-if="paymentBalance !== 0"
+              class="text-sm font-medium"
+              :class="paymentBalance > 0 ? 'text-amber-700' : 'text-emerald-700'"
+            >
+              {{ paymentBalance > 0 ? 'К доплате' : 'К возврату' }}:
+              {{ formatPrice(Math.abs(paymentBalance), order.currency) }}
+            </p>
             <AppButton
-              v-if="canManage && order.payment_status === 'unpaid' && order.status === 'ready'"
+              v-if="canManage && paymentBalance > 0"
+              block
+              variant="secondary"
+              @click="openPaymentModal('payment')"
+            >
+              Внести платёж
+            </AppButton>
+            <AppButton
+              v-if="canManage && paymentBalance < 0"
+              block
+              variant="secondary"
+              @click="openPaymentModal('refund')"
+            >
+              Вернуть часть суммы
+            </AppButton>
+            <AppButton
+              v-if="
+                canManage &&
+                order.status === 'ready' &&
+                order.payment_status !== 'partial_refunded' &&
+                order.payment_status !== 'refunded'
+              "
               block
               variant="success"
               :loading="actionLoading"
               :disabled="!allTasksDone"
               @click="confirmPayment"
             >
-              Подтвердить оплату
+              {{ paymentBalance > 0 ? 'Оплатить остаток' : 'Завершить заказ' }}
             </AppButton>
-            <p
-              v-if="canManage && order.payment_status === 'unpaid' && order.status !== 'ready'"
-              class="text-xs text-slate-500"
-            >
-              Подтверждение оплаты доступно после перехода заказа в «Готов».
-            </p>
           </div>
         </template>
       </OrderSketchCard>
@@ -2325,6 +2520,76 @@ async function saveItems(): Promise<void> {
         </a-space>
       </a-form>
     </a-modal>
+
+    <AppModal
+      v-if="showIssueEquipmentModal"
+      title="Оформить оборудование"
+      @close="showIssueEquipmentModal = false"
+    >
+      <div v-if="eligibleOrderProducts.length" class="space-y-3">
+        <AppCheckbox
+          v-for="product in eligibleOrderProducts"
+          :key="product.id"
+          :model-value="selectedIssueProductIds.includes(product.id)"
+          @update:model-value="(checked) => toggleIssueProduct(product.id, checked)"
+        >
+          {{ product.product_name }}
+          <span v-if="product.quantity > 1">× {{ product.quantity }}</span>
+        </AppCheckbox>
+      </div>
+      <p v-else class="text-sm text-slate-500">Нет товаров для оформления.</p>
+      <template #footer>
+        <AppButton variant="secondary" @click="showIssueEquipmentModal = false">
+          Отмена
+        </AppButton>
+        <AppButton
+          :loading="issueEquipmentSaving"
+          :disabled="eligibleOrderProducts.length === 0"
+          @click="issueOrderEquipment"
+        >
+          Оформить
+        </AppButton>
+      </template>
+    </AppModal>
+
+    <AppModal
+      v-if="showPaymentModal"
+      :title="paymentMode === 'payment' ? 'Внести платёж' : 'Вернуть часть суммы'"
+      @close="showPaymentModal = false"
+    >
+      <div class="space-y-4">
+        <AppInput
+          v-model="paymentForm.amount"
+          label="Сумма, ₽"
+          type="number"
+          inputmode="decimal"
+          required
+        />
+        <AppSelect
+          v-model="paymentForm.method"
+          label="Способ оплаты"
+          :options="[
+            { value: 'cash', label: 'Наличные' },
+            { value: 'card', label: 'Карта' },
+            { value: 'transfer', label: 'Перевод' },
+          ]"
+        />
+        <AppTextarea
+          v-model="paymentForm.comment"
+          label="Комментарий"
+          :rows="3"
+          :maxlength="2000"
+        />
+      </div>
+      <template #footer>
+        <AppButton variant="secondary" @click="showPaymentModal = false">
+          Отмена
+        </AppButton>
+        <AppButton :loading="paymentSaving" @click="savePayment">
+          {{ paymentMode === 'payment' ? 'Внести' : 'Вернуть' }}
+        </AppButton>
+      </template>
+    </AppModal>
 
     <a-modal
       :open="showReturnModal"

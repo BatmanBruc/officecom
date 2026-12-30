@@ -90,6 +90,9 @@ func New(
 	addOrderProductHandler := gin.HandlerFunc(handlers.NotImplemented)
 	removeOrderProductHandler := gin.HandlerFunc(handlers.NotImplemented)
 	confirmPaymentHandler := gin.HandlerFunc(handlers.NotImplemented)
+	issueEquipmentHandler := gin.HandlerFunc(handlers.NotImplemented)
+	recordPaymentHandler := gin.HandlerFunc(handlers.NotImplemented)
+	recordRefundHandler := gin.HandlerFunc(handlers.NotImplemented)
 	createReturnHandler := gin.HandlerFunc(handlers.NotImplemented)
 	updateReturnHandler := gin.HandlerFunc(handlers.NotImplemented)
 	publicOrderHandler := gin.HandlerFunc(handlers.NotImplemented)
@@ -107,6 +110,9 @@ func New(
 		addOrderProductHandler = orderHandler.AddProduct
 		removeOrderProductHandler = orderHandler.RemoveProduct
 		confirmPaymentHandler = orderHandler.ConfirmPayment
+		issueEquipmentHandler = orderHandler.IssueEquipment
+		recordPaymentHandler = orderHandler.RecordPayment
+		recordRefundHandler = orderHandler.RecordRefund
 		createReturnHandler = orderHandler.CreateReturn
 		updateReturnHandler = orderHandler.UpdateReturn
 		publicOrderHandler = orderHandler.Public
@@ -254,9 +260,11 @@ func New(
 	getTaskHandler := gin.HandlerFunc(handlers.NotImplemented)
 	claimTaskHandler := gin.HandlerFunc(handlers.NotImplemented)
 	scanTaskHandler := gin.HandlerFunc(handlers.NotImplemented)
+	addTaskProductHandler := gin.HandlerFunc(handlers.NotImplemented)
 	updateTaskHandler := gin.HandlerFunc(handlers.NotImplemented)
 	updateTaskCompositionHandler := gin.HandlerFunc(handlers.NotImplemented)
 	changeTaskServiceHandler := gin.HandlerFunc(handlers.NotImplemented)
+	updateTaskServiceQuantityHandler := gin.HandlerFunc(handlers.NotImplemented)
 	taskHistoryHandler := gin.HandlerFunc(handlers.NotImplemented)
 	taskStatusHistoryHandler := gin.HandlerFunc(handlers.NotImplemented)
 	taskEventsHandler := gin.HandlerFunc(handlers.NotImplemented)
@@ -269,9 +277,11 @@ func New(
 		getTaskHandler = taskHandler.Get
 		claimTaskHandler = taskHandler.Claim
 		scanTaskHandler = taskHandler.Scan
+		addTaskProductHandler = taskHandler.AddProduct
 		updateTaskHandler = taskHandler.Update
 		updateTaskCompositionHandler = taskHandler.UpdateComposition
 		changeTaskServiceHandler = taskHandler.ChangeService
+		updateTaskServiceQuantityHandler = taskHandler.UpdateTaskServiceQuantity
 		taskHistoryHandler = taskHandler.History
 		taskStatusHistoryHandler = taskHandler.StatusHistory
 		taskEventsHandler = taskHandler.Events
@@ -289,6 +299,8 @@ func New(
 	createTaskTypeFieldOptionHandler := gin.HandlerFunc(handlers.NotImplemented)
 	attachTaskTypeServiceHandler := gin.HandlerFunc(handlers.NotImplemented)
 	detachTaskTypeServiceHandler := gin.HandlerFunc(handlers.NotImplemented)
+	attachTaskTypeProductHandler := gin.HandlerFunc(handlers.NotImplemented)
+	detachTaskTypeProductHandler := gin.HandlerFunc(handlers.NotImplemented)
 	attachTaskTypeEquipmentHandler := gin.HandlerFunc(handlers.NotImplemented)
 	detachTaskTypeEquipmentHandler := gin.HandlerFunc(handlers.NotImplemented)
 	listOrderAttachmentsHandler := gin.HandlerFunc(handlers.NotImplemented)
@@ -310,6 +322,8 @@ func New(
 		createTaskTypeFieldOptionHandler = taskTypeHandler.CreateFieldOption
 		attachTaskTypeServiceHandler = taskTypeHandler.AttachService
 		detachTaskTypeServiceHandler = taskTypeHandler.DetachService
+		attachTaskTypeProductHandler = taskTypeHandler.AttachProduct
+		detachTaskTypeProductHandler = taskTypeHandler.DetachProduct
 		attachTaskTypeEquipmentHandler = taskTypeHandler.AttachEquipment
 		detachTaskTypeEquipmentHandler = taskTypeHandler.DetachEquipment
 	}
@@ -589,6 +603,11 @@ func New(
 				middleware.RequireRole(domain.RoleEngineer, domain.RoleManager, domain.RoleAdmin),
 				scanTaskHandler,
 			)
+			protected.POST(
+				"/tasks/:taskID/products",
+				middleware.RequireRole(domain.RoleEngineer, domain.RoleManager, domain.RoleAdmin),
+				addTaskProductHandler,
+			)
 			protected.PATCH(
 				"/tasks/:taskID",
 				middleware.RequireRole(domain.RoleEngineer, domain.RoleManager, domain.RoleAdmin),
@@ -603,6 +622,11 @@ func New(
 				"/tasks/:taskID/service",
 				middleware.RequireRole(domain.RoleEngineer, domain.RoleManager, domain.RoleAdmin),
 				changeTaskServiceHandler,
+			)
+			protected.PATCH(
+				"/tasks/:taskID/services/:serviceID/quantity",
+				middleware.RequireRole(domain.RoleEngineer, domain.RoleManager, domain.RoleAdmin),
+				updateTaskServiceQuantityHandler,
 			)
 			protected.GET(
 				"/tasks/:taskID/history",
@@ -679,6 +703,16 @@ func New(
 				"/task-types/:taskTypeID/services/:taskTypeServiceID",
 				middleware.RequireManager(),
 				detachTaskTypeServiceHandler,
+			)
+			protected.POST(
+				"/task-types/:taskTypeID/products",
+				middleware.RequireManager(),
+				attachTaskTypeProductHandler,
+			)
+			protected.DELETE(
+				"/task-types/:taskTypeID/products/:taskTypeProductID",
+				middleware.RequireManager(),
+				detachTaskTypeProductHandler,
 			)
 			protected.POST(
 				"/task-types/:taskTypeID/equipment",
@@ -777,6 +811,21 @@ func New(
 				"/orders/:orderID/confirm-payment",
 				middleware.RequireManager(),
 				confirmPaymentHandler,
+			)
+			protected.POST(
+				"/orders/:orderID/equipment/issue",
+				middleware.RequireManager(),
+				issueEquipmentHandler,
+			)
+			protected.POST(
+				"/orders/:orderID/payments",
+				middleware.RequireManager(),
+				recordPaymentHandler,
+			)
+			protected.POST(
+				"/orders/:orderID/refunds",
+				middleware.RequireManager(),
+				recordRefundHandler,
 			)
 			protected.POST(
 				"/orders/:orderID/returns",

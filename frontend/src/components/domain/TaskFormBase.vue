@@ -18,11 +18,12 @@ import type {
   Product,
   Service,
   TaskType,
+  TaskTypeProduct,
   TaskTypeService,
   User,
 } from '@/types'
 import { apiErrorText, showErrors } from '@/utils/errors'
-import { formatPersonName } from '@/utils/format'
+import { formatPersonName, formatPrice } from '@/utils/format'
 import { initTaskFieldValues, validateTaskFieldValuesAll } from '@/utils/taskFields'
 
 const props = defineProps<{
@@ -71,6 +72,7 @@ const equipmentFieldRef = ref<{ openCreate: (barcode?: string) => void } | null>
 const selectedEquipmentIds = ref<string[]>([])
 const selectedServices = reactive<Record<string, string[]>>({})
 const selectedFreeServiceIds = ref<string[]>([])
+const serviceQuantities = reactive<Record<string, number>>({})
 const catalogServices = ref<Service[]>([])
 const catalogServicesLoading = ref(false)
 const selectedProducts = reactive<Record<string, string>>({})
@@ -150,16 +152,82 @@ const selectedServiceItems = computed(() => [
   ...freeServiceItems.value,
 ])
 
+function templateOptionKey(templateId: string): string {
+  return `template:${templateId}`
+}
+
+function freeOptionKey(serviceId: string): string {
+  return `service:${serviceId}`
+}
+
+function ensureServiceQuantity(key: string, initial = 1): void {
+  if (serviceQuantities[key] === undefined) {
+    serviceQuantities[key] = initial
+  }
+}
+
+const selectedServiceRows = computed(() => [
+  ...automaticServiceItems.value.map((item) => ({
+    key: templateOptionKey(item.id),
+    item,
+  })),
+  ...groupServiceItems.value.map((item) => ({
+    key: templateOptionKey(item.id),
+    item,
+  })),
+  ...freeServiceItems.value.map((item) => ({
+    key: freeOptionKey(item.service_id),
+    item,
+  })),
+])
+
+const specificProductItems = computed(() =>
+  (taskType.value?.products ?? []).filter((item) => Boolean(item.product_id)),
+)
+const hasSpecificProducts = computed(() => specificProductItems.value.length > 0)
+const legacyProductGroups = computed(() =>
+  (taskType.value?.products ?? []).filter((item) => !item.product_id),
+)
+const productTemplatesInUse = computed(() =>
+  hasSpecificProducts.value ? specificProductItems.value : legacyProductGroups.value,
+)
+const allowedProductOptions = computed(() =>
+  specificProductItems.value.map((item) => ({
+    value: item.id,
+    label: productSelectionLabel(item),
+  })),
+)
+const selectedSpecificProductIds = computed({
+  get: () =>
+    specificProductItems.value
+      .filter((item) => Boolean(selectedProducts[item.id]))
+      .map((item) => item.id),
+  set: (ids: string[]) => {
+    const selected = new Set(ids)
+    for (const item of specificProductItems.value) {
+      if (selected.has(item.id)) {
+        if (item.product_id) selectedProducts[item.id] = item.product_id
+      } else {
+        delete selectedProducts[item.id]
+      }
+    }
+  },
+})
+
 const totalPerTask = computed(() => {
-  const serviceTotal = selectedServiceItems.value.reduce(
-    (sum, item) => sum + (item.service?.base_price ?? 0) * item.quantity,
+  const serviceTotal = selectedServiceRows.value.reduce(
+    (sum, row) =>
+      sum +
+      (row.item.service?.base_price ?? 0) * (serviceQuantities[row.key] ?? row.item.quantity),
     0,
   )
   if (!taskType.value) return serviceTotal
-  const productTotal = taskType.value.products.reduce((sum, group) => {
+  const productTotal = productTemplatesInUse.value.reduce((sum, group) => {
     const productId = selectedProducts[group.id]
     if (!productId) return sum
-    const product = products.value.find((item) => item.id === productId)
+    const product =
+      group.product ??
+      products.value.find((item) => item.id === productId)
     if (product?.product_type?.code === 'toner') return sum
     return sum + (product?.price ?? 0) * group.quantity
   }, 0)
@@ -181,9 +249,47 @@ function serviceOptions(groupId: string) {
     }))
 }
 
+function productGroupLabel(group: TaskTypeProduct): string {
+  const name = group.product_type?.name ?? 'Товар'
+  return group.quantity > 1 ? `${name} × ${group.quantity}` : name
+}
+
+function productSelectionLabel(item: TaskTypeProduct): string {
+  const name = item.product?.name ?? 'Товар'
+  const price = item.product?.price
+  return price !== undefined ? `${name} · ${formatPrice(price)}` : name
+}
+
+function productOptionsFor(group: TaskTypeProduct): { value: string; label: string }[] {
+  return products.value
+    .filter((product) => product.product_type_id === group.product_type_id)
+    .map((product) => ({
+      value: product.id,
+      label: `${product.name} · ${formatPrice(product.price)}`,
+    }))
+}
+
+function setSelectedProduct(groupId: string, value?: string): void {
+  if (value) {
+    selectedProducts[groupId] = value
+  } else {
+    delete selectedProducts[groupId]
+  }
+}
+
 function setSingleService(groupId: string, serviceId?: string): void {
   selectedServices[groupId] = serviceId ? [serviceId] : []
 }
+
+watch(
+  [selectedFreeServiceIds, catalogServices],
+  () => {
+    for (const serviceId of selectedFreeServiceIds.value) {
+      ensureServiceQuantity(freeOptionKey(serviceId))
+    }
+  },
+  { deep: true },
+)
 
 watch(error, (value) => {
   if (value) message.error(value)
@@ -227,9 +333,36 @@ async function load(): Promise<void> {
   try {
     const type = props.preloadedTaskType ?? (await taskTypesApi.get(props.taskTypeId))
     taskType.value = type
+    for (const template of type.services) {
+      ensureServiceQuantity(templateOptionKey(template.id), template.quantity || 1)
+    }
     fieldValues.value = initTaskFieldValues(type.fields, props.initialTask?.attributes)
-    const productPage = await productsApi.list({ limit: 100 })
-    products.value = productPage.items
+    const specificProducts = type.products.filter((item) => Boolean(item.product_id))
+    if (specificProducts.length > 0) {
+      products.value = specificProducts
+        .map((item) => item.product)
+        .filter((product): product is Product => Boolean(product))
+    } else if (type.products.length > 0) {
+      const typeIDs = [...new Set(type.products.map((group) => group.product_type_id))]
+      const loaded = new Map<string, Product>()
+      await Promise.all(
+        typeIDs.map(async (typeID) => {
+          for (let page = 1; page <= 100; page += 1) {
+            const result = await productsApi.list({
+              product_type_id: typeID,
+              page,
+              limit: 100,
+            })
+            for (const product of result.items) loaded.set(product.id, product)
+            if (result.items.length < 100) break
+          }
+        }),
+      )
+      products.value = [...loaded.values()]
+    } else {
+      const productPage = await productsApi.list({ limit: 100 })
+      products.value = productPage.items
+    }
     if (type.services.length === 0) {
       catalogServicesLoading.value = true
       try {
@@ -258,6 +391,17 @@ async function load(): Promise<void> {
       }
       equipmentCache.value = next
       comment.value = props.initialTask.comment ?? ''
+      for (const selection of props.initialTask.service_selections) {
+        if (selection.task_type_service_id) {
+          const key = templateOptionKey(selection.task_type_service_id)
+          ensureServiceQuantity(key, selection.quantity || 1)
+          serviceQuantities[key] = selection.quantity || 1
+        } else if (selection.service_id) {
+          const key = freeOptionKey(selection.service_id)
+          ensureServiceQuantity(key, selection.quantity || 1)
+          serviceQuantities[key] = selection.quantity || 1
+        }
+      }
       for (const group of availableServiceGroups.value) {
         const selected = props.initialTask.service_selections
           .filter((selection) => {
@@ -380,11 +524,14 @@ async function addProductToTask(code: string): Promise<void> {
       message.error(`Товар со штрихкодом ${code} не найден`)
       return
     }
-    const group = taskType.value.products.find(
-      (item) => item.product_type_id === product.product_type_id,
-    ) ?? taskType.value.products.find(
-      (item) => item.product_type?.code === 'other',
-    )
+    const group = hasSpecificProducts.value
+      ? specificProductItems.value.find((item) => item.product_id === product.id)
+      : taskType.value.products.find(
+          (item) => item.product_type_id === product.product_type_id,
+        ) ??
+        taskType.value.products.find(
+          (item) => item.product_type?.code === 'other',
+        )
     if (!group) {
       message.error('Для этого товара нет группы в задаче')
       return
@@ -407,7 +554,6 @@ useBarcodeContext({
     if (!taskType.value) return false
     if (code.startsWith('20')) {
     if (taskType.value.products.length === 0) return false
-    if (isOrdinary.value) return false
     if (auth.role !== 'engineer') return false
       void addProductToTask(code)
       return true
@@ -448,6 +594,19 @@ function save(): void {
       errors.push(`Можно выбрать не более ${group.max_select} услуг: ${group.name}`)
     }
   }
+  for (const group of productTemplatesInUse.value) {
+    if (group.required && !selectedProducts[group.id]) {
+      errors.push(
+        `Выберите товар: ${group.product_id ? productSelectionLabel(group) : productGroupLabel(group)}`,
+      )
+    }
+  }
+  for (const row of selectedServiceRows.value) {
+    const quantity = serviceQuantities[row.key]
+    if (!Number.isInteger(quantity) || quantity < 1) {
+      errors.push(`Укажите количество услуги: ${row.item.service?.name ?? 'Услуга'}`)
+    }
+  }
   if (isOrdinary.value && !comment.value.trim()) {
     errors.push('Укажите описание задачи')
   }
@@ -457,22 +616,33 @@ function save(): void {
     return
   }
   const serviceSelections = [
+    ...automaticServiceItems.value.map((item) => ({
+      task_type_service_id: item.id,
+      service_id: item.service_id,
+      quantity: serviceQuantities[templateOptionKey(item.id)] ?? item.quantity,
+    })),
     ...groupServiceItems.value.map((item) => ({
       task_type_service_id: item.id,
       service_id: item.service_id,
+      quantity: serviceQuantities[templateOptionKey(item.id)] ?? item.quantity,
     })),
-    ...selectedFreeServiceIds.value.map((serviceId) => ({ service_id: serviceId })),
+    ...selectedFreeServiceIds.value.map((serviceId) => ({
+      service_id: serviceId,
+      quantity: serviceQuantities[freeOptionKey(serviceId)] ?? 1,
+    })),
   ]
-  const productSelections = taskType.value.products
+  const productSelections = productTemplatesInUse.value
     .filter((group) => selectedProducts[group.id])
     .map((group) => ({
       task_type_product_id: group.id,
       product_id: selectedProducts[group.id],
     }))
-  const productNames = taskType.value.products
+  const productNames = productTemplatesInUse.value
     .filter((group) => selectedProducts[group.id])
     .map((group) => {
-      const product = products.value.find((item) => item.id === selectedProducts[group.id])
+      const product =
+        group.product ??
+        products.value.find((item) => item.id === selectedProducts[group.id])
       return product?.name ?? group.product_type?.name ?? 'Товар'
     })
   const serviceNames = selectedServiceItems.value.map((item) => item.service?.name ?? 'Услуга')
@@ -595,17 +765,55 @@ function save(): void {
         :loading="catalogServicesLoading"
       />
 
-      <a-form-item v-if="automaticServiceItems.length" label="Услуги в заказе">
-        <div class="flex flex-wrap gap-2">
-          <a-tag
-            v-for="item in automaticServiceItems"
-            :key="item.id"
-            color="blue"
-          >
-            {{ item.service?.name ?? 'Услуга' }}
-          </a-tag>
-        </div>
+      <a-form-item
+        v-for="row in selectedServiceRows"
+        :key="`quantity-${row.key}`"
+        :label="`${row.item.service?.name ?? 'Услуга'} — количество`"
+      >
+        <a-input-number
+          v-model:value="serviceQuantities[row.key]"
+          :min="1"
+          :max="100000"
+          :precision="0"
+          size="large"
+          class="w-full"
+        />
       </a-form-item>
+
+      <section v-if="productTemplatesInUse.length" class="space-y-3">
+        <h3 class="text-sm font-semibold text-slate-900">Товары</h3>
+        <a-form-item v-if="hasSpecificProducts" label="Товары">
+          <a-select
+            v-model:value="selectedSpecificProductIds"
+            :options="allowedProductOptions"
+            mode="multiple"
+            size="large"
+            show-search
+            option-filter-prop="label"
+            allow-clear
+            placeholder="Выберите товары"
+          />
+        </a-form-item>
+        <template v-else>
+          <a-form-item
+            v-for="group in productTemplatesInUse"
+            :key="group.id"
+            :label="productGroupLabel(group)"
+            :required="group.required"
+          >
+            <a-select
+              :value="selectedProducts[group.id]"
+              :options="productOptionsFor(group)"
+              size="large"
+              show-search
+              option-filter-prop="label"
+              allow-clear
+              placeholder="Выберите товар"
+              @update:value="(value: string | undefined) => setSelectedProduct(group.id, value)"
+            />
+          </a-form-item>
+        </template>
+      </section>
 
       <AppSelect
         v-if="engineers?.length"

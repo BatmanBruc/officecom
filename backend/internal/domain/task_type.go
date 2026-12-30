@@ -146,6 +146,8 @@ type TaskTypeProduct struct {
 	TaskTypeID    uuid.UUID    `gorm:"type:uuid;not null;index" json:"task_type_id"`
 	ProductTypeID uint64       `gorm:"not null;index" json:"product_type_id"`
 	ProductType   *ProductType `gorm:"foreignKey:ProductTypeID" json:"product_type,omitempty"`
+	ProductID     *uuid.UUID   `gorm:"type:uuid;index" json:"product_id,omitempty"`
+	Product       *Product     `gorm:"foreignKey:ProductID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;" json:"product,omitempty"`
 	Quantity      int          `gorm:"not null;default:1" json:"quantity"`
 	Required      bool         `gorm:"not null;default:false" json:"required"`
 	SortOrder     int          `gorm:"not null;default:0" json:"sort_order"`

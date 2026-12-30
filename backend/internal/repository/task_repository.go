@@ -256,6 +256,72 @@ func (r *taskRepository) AddServiceHistory(
 	return wrapError("add task service history", r.db.WithContext(ctx).Create(history).Error)
 }
 
+func (r *taskRepository) UpdateServiceItem(
+	ctx context.Context,
+	item *domain.TaskServiceItem,
+) error {
+	return wrapError("update task service", r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Save(item).Error; err != nil {
+			return err
+		}
+		var rawOrderID string
+		if err := tx.Model(&domain.Task{}).
+			Select("order_id").
+			Where("id = ?", item.TaskID).
+			Scan(&rawOrderID).Error; err != nil {
+			return err
+		}
+		if rawOrderID != "" {
+			orderID, err := uuid.Parse(rawOrderID)
+			if err != nil {
+				return err
+			}
+			return recalculateOrderTotal(tx, orderID)
+		}
+		return nil
+	}))
+}
+
+func (r *taskRepository) SaveProductItem(
+	ctx context.Context,
+	item *domain.TaskProductItem,
+) error {
+	return wrapError("save task product", r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if item.ID == 0 {
+			if err := tx.Create(item).Error; err != nil {
+				return err
+			}
+		} else if err := tx.Model(&domain.TaskProductItem{}).
+			Where("id = ?", item.ID).
+			Updates(map[string]any{
+				"product_id":           item.ProductID,
+				"task_type_product_id": item.TaskTypeProductID,
+				"product_type_id":      item.ProductTypeID,
+				"product_name":         item.ProductName,
+				"quantity":             item.Quantity,
+				"unit_price":           item.UnitPrice,
+				"total_price":          item.TotalPrice,
+			}).Error; err != nil {
+			return err
+		}
+		var rawOrderID string
+		if err := tx.Model(&domain.Task{}).
+			Select("order_id").
+			Where("id = ?", item.TaskID).
+			Scan(&rawOrderID).Error; err != nil {
+			return err
+		}
+		if rawOrderID != "" {
+			orderID, err := uuid.Parse(rawOrderID)
+			if err != nil {
+				return err
+			}
+			return recalculateOrderTotal(tx, orderID)
+		}
+		return nil
+	}))
+}
+
 func (r *taskRepository) ListServiceHistory(
 	ctx context.Context,
 	taskID uuid.UUID,

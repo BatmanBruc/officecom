@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { message } from 'antdv-next'
 
 import { clientEquipmentApi } from '@/api/clientEquipment'
@@ -93,6 +93,7 @@ const automaticServiceItems = computed(() =>
 )
 const selectedServices = ref<Record<string, string[]>>({})
 const selectedFreeServiceIds = ref<string[]>([])
+const serviceQuantities = reactive<Record<string, number>>({})
 const catalogServices = ref<Service[]>([])
 const catalogServicesLoading = ref(false)
 const availableServiceGroups = computed(() =>
@@ -121,7 +122,39 @@ const selectedServiceItems = computed(() => [
   ...selectedGroupServiceItems.value,
 ])
 
+function templateOptionKey(templateId: string): string {
+  return `template:${templateId}`
+}
+
+function freeOptionKey(serviceId: string): string {
+  return `service:${serviceId}`
+}
+
+function ensureServiceQuantity(key: string, initial = 1): void {
+  if (serviceQuantities[key] === undefined) {
+    serviceQuantities[key] = initial
+  }
+}
+
+const selectedServiceRows = computed(() => [
+  ...automaticServiceItems.value.map((item) => ({
+    key: templateOptionKey(item.id),
+    item,
+  })),
+  ...selectedGroupServiceItems.value.map((item) => ({
+    key: templateOptionKey(item.id),
+    item,
+  })),
+  ...selectedFreeServices.value.map((service) => ({
+    key: freeOptionKey(service.id),
+    item: { service },
+  })),
+])
+
 function initSelectedServices(): void {
+  for (const template of props.taskType.services) {
+    ensureServiceQuantity(templateOptionKey(template.id), template.quantity || 1)
+  }
   for (const group of availableServiceGroups.value) {
     const options = props.taskType.services
       .filter((item) => item.group_id === group.id)
@@ -148,6 +181,13 @@ function initSelectedServices(): void {
   selectedFreeServiceIds.value = (props.initialTask?.service_selections ?? [])
     .filter((selection) => !selection.task_type_service_id)
     .map((selection) => selection.service_id)
+  for (const selection of props.initialTask?.service_selections ?? []) {
+    const key = selection.task_type_service_id
+      ? templateOptionKey(selection.task_type_service_id)
+      : freeOptionKey(selection.service_id)
+    ensureServiceQuantity(key, selection.quantity || 1)
+    serviceQuantities[key] = selection.quantity || 1
+  }
 }
 
 initSelectedServices()
@@ -162,6 +202,16 @@ if (freeServiceMode.value) {
       catalogServicesLoading.value = false
     })
 }
+
+watch(
+  [selectedFreeServiceIds, catalogServices],
+  () => {
+    for (const serviceId of selectedFreeServiceIds.value) {
+      ensureServiceQuantity(freeOptionKey(serviceId))
+    }
+  },
+  { deep: true },
+)
 if (fields.value.some((field) => field.field_key === 'ffd')) {
   fieldValues.value = { ...fieldValues.value, ffd: '1.2' }
 }
@@ -881,15 +931,14 @@ function submitStep(): void {
     },
     0,
   )
-  const serviceTotal =
-    selectedServiceItems.value.reduce(
-      (sum, item) => sum + (item.service?.base_price ?? 0) * item.quantity,
-      0,
-    ) +
-    selectedFreeServices.value.reduce(
-      (sum, service) => sum + (service.base_price ?? 0),
-      0,
-    )
+  const serviceTotal = selectedServiceRows.value.reduce(
+    (sum, row) =>
+      sum +
+      (row.item.service?.base_price ?? 0) *
+        (serviceQuantities[row.key] ??
+          (('quantity' in row.item ? row.item.quantity : 1) ?? 1)),
+    0,
+  )
   const totalWithServices = total + serviceTotal
   const clientEquipmentIDs = [step2Selection.value]
     .filter((selection) => selection?.kind === 'client_equipment' && selection.id)
@@ -901,12 +950,15 @@ function submitStep(): void {
     equipment_ids: [...new Set(clientEquipmentIDs)],
     service_selections: [
       ...selectedServiceItems.value
-        .filter((item) => item.group_id && item.id)
         .map((item) => ({
           task_type_service_id: item.id,
           service_id: item.service_id,
+          quantity: serviceQuantities[templateOptionKey(item.id)] ?? item.quantity,
         })),
-      ...selectedFreeServiceIds.value.map((serviceId) => ({ service_id: serviceId })),
+      ...selectedFreeServiceIds.value.map((serviceId) => ({
+        service_id: serviceId,
+        quantity: serviceQuantities[freeOptionKey(serviceId)] ?? 1,
+      })),
     ],
     product_selections: productSelections,
     attributes,
@@ -958,6 +1010,24 @@ useBarcodeContext({
       :options="freeServiceOptions"
       :loading="catalogServicesLoading"
     />
+    <div
+      v-for="row in selectedServiceRows"
+      :key="`quantity-${row.key}`"
+      class="rounded-xl border border-slate-200 p-3"
+    >
+      <p class="mb-3 text-sm font-semibold text-slate-900">
+        {{ row.item.service?.name ?? 'Услуга' }}
+      </p>
+      <label class="mb-1.5 block text-sm font-medium text-slate-700">Количество</label>
+      <a-input-number
+        v-model:value="serviceQuantities[row.key]"
+        :min="1"
+        :max="100000"
+        :precision="0"
+        size="large"
+        class="w-full"
+      />
+    </div>
     <section
       v-for="step in steps"
       :key="step.number"

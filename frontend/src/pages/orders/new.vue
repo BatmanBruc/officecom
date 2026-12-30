@@ -412,12 +412,13 @@ async function loadDraft(orderId: string): Promise<void> {
         task_type_id: task.task_type_id ?? '',
         ...(task.engineer_id ? { engineer_id: task.engineer_id } : {}),
         equipment_ids: equipmentIds,
-        service_selections: task.services
-          .filter((entry) => Boolean(entry.task_type_service_id))
-          .map((entry) => ({
-            task_type_service_id: entry.task_type_service_id as string,
-            service_id: entry.service_id,
-          })),
+        service_selections: task.services.map((entry) => ({
+          ...(entry.task_type_service_id
+            ? { task_type_service_id: entry.task_type_service_id }
+            : {}),
+          service_id: entry.service_id,
+          quantity: entry.quantity,
+        })),
         product_selections: task.products
           .filter((entry) => Boolean(entry.task_type_product_id))
           .map((entry) => ({
@@ -549,10 +550,16 @@ function choiceDelta(service: Service, key: string, value: string): number {
 }
 
 function unitPrice(service: Service, values: Record<string, string>): number {
-  return service.options.reduce(
-    (price, option) => price + choiceDelta(service, option.key, values[option.key] ?? ''),
-    service.base_price,
-  )
+  let price = service.base_price
+  for (const option of service.options) {
+    const value = values[option.key] ?? ''
+    price += choiceDelta(service, option.key, value)
+    if (option.type === 'quantity' && value) {
+      const amount = Number(value.replace(',', '.'))
+      if (Number.isFinite(amount)) price += amount * (option.price_per_unit ?? 0)
+    }
+  }
+  return Math.round(price * 100) / 100
 }
 
 function optionSummary(service: Service, values: Record<string, string>): string {
@@ -561,6 +568,9 @@ function optionSummary(service: Service, values: Record<string, string>): string
       const value = values[option.key]
       if (!value) return ''
       const choice = option.choices?.find((item) => item.value === value)
+      if (option.type === 'quantity') {
+        return `${option.label}: ${value}${option.unit ? ` ${option.unit}` : ''}`
+      }
       return `${option.label}: ${choice?.label ?? (value === 'true' ? 'Да' : value === 'false' ? 'Нет' : value)}`
     })
     .filter(Boolean)

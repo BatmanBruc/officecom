@@ -148,14 +148,15 @@ func (TaskEquipment) TableName() string {
 
 // TaskServiceItem — услуга, входящая в задачу.
 type TaskServiceItem struct {
-	ID                uint64     `gorm:"primaryKey" json:"id"`
-	TaskID            uuid.UUID  `gorm:"type:uuid;not null;index" json:"task_id"`
-	ServiceID         uuid.UUID  `gorm:"type:uuid;not null;index" json:"service_id"`
-	TaskTypeServiceID *uuid.UUID `gorm:"type:uuid" json:"task_type_service_id,omitempty"`
-	ServiceGroupID    *uuid.UUID `gorm:"type:uuid" json:"service_group_id,omitempty"`
-	ServiceGroupCode  string     `gorm:"type:text;not null;default:''" json:"service_group_code"`
-	ClientEquipmentID *uint64    `gorm:"index" json:"client_equipment_id,omitempty"`
-	ServiceName       string     `gorm:"size:200;not null" json:"service_name"`
+	ID                uint64          `gorm:"primaryKey" json:"id"`
+	TaskID            uuid.UUID       `gorm:"type:uuid;not null;index" json:"task_id"`
+	ServiceID         uuid.UUID       `gorm:"type:uuid;not null;index" json:"service_id"`
+	TaskTypeServiceID *uuid.UUID      `gorm:"type:uuid" json:"task_type_service_id,omitempty"`
+	ServiceGroupID    *uuid.UUID      `gorm:"type:uuid" json:"service_group_id,omitempty"`
+	ServiceGroupCode  string          `gorm:"type:text;not null;default:''" json:"service_group_code"`
+	ClientEquipmentID *uint64         `gorm:"index" json:"client_equipment_id,omitempty"`
+	ServiceName       string          `gorm:"size:200;not null" json:"service_name"`
+	Options           SelectedOptions `gorm:"type:jsonb;not null;default:'[]'" json:"options,omitempty"`
 
 	Quantity   int     `gorm:"not null;default:1" json:"quantity"`
 	UnitPrice  float64 `gorm:"type:numeric(12,2);not null;default:0" json:"unit_price,omitempty"`

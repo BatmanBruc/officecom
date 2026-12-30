@@ -96,6 +96,8 @@ func (r *taskTypeRepository) taskTypeWithDetails(db *gorm.DB) *gorm.DB {
 		Preload("Services.Service").
 		Preload("Products", func(q *gorm.DB) *gorm.DB { return q.Order("sort_order ASC") }).
 		Preload("Products.ProductType").
+		Preload("Products.Product").
+		Preload("Products.Product.ProductType").
 		Preload("Fields", func(q *gorm.DB) *gorm.DB {
 			return q.Order("sort_order ASC, created_at ASC")
 		}).
@@ -216,6 +218,27 @@ func (r *taskTypeRepository) DeleteService(ctx context.Context, id uuid.UUID) er
 	result := r.db.WithContext(ctx).Delete(&domain.TaskTypeService{}, "id = ?", id)
 	if result.Error != nil {
 		return wrapError("delete task type service", result.Error)
+	}
+	if result.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (r *taskTypeRepository) CreateProduct(
+	ctx context.Context,
+	product *domain.TaskTypeProduct,
+) error {
+	if product.ID == uuid.Nil {
+		product.ID = uuid.New()
+	}
+	return wrapError("create task type product", r.db.WithContext(ctx).Create(product).Error)
+}
+
+func (r *taskTypeRepository) DeleteProduct(ctx context.Context, id uuid.UUID) error {
+	result := r.db.WithContext(ctx).Delete(&domain.TaskTypeProduct{}, "id = ?", id)
+	if result.Error != nil {
+		return wrapError("delete task type product", result.Error)
 	}
 	if result.RowsAffected == 0 {
 		return ErrNotFound

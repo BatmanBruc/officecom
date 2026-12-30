@@ -55,6 +55,13 @@ type TaskTypeManagement struct {
 	types     repository.TaskTypeRepository
 	services  repository.ServiceRepository
 	equipment repository.EquipmentTypeRepository
+	products  repository.ProductRepository
+}
+
+// WithProducts подключает репозиторий товаров.
+func (s *TaskTypeManagement) WithProducts(products repository.ProductRepository) *TaskTypeManagement {
+	s.products = products
+	return s
 }
 
 // NewTaskTypeService создаёт сервис типов задач.
@@ -242,6 +249,74 @@ func (s *TaskTypeManagement) DetachEquipment(
 				return mapRepositoryError(err)
 			}
 			return nil
+		}
+	}
+	return ErrNotFound
+}
+
+// AttachProduct добавляет конкретный товар в список товаров типа задачи.
+func (s *TaskTypeManagement) AttachProduct(
+	ctx context.Context,
+	role domain.Role,
+	taskTypeID uuid.UUID,
+	productID uuid.UUID,
+) (*domain.TaskTypeProduct, error) {
+	if role != domain.RoleManager && role != domain.RoleAdmin {
+		return nil, fmt.Errorf("%w: изменять типы задач может менеджер или администратор", ErrForbidden)
+	}
+	taskType, err := s.types.FindByID(ctx, taskTypeID)
+	if err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	if s.products == nil {
+		return nil, fmt.Errorf("product repository is not configured")
+	}
+	product, err := s.products.FindByID(ctx, productID)
+	if err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	if product.ProductTypeID == nil {
+		return nil, invalid("у товара не указан тип")
+	}
+	sortOrder := 0
+	for _, existing := range taskType.Products {
+		if existing.ProductID != nil && *existing.ProductID == product.ID {
+			return nil, conflict("товар уже добавлен в тип задачи")
+		}
+		if existing.SortOrder >= sortOrder {
+			sortOrder = existing.SortOrder + 1
+		}
+	}
+	item := &domain.TaskTypeProduct{
+		TaskTypeID:    taskType.ID,
+		ProductTypeID: *product.ProductTypeID,
+		ProductID:     &product.ID,
+		Product:       product,
+		Quantity:      1,
+		SortOrder:     sortOrder,
+	}
+	if err := s.types.CreateProduct(ctx, item); err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	return item, nil
+}
+
+// DetachProduct убирает конкретный товар из списка товаров типа задачи.
+func (s *TaskTypeManagement) DetachProduct(
+	ctx context.Context,
+	role domain.Role,
+	taskTypeID, taskTypeProductID uuid.UUID,
+) error {
+	if role != domain.RoleManager && role != domain.RoleAdmin {
+		return fmt.Errorf("%w: изменять типы задач может менеджер или администратор", ErrForbidden)
+	}
+	taskType, err := s.types.FindByID(ctx, taskTypeID)
+	if err != nil {
+		return mapRepositoryError(err)
+	}
+	for _, item := range taskType.Products {
+		if item.ID == taskTypeProductID && item.ProductID != nil {
+			return mapRepositoryError(s.types.DeleteProduct(ctx, item.ID))
 		}
 	}
 	return ErrNotFound
@@ -638,6 +713,7 @@ func (s *TaskTypeManagement) prepare(ctx context.Context, input *domain.TaskType
 	}
 
 	productSeen := make(map[uint64]struct{}, len(input.Products))
+	specificProductsSeen := make(map[uuid.UUID]struct{}, len(input.Products))
 	for index := range input.Products {
 		item := &input.Products[index]
 		if item.ID == uuid.Nil {
@@ -646,6 +722,25 @@ func (s *TaskTypeManagement) prepare(ctx context.Context, input *domain.TaskType
 		item.TaskTypeID = input.ID
 		if item.Quantity < 1 {
 			return invalid("количество товара должно быть больше нуля")
+		}
+		if item.ProductID != nil {
+			if _, exists := specificProductsSeen[*item.ProductID]; exists {
+				return invalid("товар указан дважды")
+			}
+			specificProductsSeen[*item.ProductID] = struct{}{}
+			if s.products == nil {
+				return fmt.Errorf("product repository is not configured")
+			}
+			product, err := s.products.FindByID(ctx, *item.ProductID)
+			if err != nil {
+				return mapRepositoryError(err)
+			}
+			if product.ProductTypeID == nil {
+				return invalid("у товара не указан тип")
+			}
+			item.ProductTypeID = *product.ProductTypeID
+			item.Product = product
+			continue
 		}
 		if _, exists := productSeen[item.ProductTypeID]; exists {
 			return invalid("группа товаров указана дважды")

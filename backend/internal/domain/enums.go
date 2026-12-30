@@ -103,6 +103,7 @@ type PaymentStatus string
 
 const (
 	PaymentStatusUnpaid          PaymentStatus = "unpaid"
+	PaymentStatusPartiallyPaid   PaymentStatus = "partially_paid"
 	PaymentStatusPaid            PaymentStatus = "paid"
 	PaymentStatusPartialRefunded PaymentStatus = "partial_refunded"
 	PaymentStatusRefunded        PaymentStatus = "refunded"
@@ -111,7 +112,7 @@ const (
 // Valid сообщает, поддерживается ли статус оплаты.
 func (s PaymentStatus) Valid() bool {
 	switch s {
-	case PaymentStatusUnpaid, PaymentStatusPaid, PaymentStatusPartialRefunded, PaymentStatusRefunded:
+	case PaymentStatusUnpaid, PaymentStatusPartiallyPaid, PaymentStatusPaid, PaymentStatusPartialRefunded, PaymentStatusRefunded:
 		return true
 	default:
 		return false

@@ -5,11 +5,13 @@ import { tasksApi } from '@/api/tasks'
 import CartridgeTaskPage from '@/components/domain/CartridgeTaskPage.vue'
 import CashRegisterTaskPage from '@/components/domain/CashRegisterTaskPage.vue'
 import OrdinaryTaskPage from '@/components/domain/OrdinaryTaskPage.vue'
+import VideoSurveillanceTaskPage from '@/components/domain/VideoSurveillanceTaskPage.vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import {
   CARTRIDGE_TASK_TYPE_ID,
   CASH_REGISTER_TASK_TYPE_ID,
   ORDINARY_TASK_TYPE_ID,
+  VIDEO_SURVEILLANCE_TASK_TYPE_ID,
 } from '@/constants/taskTypes'
 import type { OrderTask } from '@/types'
 import { errorText } from '@/utils/errors'
@@ -20,6 +22,7 @@ const taskPageComponents: Record<string, Component> = {
   [CARTRIDGE_TASK_TYPE_ID]: CartridgeTaskPage,
   [ORDINARY_TASK_TYPE_ID]: OrdinaryTaskPage,
   [CASH_REGISTER_TASK_TYPE_ID]: CashRegisterTaskPage,
+  [VIDEO_SURVEILLANCE_TASK_TYPE_ID]: VideoSurveillanceTaskPage,
 }
 
 const loading = ref(true)

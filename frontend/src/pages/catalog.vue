@@ -277,7 +277,6 @@ async function toggleActive(service: Service): Promise<void> {
           </div>
         </div>
 
-
         <div class="flex justify-end gap-2">
           <AppButton variant="secondary" @click="showForm = false">Отмена</AppButton>
           <AppButton type="submit" :loading="saving">Сохранить</AppButton>

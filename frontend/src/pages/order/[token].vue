@@ -5,7 +5,7 @@ definePage({
   meta: { layout: 'blank', title: 'Статус заказа' },
 })
 
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { message } from 'antdv-next'
 
 import { ordersApi } from '@/api/orders'
@@ -28,6 +28,19 @@ const props = defineProps<{ token: string }>()
 
 const order = ref<PublicOrder | null>(null)
 const loading = ref(true)
+const paymentBalance = computed(() => {
+  if (!order.value) return 0
+  return (
+    Math.round(
+      (order.value.total_price - (order.value.paid_amount - order.value.refunded_amount)) * 100,
+    ) / 100
+  )
+})
+const paymentMethodLabels: Record<string, string> = {
+  cash: 'Наличные',
+  card: 'Карта',
+  transfer: 'Перевод',
+}
 
 async function load(): Promise<void> {
   loading.value = true
@@ -140,6 +153,29 @@ onMounted(load)
               {{ formatPrice(order.total_price, order.currency) }}
             </span>
           </div>
+          <div
+            v-if="order.paid_amount || order.refunded_amount || paymentBalance"
+            class="divide-y divide-slate-100 border-t border-slate-100 px-5 text-sm"
+          >
+            <div class="flex items-center justify-between py-2.5">
+              <span class="text-slate-500">Оплачено</span>
+              <span class="tabular-nums text-slate-900">
+                {{ formatPrice(order.paid_amount, order.currency) }}
+              </span>
+            </div>
+            <div class="flex items-center justify-between py-2.5">
+              <span class="text-slate-500">
+                {{ paymentBalance > 0 ? 'Остаток' : paymentBalance < 0 ? 'К возврату' : 'Оплачено полностью' }}
+              </span>
+              <span
+                v-if="paymentBalance !== 0"
+                class="font-semibold tabular-nums"
+                :class="paymentBalance > 0 ? 'text-amber-700' : 'text-emerald-700'"
+              >
+                {{ formatPrice(Math.abs(paymentBalance), order.currency) }}
+              </span>
+            </div>
+          </div>
         </AppCard>
 
         <AppCard class="mt-4">
@@ -151,6 +187,35 @@ onMounted(load)
             <DetailRow label="Стоимость">{{ formatPrice(order.total_price, order.currency) }}</DetailRow>
             <DetailRow label="Оплата">{{ PAYMENT_STATUS_META[order.payment_status].label }}</DetailRow>
           </dl>
+        </AppCard>
+
+        <AppCard v-if="order.payments?.length" class="mt-4">
+          <div class="border-b border-slate-100 px-5 py-4">
+            <h2 class="text-sm font-semibold text-slate-900">Платежи</h2>
+          </div>
+          <div class="divide-y divide-slate-100 px-5">
+            <div
+              v-for="item in order.payments"
+              :key="item.id"
+              class="flex items-start justify-between gap-4 py-3"
+            >
+              <div class="min-w-0">
+                <p class="text-sm font-medium text-slate-900">
+                  {{ item.kind === 'payment' ? 'Платёж' : 'Возврат' }}
+                </p>
+                <p class="mt-0.5 text-xs text-slate-500">
+                  {{ paymentMethodLabels[item.method] ?? item.method }} ·
+                  {{ formatDateTime(item.created_at) }}
+                </p>
+                <p v-if="item.comment" class="mt-0.5 text-xs text-slate-600">
+                  {{ item.comment }}
+                </p>
+              </div>
+              <span class="text-sm font-semibold tabular-nums text-slate-900">
+                {{ formatPrice(item.amount, order.currency) }}
+              </span>
+            </div>
+          </div>
         </AppCard>
 
         <AppCard class="mt-4">

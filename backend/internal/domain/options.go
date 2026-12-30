@@ -10,16 +10,17 @@ import (
 type OptionType string
 
 const (
-	OptionTypeSelect  OptionType = "select"
-	OptionTypeText    OptionType = "text"
-	OptionTypeNumber  OptionType = "number"
-	OptionTypeBoolean OptionType = "boolean"
+	OptionTypeSelect   OptionType = "select"
+	OptionTypeText     OptionType = "text"
+	OptionTypeNumber   OptionType = "number"
+	OptionTypeBoolean  OptionType = "boolean"
+	OptionTypeQuantity OptionType = "quantity"
 )
 
 // Valid сообщает, поддерживается ли тип опции.
 func (t OptionType) Valid() bool {
 	switch t {
-	case OptionTypeSelect, OptionTypeText, OptionTypeNumber, OptionTypeBoolean:
+	case OptionTypeSelect, OptionTypeText, OptionTypeNumber, OptionTypeBoolean, OptionTypeQuantity:
 		return true
 	default:
 		return false
@@ -34,6 +35,13 @@ type ServiceOption struct {
 	Required    bool                  `json:"required"`
 	Placeholder string                `json:"placeholder,omitempty"`
 	Choices     []ServiceOptionChoice `json:"choices,omitempty"`
+
+	// Поля расчётной опции quantity.
+	Unit         string   `json:"unit,omitempty"`
+	PricePerUnit float64  `json:"price_per_unit,omitempty"`
+	Min          *float64 `json:"min,omitempty"`
+	Max          *float64 `json:"max,omitempty"`
+	Step         *float64 `json:"step,omitempty"`
 }
 
 // ServiceOptionChoice — допустимое значение опции типа select.
@@ -109,6 +117,26 @@ func (o ServiceOptions) Validate() error {
 		}
 
 		if option.Type != OptionTypeSelect {
+			if option.Type == OptionTypeQuantity {
+				if option.Unit == "" {
+					return fmt.Errorf("option %q: unit is required for quantity", option.Key)
+				}
+				if option.PricePerUnit < 0 {
+					return fmt.Errorf("option %q: price_per_unit cannot be negative", option.Key)
+				}
+				if option.Min != nil && *option.Min < 0 {
+					return fmt.Errorf("option %q: min cannot be negative", option.Key)
+				}
+				if option.Max != nil && *option.Max < 0 {
+					return fmt.Errorf("option %q: max cannot be negative", option.Key)
+				}
+				if option.Min != nil && option.Max != nil && *option.Max < *option.Min {
+					return fmt.Errorf("option %q: max must be greater than or equal to min", option.Key)
+				}
+				if option.Step != nil && *option.Step <= 0 {
+					return fmt.Errorf("option %q: step must be positive", option.Key)
+				}
+			}
 			continue
 		}
 		if len(option.Choices) == 0 {
@@ -138,11 +166,13 @@ func (o ServiceOptions) Validate() error {
 // Label и ValueLabel сохраняются как снимок: если каталог изменится, история
 // заказа останется читаемой.
 type SelectedOption struct {
-	Key        string  `json:"key"`
-	Label      string  `json:"label"`
-	Value      string  `json:"value"`
-	ValueLabel string  `json:"value_label,omitempty"`
-	PriceDelta float64 `json:"price_delta,omitempty"`
+	Key          string  `json:"key"`
+	Label        string  `json:"label"`
+	Value        string  `json:"value"`
+	ValueLabel   string  `json:"value_label,omitempty"`
+	PriceDelta   float64 `json:"price_delta,omitempty"`
+	Unit         string  `json:"unit,omitempty"`
+	PricePerUnit float64 `json:"price_per_unit,omitempty"`
 }
 
 // SelectedOptions — выбранные опции позиции заказа. Хранится в

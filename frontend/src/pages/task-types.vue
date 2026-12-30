@@ -13,6 +13,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { message } from 'antdv-next'
 
 import { equipmentApi } from '@/api/equipment'
+import { productsApi } from '@/api/products'
 import { servicesApi } from '@/api/services'
 import { taskTypesApi } from '@/api/taskTypes'
 import AppButton from '@/components/ui/AppButton.vue'
@@ -32,6 +33,7 @@ import type {
   TaskType,
   TaskTypeEquipment,
   TaskTypeField,
+  TaskTypeProduct,
   TaskTypeService,
 } from '@/types'
 import { apiErrorText, showApiError, showErrors } from '@/utils/errors'
@@ -91,6 +93,14 @@ const serviceSaving = ref(false)
 const serviceOptions = ref<{ value: string; label: string }[]>([])
 const serviceSearchLoading = ref(false)
 let serviceSearchTimer: number | undefined
+
+const productTarget = ref<TaskType | null>(null)
+const showProduct = ref(false)
+const productSaving = ref(false)
+const productForm = reactive({ productId: '' })
+const productOptions = ref<{ value: string; label: string }[]>([])
+const productSearchLoading = ref(false)
+let productSearchTimer: number | undefined
 
 const equipmentTarget = ref<TaskType | null>(null)
 const showEquipment = ref(false)
@@ -193,6 +203,35 @@ async function searchServices(query = ''): Promise<void> {
     serviceOptions.value = []
   } finally {
     serviceSearchLoading.value = false
+  }
+}
+
+async function searchProducts(query = ''): Promise<void> {
+  if (!productTarget.value) {
+    productOptions.value = []
+    return
+  }
+  productSearchLoading.value = true
+  try {
+    const page = await productsApi.list({
+      search: query.trim() || undefined,
+      limit: 20,
+    })
+    const used = new Set(
+      productTarget.value.products
+        .map((item) => item.product_id)
+        .filter((id): id is string => Boolean(id)),
+    )
+    productOptions.value = page.items
+      .filter((product) => !used.has(product.id))
+      .map((product) => ({
+        value: product.id,
+        label: `${product.name}${product.barcode ? ` · ${product.barcode}` : ''}`,
+      }))
+  } catch {
+    productOptions.value = []
+  } finally {
+    productSearchLoading.value = false
   }
 }
 
@@ -437,6 +476,12 @@ function serviceItems(type: TaskType, groupId: string): TaskTypeService[] {
     .sort((left, right) => left.sort_order - right.sort_order)
 }
 
+function productItems(type: TaskType): TaskTypeProduct[] {
+  return type.products
+    .filter((item) => Boolean(item.product_id))
+    .sort((left, right) => left.sort_order - right.sort_order)
+}
+
 function openAddService(type: TaskType, groupId = ''): void {
   serviceTarget.value = type
   serviceGroupId.value = groupId
@@ -480,6 +525,51 @@ async function removeService(type: TaskType, item: TaskTypeService): Promise<voi
     await load()
   } catch (caught) {
     message.error(apiErrorText(caught, 'Не удалось убрать услугу'))
+  }
+}
+
+function openAddProduct(type: TaskType): void {
+  productTarget.value = type
+  productForm.productId = ''
+  showProduct.value = true
+  productOptions.value = []
+  void searchProducts()
+}
+
+function onSearchProducts(query: string): void {
+  window.clearTimeout(productSearchTimer)
+  productSearchTimer = window.setTimeout(() => {
+    void searchProducts(query)
+  }, 300)
+}
+
+async function saveProduct(): Promise<void> {
+  const type = productTarget.value
+  if (!type) return
+  if (!productForm.productId) {
+    message.error('Выберите товар')
+    return
+  }
+  productSaving.value = true
+  try {
+    await taskTypesApi.attachProduct(type.id, productForm.productId)
+    showProduct.value = false
+    await load()
+  } catch (caught) {
+    message.error(apiErrorText(caught, 'Не удалось привязать товар'))
+  } finally {
+    productSaving.value = false
+  }
+}
+
+async function removeProduct(type: TaskType, item: TaskTypeProduct): Promise<void> {
+  const name = item.product?.name ?? 'Товар'
+  if (!window.confirm(`Убрать товар «${name}» из типа задачи?`)) return
+  try {
+    await taskTypesApi.detachProduct(type.id, item.id)
+    await load()
+  } catch (caught) {
+    message.error(apiErrorText(caught, 'Не удалось убрать товар'))
   }
 }
 
@@ -739,6 +829,49 @@ async function removeEquipment(type: TaskType, item: TaskTypeEquipment): Promise
                 </div>
               </div>
             </div>
+
+            <div class="mt-4 border-t border-slate-100 pt-4">
+              <div class="flex items-center justify-between gap-2">
+                <p class="text-xs font-medium uppercase tracking-wide text-slate-400">
+                  Товары
+                </p>
+                <AppButton
+                  size="sm"
+                  variant="secondary"
+                  @click="openAddProduct(type)"
+                >
+                  <template #icon><AppIcon name="plus" class="size-4" /></template>
+                  Товар
+                </AppButton>
+              </div>
+              <div v-if="productItems(type).length === 0" class="mt-2 text-sm text-slate-500">
+                Товары не добавлены.
+              </div>
+              <div v-else class="mt-2 space-y-2">
+                <div
+                  v-for="item in productItems(type)"
+                  :key="item.id"
+                  class="flex items-center justify-between gap-3 rounded-xl border border-slate-200 px-3 py-2.5"
+                >
+                  <div class="min-w-0">
+                    <p class="truncate text-sm font-medium text-slate-900">
+                      {{ item.product?.name ?? 'Товар' }}
+                    </p>
+                    <p v-if="item.product?.barcode" class="mt-0.5 font-mono text-xs text-slate-400">
+                      {{ item.product.barcode }}
+                    </p>
+                  </div>
+                  <a-button
+                    type="text"
+                    danger
+                    size="small"
+                    @click="removeProduct(type, item)"
+                  >
+                    Убрать
+                  </a-button>
+                </div>
+              </div>
+            </div>
           </div>
         </AppCard>
       </div>
@@ -924,6 +1057,32 @@ async function removeEquipment(type: TaskType, item: TaskTypeEquipment): Promise
       <template #footer>
         <AppButton variant="secondary" @click="showEquipment = false">Отмена</AppButton>
         <AppButton :loading="equipmentSaving" @click="saveEquipment">Добавить</AppButton>
+      </template>
+    </AppModal>
+
+    <AppModal
+      v-if="showProduct && productTarget"
+      title="Товар в типе задачи"
+      @close="showProduct = false"
+    >
+      <div class="space-y-4">
+        <EntitySelect
+          v-model="productForm.productId"
+          label="Товар"
+          :options="productOptions"
+          :loading="productSearchLoading"
+          :createable="false"
+          remote
+          allow-clear
+          placeholder="Начните вводить название товара"
+          :list-height="200"
+          required
+          @search="onSearchProducts"
+        />
+      </div>
+      <template #footer>
+        <AppButton variant="secondary" @click="showProduct = false">Отмена</AppButton>
+        <AppButton :loading="productSaving" @click="saveProduct">Добавить</AppButton>
       </template>
     </AppModal>
   </div>

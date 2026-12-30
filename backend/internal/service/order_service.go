@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -987,12 +988,12 @@ func (s *OrderService) ConfirmPayment(
 	if err != nil {
 		return nil, err
 	}
+	if order.Status == domain.OrderStatusCompleted {
+		return order, nil
+	}
 	if order.PaymentStatus == domain.PaymentStatusRefunded ||
 		order.PaymentStatus == domain.PaymentStatusPartialRefunded {
 		return nil, conflict("нельзя подтвердить оплату заказа с возвратом")
-	}
-	if order.PaymentStatus == domain.PaymentStatusPaid {
-		return order, nil
 	}
 	if order.Status != domain.OrderStatusReady {
 		return nil, conflict("подтвердить оплату можно только для готового заказа")
@@ -1000,15 +1001,26 @@ func (s *OrderService) ConfirmPayment(
 	if !allWorkResolved(order) {
 		return nil, conflict("нельзя подтвердить оплату: не все задачи выполнены")
 	}
-	purchasedEquipment, err := s.assignSoldEquipment(ctx, order, order.Products)
-	if err != nil {
-		return nil, err
+	balance := roundMoney(order.TotalPrice - (order.PaidAmount - order.RefundedAmount))
+	if balance > 0 {
+		operation := &domain.OrderPaymentOperation{
+			OrderID:     order.ID,
+			Kind:        domain.PaymentOperationPayment,
+			Amount:      balance,
+			Method:      string(order.PaymentMethod),
+			Comment:     "Оплата при завершении заказа",
+			CreatedByID: &actorID,
+		}
+		if err := s.orders.AddPaymentOperation(ctx, operation); err != nil {
+			return nil, mapRepositoryError(err)
+		}
+		order, err = s.findOrder(ctx, order.ID)
+		if err != nil {
+			return nil, mapRepositoryError(err)
+		}
 	}
 
 	now := time.Now().UTC()
-	order.PaymentStatus = domain.PaymentStatusPaid
-	order.PaidAmount = order.TotalPrice
-	order.RefundedAmount = 0
 	order.PaidAt = &now
 	order.Status = domain.OrderStatusCompleted
 	history := s.history(
@@ -1022,12 +1034,181 @@ func (s *OrderService) ConfirmPayment(
 	if err := s.orders.UpdateWithHistory(ctx, order, history); err != nil {
 		return nil, mapRepositoryError(err)
 	}
-	created, err := s.findOrder(ctx, order.ID)
+	return s.findOrder(ctx, order.ID)
+}
+
+func normalizePaymentOperationMethod(raw string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "cash":
+		return "cash", nil
+	case "card":
+		return "card", nil
+	case "transfer":
+		return "transfer", nil
+	default:
+		return "", invalid("неизвестный способ оплаты")
+	}
+}
+
+// RecordPayment фиксирует частичный платёж по заказу.
+func (s *OrderService) RecordPayment(
+	ctx context.Context,
+	actorID uuid.UUID,
+	role domain.Role,
+	orderID uuid.UUID,
+	amount float64,
+	method string,
+	comment string,
+) (*domain.Order, error) {
+	if role != domain.RoleManager && role != domain.RoleAdmin {
+		return nil, fmt.Errorf("%w: вносить оплату может менеджер", ErrForbidden)
+	}
+	amount = roundMoney(amount)
+	if amount <= 0 {
+		return nil, invalid("сумма платежа должна быть больше нуля")
+	}
+	method, err := normalizePaymentOperationMethod(method)
+	if err != nil {
+		return nil, err
+	}
+	order, err := s.findOrder(ctx, orderID)
+	if err != nil {
+		return nil, err
+	}
+	balance := roundMoney(order.TotalPrice - (order.PaidAmount - order.RefundedAmount))
+	if balance <= 0 {
+		return nil, conflict("у заказа нет задолженности")
+	}
+	if amount > balance {
+		return nil, invalid("сумма платежа больше остатка")
+	}
+	operation := &domain.OrderPaymentOperation{
+		OrderID:     order.ID,
+		Kind:        domain.PaymentOperationPayment,
+		Amount:      amount,
+		Method:      method,
+		Comment:     strings.TrimSpace(comment),
+		CreatedByID: &actorID,
+	}
+	if err := s.orders.AddPaymentOperation(ctx, operation); err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	return s.findOrder(ctx, order.ID)
+}
+
+// RecordRefund фиксирует возврат переплаты по заказу.
+func (s *OrderService) RecordRefund(
+	ctx context.Context,
+	actorID uuid.UUID,
+	role domain.Role,
+	orderID uuid.UUID,
+	amount float64,
+	method string,
+	comment string,
+) (*domain.Order, error) {
+	if role != domain.RoleManager && role != domain.RoleAdmin {
+		return nil, fmt.Errorf("%w: оформлять возврат может менеджер", ErrForbidden)
+	}
+	amount = roundMoney(amount)
+	if amount <= 0 {
+		return nil, invalid("сумма возврата должна быть больше нуля")
+	}
+	method, err := normalizePaymentOperationMethod(method)
+	if err != nil {
+		return nil, err
+	}
+	order, err := s.findOrder(ctx, orderID)
+	if err != nil {
+		return nil, err
+	}
+	credit := roundMoney((order.PaidAmount - order.RefundedAmount) - order.TotalPrice)
+	if credit <= 0 {
+		return nil, conflict("у заказа нет переплаты для возврата")
+	}
+	if amount > credit {
+		return nil, invalid("сумма возврата больше переплаты")
+	}
+	operation := &domain.OrderPaymentOperation{
+		OrderID:     order.ID,
+		Kind:        domain.PaymentOperationRefund,
+		Amount:      amount,
+		Method:      method,
+		Comment:     strings.TrimSpace(comment),
+		CreatedByID: &actorID,
+	}
+	if err := s.orders.AddPaymentOperation(ctx, operation); err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	return s.findOrder(ctx, order.ID)
+}
+
+// IssueEquipment оформляет выбранные позиции заказа как оборудование клиента.
+func (s *OrderService) IssueEquipment(
+	ctx context.Context,
+	actorID uuid.UUID,
+	role domain.Role,
+	orderID uuid.UUID,
+	productIDs []uuid.UUID,
+) (*domain.Order, error) {
+	if role != domain.RoleManager && role != domain.RoleAdmin {
+		return nil, fmt.Errorf("%w: оформлять оборудование может менеджер", ErrForbidden)
+	}
+	if len(productIDs) == 0 {
+		return nil, invalid("выберите товары для оформления")
+	}
+
+	order, err := s.findOrder(ctx, orderID)
+	if err != nil {
+		return nil, err
+	}
+	if order.ClientID == nil {
+		return nil, invalid("для оформления оборудования выберите клиента")
+	}
+
+	selected := make([]domain.OrderProduct, 0, len(productIDs))
+	seen := make(map[uuid.UUID]struct{}, len(productIDs))
+	for _, productID := range productIDs {
+		if productID == uuid.Nil {
+			return nil, invalid("не указан товар")
+		}
+		if _, exists := seen[productID]; exists {
+			return nil, invalid("товар указан дважды")
+		}
+		seen[productID] = struct{}{}
+		var product *domain.OrderProduct
+		for index := range order.Products {
+			if order.Products[index].ID == productID {
+				product = &order.Products[index]
+				break
+			}
+		}
+		if product == nil {
+			return nil, invalid("товар не найден в заказе")
+		}
+		if product.EquipmentIssuedAt != nil {
+			return nil, conflict("оборудование по товару уже оформлено")
+		}
+		selected = append(selected, *product)
+	}
+
+	created, err := s.assignSoldEquipment(ctx, order, selected)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now().UTC()
+	for index := range selected {
+		selected[index].EquipmentIssuedAt = &now
+		if err := s.orders.UpdateProduct(ctx, &selected[index]); err != nil {
+			return nil, mapRepositoryError(err)
+		}
+	}
+
+	updated, err := s.findOrder(ctx, order.ID)
 	if err != nil {
 		return nil, mapRepositoryError(err)
 	}
-	created.PurchasedEquipment = purchasedEquipment
-	return created, nil
+	updated.PurchasedEquipment = created
+	return updated, nil
 }
 
 // Delete удаляет заказ вместе с задачами, товарами, возвратами и историей.
@@ -1336,7 +1517,7 @@ func (s *OrderService) assignSoldEquipment(
 	for index := range products {
 		if products[index].EquipmentID == nil {
 			if products[index].ProductID != nil {
-				units, err := s.assignCartridgeProduct(ctx, order, products[index])
+				units, err := s.assignProductAsEquipment(ctx, order, products[index])
 				if err != nil {
 					return nil, err
 				}
@@ -1387,8 +1568,8 @@ func (s *OrderService) assignSoldEquipment(
 	return assigned, nil
 }
 
-// assignCartridgeProduct создаёт единицы оборудования для купленных картриджей.
-func (s *OrderService) assignCartridgeProduct(
+// assignProductAsEquipment создаёт единицы оборудования для купленных товаров.
+func (s *OrderService) assignProductAsEquipment(
 	ctx context.Context,
 	order *domain.Order,
 	product domain.OrderProduct,
@@ -1403,15 +1584,15 @@ func (s *OrderService) assignCartridgeProduct(
 	if err != nil {
 		return nil, mapRepositoryError(err)
 	}
-	if catalogProduct.ProductType == nil || catalogProduct.ProductType.Code != "cartridge" {
-		return nil, nil
+	if catalogProduct.ProductType == nil || catalogProduct.ProductTypeID == nil {
+		return nil, invalid("у товара не указан тип оборудования")
 	}
-	if s.equipmentTypes == nil || s.barcodes == nil {
-		return nil, fmt.Errorf("cartridge equipment dependencies are not configured")
+	if s.barcodes == nil {
+		return nil, fmt.Errorf("equipment barcode service is not configured")
 	}
-	equipmentType, err := s.equipmentTypes.FindTypeByCode(ctx, "cartridge")
-	if err != nil {
-		return nil, mapRepositoryError(err)
+	barcodeKind := "equipment"
+	if catalogProduct.ProductType.Code == "cartridge" {
+		barcodeKind = "cartridge"
 	}
 
 	attributes := make(map[string]any)
@@ -1432,12 +1613,12 @@ func (s *OrderService) assignCartridgeProduct(
 	}
 	createdLinks := make([]domain.ClientEquipment, 0, quantity)
 	for index := 0; index < quantity; index++ {
-		barcode, _, err := s.barcodes.Generate(ctx, "cartridge")
+		barcode, _, err := s.barcodes.Generate(ctx, barcodeKind)
 		if err != nil {
 			return nil, err
 		}
 		equipment := &domain.Equipment{
-			TypeID:     equipmentType.ID,
+			TypeID:     *catalogProduct.ProductTypeID,
 			Name:       catalogProduct.Name,
 			Barcode:    &barcode,
 			OwnerType:  domain.EquipmentOwnerClient,
@@ -1612,6 +1793,29 @@ func buildSelectedOptions(
 				ValueLabel: raw,
 			})
 
+		case domain.OptionTypeQuantity:
+			value, err := strconv.ParseFloat(raw, 64)
+			if err != nil || math.IsNaN(value) || math.IsInf(value, 0) {
+				return nil, 0, invalid("опция %q должна быть числом", option.Label)
+			}
+			if option.Min != nil && value < *option.Min {
+				return nil, 0, invalid("опция %q не может быть меньше %v", option.Label, *option.Min)
+			}
+			if option.Max != nil && value > *option.Max {
+				return nil, 0, invalid("опция %q не может быть больше %v", option.Label, *option.Max)
+			}
+			amount := math.Round(value*option.PricePerUnit*100) / 100
+			unitPrice = roundMoney(unitPrice + amount)
+			selected = append(selected, domain.SelectedOption{
+				Key:          option.Key,
+				Label:        option.Label,
+				Value:        raw,
+				ValueLabel:   fmt.Sprintf("%s %s", raw, option.Unit),
+				PriceDelta:   amount,
+				Unit:         option.Unit,
+				PricePerUnit: option.PricePerUnit,
+			})
+
 		case domain.OptionTypeText:
 			selected = append(selected, domain.SelectedOption{
 				Key:        option.Key,
@@ -1626,6 +1830,10 @@ func buildSelectedOptions(
 	}
 
 	return selected, unitPrice, nil
+}
+
+func roundMoney(value float64) float64 {
+	return math.Round(value*100) / 100
 }
 
 func (s *OrderService) ensureCompetent(ctx context.Context, engineerID uuid.UUID, tasks []domain.Task) error {

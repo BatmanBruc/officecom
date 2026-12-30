@@ -153,6 +153,26 @@ export const ordersApi = {
     return orderRequest(http.post<Order>(`/orders/${id}/confirm-payment`))
   },
 
+  async recordPayment(
+    id: string,
+    payload: { amount: number; method: string; comment?: string },
+  ): Promise<Order> {
+    return orderRequest(http.post<Order>(`/orders/${id}/payments`, payload))
+  },
+
+  async recordRefund(
+    id: string,
+    payload: { amount: number; method: string; comment?: string },
+  ): Promise<Order> {
+    return orderRequest(http.post<Order>(`/orders/${id}/refunds`, payload))
+  },
+
+  async issueEquipment(id: string, productIds: string[]): Promise<Order> {
+    return orderRequest(
+      http.post<Order>(`/orders/${id}/equipment/issue`, { product_ids: productIds }),
+    )
+  },
+
   async publicGet(token: string): Promise<PublicOrder> {
     return withOfflineCache(cacheKey('orders:public', token), async () => {
       const { data } = await http.get<PublicOrder>(`/public/orders/${token}`)

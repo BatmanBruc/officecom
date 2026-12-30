@@ -220,6 +220,33 @@ func (r *orderRepository) AddProduct(
 	return wrapError("add order product", r.db.WithContext(ctx).Create(product).Error)
 }
 
+func (r *orderRepository) AddPaymentOperation(
+	ctx context.Context,
+	operation *domain.OrderPaymentOperation,
+) error {
+	return wrapError("add order payment operation", r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if operation.Kind == domain.PaymentOperationPayment {
+			if err := tx.Model(&domain.Order{}).
+				Where("id = ?", operation.OrderID).
+				UpdateColumn("paid_amount", gorm.Expr("paid_amount + ?", operation.Amount)).
+				Error; err != nil {
+				return err
+			}
+		}
+		if err := tx.Create(operation).Error; err != nil {
+			return err
+		}
+		return recalculateOrderTotal(tx, operation.OrderID)
+	}))
+}
+
+func (r *orderRepository) UpdateProduct(
+	ctx context.Context,
+	product *domain.OrderProduct,
+) error {
+	return wrapError("update order product", r.db.WithContext(ctx).Save(product).Error)
+}
+
 func (r *orderRepository) FindProduct(
 	ctx context.Context,
 	orderID, productID uuid.UUID,
@@ -473,6 +500,9 @@ func (r *orderRepository) orderWithDetails(db *gorm.DB) *gorm.DB {
 		Preload("Products.Equipment").
 		Preload("Returns", func(query *gorm.DB) *gorm.DB {
 			return query.Order("created_at DESC")
+		}).
+		Preload("Payments", func(query *gorm.DB) *gorm.DB {
+			return query.Preload("CreatedBy").Order("created_at DESC")
 		}).
 		Preload("StatusHistory", func(query *gorm.DB) *gorm.DB {
 			return query.Order("created_at DESC")

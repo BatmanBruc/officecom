@@ -26,6 +26,8 @@ type TaskManagementService interface {
 	Get(ctx context.Context, actorID uuid.UUID, role domain.Role, taskID uuid.UUID) (*domain.Task, error)
 	Update(ctx context.Context, input service.UpdateTaskInput) (*domain.Task, error)
 	UpdateComposition(ctx context.Context, input service.UpdateTaskCompositionInput) (*domain.Task, error)
+	UpdateTaskServiceQuantity(ctx context.Context, input service.UpdateTaskServiceQuantityInput) (*domain.Task, error)
+	AddProduct(ctx context.Context, input service.AddTaskProductInput) (*domain.Task, error)
 	ChangeService(ctx context.Context, input service.ChangeTaskServiceInput) (*domain.Task, error)
 	Scan(ctx context.Context, input service.ScanTaskInput) (*service.TaskScanResult, error)
 	History(ctx context.Context, actorID uuid.UUID, role domain.Role, taskID uuid.UUID) ([]domain.TaskServiceHistory, error)
@@ -45,8 +47,10 @@ func NewTaskHandler(tasks TaskManagementService) *TaskHandler {
 }
 
 type taskServiceSelectionRequest struct {
-	TaskTypeServiceID *uuid.UUID `json:"task_type_service_id"`
-	ServiceID         uuid.UUID  `json:"service_id"`
+	TaskTypeServiceID *uuid.UUID        `json:"task_type_service_id"`
+	ServiceID         uuid.UUID         `json:"service_id"`
+	Quantity          int               `json:"quantity"`
+	Options           map[string]string `json:"options"`
 }
 
 type taskProductSelectionRequest struct {
@@ -97,6 +101,8 @@ func (h *TaskHandler) Create(c *gin.Context) {
 		services = append(services, service.TaskServiceSelection{
 			TaskTypeServiceID: item.TaskTypeServiceID,
 			ServiceID:         item.ServiceID,
+			Quantity:          item.Quantity,
+			Options:           item.Options,
 		})
 	}
 	products := make([]service.TaskProductSelection, 0, len(request.ProductSelections))
@@ -143,6 +149,8 @@ func (h *TaskHandler) CreateStandalone(c *gin.Context) {
 		services = append(services, service.TaskServiceSelection{
 			TaskTypeServiceID: item.TaskTypeServiceID,
 			ServiceID:         item.ServiceID,
+			Quantity:          item.Quantity,
+			Options:           item.Options,
 		})
 	}
 	products := make([]service.TaskProductSelection, 0, len(request.ProductSelections))
@@ -341,6 +349,41 @@ type scanTaskRequest struct {
 	Barcode string `json:"barcode"`
 }
 
+type addTaskProductRequest struct {
+	ProductID uuid.UUID `json:"product_id"`
+	Quantity  int       `json:"quantity"`
+}
+
+// AddProduct — POST /tasks/:taskID/products.
+func (h *TaskHandler) AddProduct(c *gin.Context) {
+	claims, ok := middleware.CurrentClaims(c)
+	if !ok {
+		response.Error(c, http.StatusUnauthorized, "unauthorized", "Требуется авторизация")
+		return
+	}
+	taskID, ok := taskIDParam(c)
+	if !ok {
+		return
+	}
+	var request addTaskProductRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "Некорректный JSON")
+		return
+	}
+	task, err := h.tasks.AddProduct(c.Request.Context(), service.AddTaskProductInput{
+		ActorID:   claims.UserID,
+		ActorRole: claims.Role,
+		TaskID:    taskID,
+		ProductID: request.ProductID,
+		Quantity:  request.Quantity,
+	})
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	response.JSON(c, http.StatusOK, taskForRole(task, claims.Role))
+}
+
 // Scan — POST /tasks/:taskID/scan.
 func (h *TaskHandler) Scan(c *gin.Context) {
 	claims, ok := middleware.CurrentClaims(c)
@@ -379,6 +422,50 @@ type updateTaskCompositionRequest struct {
 	Reason   string                         `json:"reason"`
 }
 
+type updateTaskServiceQuantityRequest struct {
+	Quantity int    `json:"quantity"`
+	Reason   string `json:"reason"`
+}
+
+// UpdateTaskServiceQuantity — PATCH /tasks/:taskID/services/:serviceID/quantity.
+func (h *TaskHandler) UpdateTaskServiceQuantity(c *gin.Context) {
+	claims, ok := middleware.CurrentClaims(c)
+	if !ok {
+		response.Error(c, http.StatusUnauthorized, "unauthorized", "Требуется авторизация")
+		return
+	}
+	taskID, ok := taskIDParam(c)
+	if !ok {
+		return
+	}
+	serviceID, err := strconv.ParseUint(c.Param("serviceID"), 10, 64)
+	if err != nil || serviceID == 0 {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "Некорректная услуга")
+		return
+	}
+	var request updateTaskServiceQuantityRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "Некорректный JSON")
+		return
+	}
+	task, err := h.tasks.UpdateTaskServiceQuantity(
+		c.Request.Context(),
+		service.UpdateTaskServiceQuantityInput{
+			ActorID:       claims.UserID,
+			ActorRole:     claims.Role,
+			TaskID:        taskID,
+			TaskServiceID: serviceID,
+			Quantity:      request.Quantity,
+			Reason:        request.Reason,
+		},
+	)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	response.JSON(c, http.StatusOK, taskForRole(task, claims.Role))
+}
+
 // UpdateComposition — PATCH /tasks/:taskID/composition.
 func (h *TaskHandler) UpdateComposition(c *gin.Context) {
 	claims, ok := middleware.CurrentClaims(c)
@@ -402,6 +489,8 @@ func (h *TaskHandler) UpdateComposition(c *gin.Context) {
 			mapped = append(mapped, service.TaskServiceSelection{
 				TaskTypeServiceID: item.TaskTypeServiceID,
 				ServiceID:         item.ServiceID,
+				Quantity:          item.Quantity,
+				Options:           item.Options,
 			})
 		}
 		services = &mapped

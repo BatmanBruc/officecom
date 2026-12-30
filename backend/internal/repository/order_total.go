@@ -48,16 +48,25 @@ func recalculateOrderTotal(tx *gorm.DB, orderID uuid.UUID) error {
 		return err
 	}
 
-	var refunded float64
+	var returned float64
 	if err := tx.Raw(`
 		SELECT COALESCE(SUM(amount), 0)
 		FROM order_returns
 		WHERE order_id = ? AND final = true
-	`, orderID).Scan(&refunded).Error; err != nil {
+	`, orderID).Scan(&returned).Error; err != nil {
 		return err
 	}
+	var extraRefunded float64
+	if err := tx.Raw(`
+		SELECT COALESCE(SUM(amount), 0)
+		FROM order_payment_operations
+		WHERE order_id = ? AND kind = 'refund'
+	`, orderID).Scan(&extraRefunded).Error; err != nil {
+		return err
+	}
+	refunded := returned + extraRefunded
 
-	total := base - refunded
+	total := base - returned
 	if total < 0 {
 		total = 0
 	}
@@ -68,10 +77,15 @@ func recalculateOrderTotal(tx *gorm.DB, orderID uuid.UUID) error {
 		    refunded_amount = ?,
 		    payment_status = CASE
 		        WHEN paid_amount > 0 AND ? >= paid_amount THEN 'refunded'
+		        WHEN paid_amount - ? < ? THEN
+		            CASE
+		                WHEN paid_amount - ? > 0 THEN 'partially_paid'
+		                ELSE 'unpaid'
+		            END
 		        WHEN paid_amount > 0 AND ? > 0 THEN 'partial_refunded'
 		        WHEN paid_amount > 0 THEN 'paid'
-		        ELSE payment_status
+		        ELSE 'unpaid'
 		    END
 		WHERE id = ?
-	`, total, refunded, refunded, refunded, orderID).Error
+	`, total, refunded, refunded, refunded, total, refunded, refunded, orderID).Error
 }

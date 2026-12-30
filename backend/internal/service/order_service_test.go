@@ -112,6 +112,42 @@ func (r *fakeOrderRepo) AddProduct(_ context.Context, product *domain.OrderProdu
 	return nil
 }
 
+func (r *fakeOrderRepo) UpdateProduct(_ context.Context, product *domain.OrderProduct) error {
+	order, exists := r.orders[product.OrderID]
+	if !exists {
+		return repository.ErrNotFound
+	}
+	for index := range order.Products {
+		if order.Products[index].ID == product.ID {
+			order.Products[index] = *product
+			r.orders[order.ID] = order
+			return nil
+		}
+	}
+	return repository.ErrNotFound
+}
+
+func (r *fakeOrderRepo) AddPaymentOperation(_ context.Context, operation *domain.OrderPaymentOperation) error {
+	order, exists := r.orders[operation.OrderID]
+	if !exists {
+		return repository.ErrNotFound
+	}
+	if operation.ID == uuid.Nil {
+		operation.ID = uuid.New()
+	}
+	if operation.Kind == domain.PaymentOperationPayment {
+		order.PaidAmount += operation.Amount
+	}
+	order.Payments = append(order.Payments, *operation)
+	if order.PaidAmount-order.RefundedAmount >= order.TotalPrice && order.PaidAmount > 0 {
+		order.PaymentStatus = domain.PaymentStatusPaid
+	} else if order.PaidAmount > 0 {
+		order.PaymentStatus = domain.PaymentStatusPartiallyPaid
+	}
+	r.orders[order.ID] = order
+	return nil
+}
+
 func (r *fakeOrderRepo) FindProduct(_ context.Context, orderID, productID uuid.UUID) (*domain.OrderProduct, error) {
 	order, exists := r.orders[orderID]
 	if !exists {
@@ -234,6 +270,8 @@ func cloneOrder(order *domain.Order) *domain.Order {
 	clone.Equipment = append([]domain.OrderEquipment(nil), order.Equipment...)
 	clone.Products = append([]domain.OrderProduct(nil), order.Products...)
 	clone.Tasks = append([]domain.Task(nil), order.Tasks...)
+	clone.Returns = append([]domain.OrderReturn(nil), order.Returns...)
+	clone.Payments = append([]domain.OrderPaymentOperation(nil), order.Payments...)
 	clone.StatusHistory = append([]domain.OrderStatusHistory(nil), order.StatusHistory...)
 	return &clone
 }

@@ -28,6 +28,8 @@ type TaskTypeManagementService interface {
 	CreateFieldOption(ctx context.Context, role domain.Role, taskTypeID, fieldID uuid.UUID, input service.CreateTaskTypeFieldOptionInput) (*domain.TaskTypeFieldOption, error)
 	AttachService(ctx context.Context, role domain.Role, taskTypeID, serviceID uuid.UUID, groupID *uuid.UUID) (*domain.TaskTypeService, error)
 	DetachService(ctx context.Context, role domain.Role, taskTypeID, taskTypeServiceID uuid.UUID) error
+	AttachProduct(ctx context.Context, role domain.Role, taskTypeID, productID uuid.UUID) (*domain.TaskTypeProduct, error)
+	DetachProduct(ctx context.Context, role domain.Role, taskTypeID, taskTypeProductID uuid.UUID) error
 	AttachEquipment(ctx context.Context, role domain.Role, taskTypeID uuid.UUID, input service.AttachEquipmentInput) (*domain.TaskTypeEquipment, error)
 	DetachEquipment(ctx context.Context, role domain.Role, taskTypeID, equipmentID uuid.UUID) error
 }
@@ -361,6 +363,67 @@ func (h *TaskTypeHandler) DetachService(c *gin.Context) {
 	}
 	if err := h.types.DetachService(
 		c.Request.Context(), claims.Role, taskTypeID, taskTypeServiceID,
+	); err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+type attachTaskTypeProductRequest struct {
+	ProductID uuid.UUID `json:"product_id"`
+}
+
+// AttachProduct — POST /task-types/:taskTypeID/products.
+func (h *TaskTypeHandler) AttachProduct(c *gin.Context) {
+	claims, ok := middleware.CurrentClaims(c)
+	if !ok {
+		response.Error(c, http.StatusUnauthorized, "unauthorized", "Требуется авторизация")
+		return
+	}
+	taskTypeID, err := uuid.Parse(c.Param("taskTypeID"))
+	if err != nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "taskTypeID должен быть UUID")
+		return
+	}
+	var request attachTaskTypeProductRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "Некорректный JSON запроса")
+		return
+	}
+	if request.ProductID == uuid.Nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "product_id обязателен")
+		return
+	}
+	item, err := h.types.AttachProduct(
+		c.Request.Context(), claims.Role, taskTypeID, request.ProductID,
+	)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	response.JSON(c, http.StatusCreated, item)
+}
+
+// DetachProduct — DELETE /task-types/:taskTypeID/products/:taskTypeProductID.
+func (h *TaskTypeHandler) DetachProduct(c *gin.Context) {
+	claims, ok := middleware.CurrentClaims(c)
+	if !ok {
+		response.Error(c, http.StatusUnauthorized, "unauthorized", "Требуется авторизация")
+		return
+	}
+	taskTypeID, err := uuid.Parse(c.Param("taskTypeID"))
+	if err != nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "taskTypeID должен быть UUID")
+		return
+	}
+	taskTypeProductID, err := uuid.Parse(c.Param("taskTypeProductID"))
+	if err != nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "taskTypeProductID должен быть UUID")
+		return
+	}
+	if err := h.types.DetachProduct(
+		c.Request.Context(), claims.Role, taskTypeID, taskTypeProductID,
 	); err != nil {
 		writeServiceError(c, err)
 		return

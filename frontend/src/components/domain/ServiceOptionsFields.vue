@@ -53,6 +53,17 @@ function choicesFor(option: ServiceOption): { value: string; label: string }[] {
         @update:model-value="updateValue(option.key, $event)"
       />
       <AppInput
+        v-else-if="option.type === 'quantity'"
+        :model-value="currentValue(option.key)"
+        type="number"
+        inputmode="decimal"
+        :label="option.unit ? `${option.label}, ${option.unit}` : option.label"
+        :placeholder="option.placeholder"
+        :required="option.required"
+        :min="option.min"
+        @update:model-value="updateValue(option.key, $event)"
+      />
+      <AppInput
         v-else
         :model-value="currentValue(option.key)"
         :type="option.type === 'number' ? 'number' : 'text'"

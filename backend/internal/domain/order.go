@@ -53,6 +53,8 @@ type Order struct {
 	PurchasedEquipment []ClientEquipment `gorm:"-" json:"purchased_equipment,omitempty"`
 	// Returns — отдельные возвраты по заказу (задач и товаров).
 	Returns []OrderReturn `gorm:"foreignKey:OrderID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;" json:"returns,omitempty"`
+	// Payments — платежи и возвраты части суммы по заказу.
+	Payments []OrderPaymentOperation `gorm:"foreignKey:OrderID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;" json:"payments,omitempty"`
 
 	FulfillmentType FulfillmentType `gorm:"type:varchar(20);not null;check:fulfillment_type IN ('pickup','remote','delivery')" json:"fulfillment_type"`
 	Address         string          `gorm:"size:500" json:"address"`
@@ -69,7 +71,7 @@ type Order struct {
 	StatusCode int `gorm:"-" json:"status_code"`
 
 	PaymentMethod PaymentMethod `gorm:"type:varchar(20);not null;default:'cash';check:payment_method = 'cash'" json:"payment_method"`
-	PaymentStatus PaymentStatus `gorm:"type:varchar(20);not null;default:'unpaid';check:payment_status IN ('unpaid','paid','partial_refunded','refunded')" json:"payment_status"`
+	PaymentStatus PaymentStatus `gorm:"type:varchar(20);not null;default:'unpaid';check:payment_status IN ('unpaid','partially_paid','paid','partial_refunded','refunded')" json:"payment_status"`
 
 	// TotalPrice — сумма всех позиций в рублях.
 	TotalPrice     float64    `gorm:"type:numeric(12,2);not null;default:0" json:"total_price"`
@@ -130,8 +132,9 @@ type OrderProduct struct {
 	UnitPrice   float64 `gorm:"type:numeric(12,2);not null;default:0" json:"unit_price"`
 	TotalPrice  float64 `gorm:"type:numeric(12,2);not null;default:0" json:"total_price"`
 
-	EquipmentID *uint64    `gorm:"index" json:"equipment_id,omitempty"`
-	Equipment   *Equipment `gorm:"foreignKey:EquipmentID;constraint:OnUpdate:CASCADE,OnDelete:SET NULL;" json:"equipment,omitempty"`
+	EquipmentID       *uint64    `gorm:"index" json:"equipment_id,omitempty"`
+	Equipment         *Equipment `gorm:"foreignKey:EquipmentID;constraint:OnUpdate:CASCADE,OnDelete:SET NULL;" json:"equipment,omitempty"`
+	EquipmentIssuedAt *time.Time `json:"equipment_issued_at,omitempty"`
 
 	CreatedBy *uuid.UUID `gorm:"type:uuid" json:"created_by,omitempty"`
 	CreatedAt time.Time  `json:"created_at"`
