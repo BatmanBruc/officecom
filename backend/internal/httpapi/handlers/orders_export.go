@@ -135,7 +135,7 @@ func (h *OrderManagementHandler) ExportOrders(c *gin.Context) {
 		"Content-Disposition",
 		fmt.Sprintf(`attachment; filename="orders-%s.json"`, time.Now().UTC().Format("20060102-150405")),
 	)
-	response.JSON(c, http.StatusOK, orderExportResponse{
+	c.IndentedJSON(http.StatusOK, orderExportResponse{
 		ExportedAt: time.Now().UTC(),
 		Count:      len(exported),
 		Orders:     exported,
