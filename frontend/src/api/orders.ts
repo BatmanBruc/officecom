@@ -28,6 +28,16 @@ async function orderRequest(request: Promise<{ data: Order }>): Promise<Order> {
 }
 
 export const ordersApi = {
+  async exportJson(
+    params: Omit<OrderListParams, 'page' | 'limit'> = {},
+  ): Promise<Blob> {
+    const { data } = await http.get<Blob>('/orders/export', {
+      params,
+      responseType: 'blob',
+    })
+    return data
+  },
+
   async list(params: OrderListParams = {}): Promise<Paginated<Order>> {
     const data = await withOfflineCache(cacheKey('orders:list', params), async () => {
       const response = await http.get<Paginated<Order>>('/orders', { params })

@@ -79,6 +79,7 @@ func New(
 	}
 
 	listOrdersHandler := gin.HandlerFunc(handlers.NotImplemented)
+	exportOrdersHandler := gin.HandlerFunc(handlers.NotImplemented)
 	createOrderHandler := gin.HandlerFunc(handlers.NotImplemented)
 	getOrderHandler := gin.HandlerFunc(handlers.NotImplemented)
 	updateOrderHandler := gin.HandlerFunc(handlers.NotImplemented)
@@ -101,6 +102,7 @@ func New(
 	if deps.Orders != nil {
 		orderHandler := handlers.NewOrderManagementHandler(deps.Orders)
 		listOrdersHandler = orderHandler.List
+		exportOrdersHandler = orderHandler.ExportOrders
 		createOrderHandler = orderHandler.Create
 		getOrderHandler = orderHandler.Get
 		updateOrderHandler = orderHandler.Update
@@ -779,6 +781,7 @@ func New(
 			protected.POST("/notifications/read-all", handlers.MarkAllNotificationsRead)
 
 			protected.GET("/orders", listOrdersHandler)
+			protected.GET("/orders/export", middleware.RequireManager(), exportOrdersHandler)
 			protected.POST(
 				"/orders",
 				middleware.RequireRole(domain.RoleClient, domain.RoleManager, domain.RoleAdmin),

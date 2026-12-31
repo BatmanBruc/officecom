@@ -22,6 +22,7 @@ import (
 type OrderManagementService interface {
 	Create(ctx context.Context, input service.CreateOrderInput) (*domain.Order, error)
 	List(ctx context.Context, input service.ListOrdersInput) ([]domain.Order, int64, error)
+	ExportOrders(ctx context.Context, input service.ListOrdersInput) ([]domain.Order, error)
 	Get(ctx context.Context, actorID uuid.UUID, role domain.Role, orderID uuid.UUID) (*domain.Order, error)
 	Update(ctx context.Context, input service.UpdateOrderInput) (*domain.Order, error)
 	Delete(ctx context.Context, actorID uuid.UUID, role domain.Role, orderID uuid.UUID) error

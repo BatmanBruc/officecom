@@ -39,6 +39,7 @@ const search = ref('')
 const dateFrom = ref('')
 const dateTo = ref('')
 const orders = ref<Order[]>([])
+const exportingOrders = ref(false)
 const total = ref(0)
 const page = ref(1)
 const limit = 20
@@ -93,6 +94,31 @@ async function load(options: { reset?: boolean; silent?: boolean } = {}): Promis
       loadingMore.value = false
       if (succeeded) void loadNextIfNeeded()
     }
+  }
+}
+
+async function exportOrders(): Promise<void> {
+  if (exportingOrders.value) return
+  exportingOrders.value = true
+  try {
+    const blob = await ordersApi.exportJson({
+      ...(activeStatus.value !== 'all' ? { status: activeStatus.value } : {}),
+      ...(search.value.trim() ? { search: search.value.trim() } : {}),
+      ...(dateFrom.value ? { date_from: dateFrom.value } : {}),
+      ...(dateTo.value ? { date_to: dateTo.value } : {}),
+    })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `orders-${new Date().toISOString().slice(0, 10)}.json`
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    URL.revokeObjectURL(url)
+  } catch (caught) {
+    message.error(errorText(caught, 'Не удалось выгрузить заказы'))
+  } finally {
+    exportingOrders.value = false
   }
 }
 
@@ -276,6 +302,14 @@ useBarcodeContext({
       :title="pageTitle"
     >
       <template #actions>
+        <AppButton
+          v-if="canManageOrders"
+          :loading="exportingOrders"
+          variant="secondary"
+          @click="exportOrders"
+        >
+          Выгрузить JSON
+        </AppButton>
         <a-button v-if="!isEngineer" type="primary" @click="router.push('/orders/new')">
           <template #icon><AppIcon name="plus" class="size-4" /></template>
           Новый заказ

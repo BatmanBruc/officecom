@@ -711,6 +711,37 @@ func (s *OrderService) List(ctx context.Context, input ListOrdersInput) ([]domai
 	return orders, total, nil
 }
 
+// ExportOrders возвращает все подходящие заказы с составом для JSON-выгрузки.
+func (s *OrderService) ExportOrders(
+	ctx context.Context,
+	input ListOrdersInput,
+) ([]domain.Order, error) {
+	if input.ActorRole != domain.RoleManager && input.ActorRole != domain.RoleAdmin {
+		return nil, fmt.Errorf("%w: выгружать заказы может менеджер или администратор", ErrForbidden)
+	}
+	const pageLimit = 100
+	input.Page = repository.Page{Limit: pageLimit}
+	result := make([]domain.Order, 0)
+	for {
+		orders, total, err := s.List(ctx, input)
+		if err != nil {
+			return nil, err
+		}
+		for _, order := range orders {
+			full, err := s.findOrder(ctx, order.ID)
+			if err != nil {
+				return nil, err
+			}
+			result = append(result, *full)
+		}
+		if len(orders) == 0 || len(result) >= int(total) {
+			break
+		}
+		input.Page.Offset += pageLimit
+	}
+	return result, nil
+}
+
 // Get возвращает заказ, если он доступен пользователю.
 func (s *OrderService) Get(ctx context.Context, actorID uuid.UUID, role domain.Role, orderID uuid.UUID) (*domain.Order, error) {
 	order, err := s.findOrder(ctx, orderID)
