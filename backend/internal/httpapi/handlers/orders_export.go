@@ -44,6 +44,7 @@ type orderExport struct {
 
 type orderExportLine struct {
 	ID           string  `json:"id,omitempty"`
+	ExternalID   string  `json:"external_id"`
 	Source       string  `json:"source"`
 	TaskID       string  `json:"task_id,omitempty"`
 	TaskTypeName string  `json:"task_type_name,omitempty"`
@@ -164,8 +165,13 @@ func buildOrderExport(order *domain.Order) orderExport {
 		result.ClientName = order.Client.DisplayName()
 	}
 	for _, item := range order.Items {
+		externalID := ""
+		if item.Service != nil {
+			externalID = item.Service.ExternalID
+		}
 		result.Services = append(result.Services, orderExportLine{
 			ID:         item.ID.String(),
+			ExternalID: externalID,
 			Source:     "order",
 			Name:       item.ServiceName,
 			Quantity:   item.Quantity,
@@ -178,9 +184,14 @@ func buildOrderExport(order *domain.Order) orderExport {
 		if unit == "" {
 			unit = "шт"
 		}
+		externalID := ""
+		if product.Product != nil {
+			externalID = product.Product.ExternalID
+		}
 		id := product.ID.String()
 		result.Products = append(result.Products, orderExportLine{
 			ID:         id,
+			ExternalID: externalID,
 			Source:     "order",
 			Name:       product.ProductName,
 			Quantity:   product.Quantity,
@@ -191,8 +202,13 @@ func buildOrderExport(order *domain.Order) orderExport {
 	}
 	for _, task := range order.Tasks {
 		for _, service := range task.Services {
+			externalID := ""
+			if service.Service != nil {
+				externalID = service.Service.ExternalID
+			}
 			result.Services = append(result.Services, orderExportLine{
 				ID:           strconv.FormatUint(service.ID, 10),
+				ExternalID:   externalID,
 				Source:       "task",
 				TaskID:       task.ID.String(),
 				TaskTypeName: task.TaskTypeName,
@@ -207,8 +223,13 @@ func buildOrderExport(order *domain.Order) orderExport {
 			if unit == "" {
 				unit = "шт"
 			}
+			externalID := ""
+			if product.Product != nil {
+				externalID = product.Product.ExternalID
+			}
 			result.Products = append(result.Products, orderExportLine{
 				ID:           strconv.FormatUint(product.ID, 10),
+				ExternalID:   externalID,
 				Source:       "task",
 				TaskID:       task.ID.String(),
 				TaskTypeName: task.TaskTypeName,

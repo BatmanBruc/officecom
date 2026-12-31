@@ -151,6 +151,7 @@ type TaskServiceItem struct {
 	ID                uint64          `gorm:"primaryKey" json:"id"`
 	TaskID            uuid.UUID       `gorm:"type:uuid;not null;index" json:"task_id"`
 	ServiceID         uuid.UUID       `gorm:"type:uuid;not null;index" json:"service_id"`
+	Service           *Service        `gorm:"foreignKey:ServiceID;constraint:OnUpdate:CASCADE,OnDelete:RESTRICT;" json:"-"`
 	TaskTypeServiceID *uuid.UUID      `gorm:"type:uuid" json:"task_type_service_id,omitempty"`
 	ServiceGroupID    *uuid.UUID      `gorm:"type:uuid" json:"service_group_id,omitempty"`
 	ServiceGroupCode  string          `gorm:"type:text;not null;default:''" json:"service_group_code"`
@@ -182,6 +183,7 @@ type TaskProductItem struct {
 	ID                uint64         `gorm:"primaryKey" json:"id"`
 	TaskID            uuid.UUID      `gorm:"type:uuid;not null;index" json:"task_id"`
 	ProductID         *uuid.UUID     `gorm:"type:uuid;index" json:"product_id,omitempty"`
+	Product           *Product       `gorm:"foreignKey:ProductID;constraint:OnUpdate:CASCADE,OnDelete:SET NULL;" json:"-"`
 	TaskTypeProductID *uuid.UUID     `gorm:"type:uuid" json:"task_type_product_id,omitempty"`
 	ProductTypeID     *uint64        `gorm:"index" json:"product_type_id,omitempty"`
 	ProductType       *EquipmentType `gorm:"foreignKey:ProductTypeID" json:"product_type,omitempty"`
