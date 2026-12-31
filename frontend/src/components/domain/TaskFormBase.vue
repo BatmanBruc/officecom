@@ -15,7 +15,9 @@ import AppIcon from '@/components/ui/AppIcon.vue'
 import AppModal from '@/components/ui/AppModal.vue'
 import AppSelect from '@/components/ui/AppSelect.vue'
 import {
+  ORDINARY_TASK_TYPE_CODE,
   ORDINARY_TASK_TYPE_ID,
+  VIDEO_SURVEILLANCE_TASK_TYPE_CODE,
   VIDEO_SURVEILLANCE_TASK_TYPE_ID,
 } from '@/constants/taskTypes'
 import { useAuthStore } from '@/stores/auth'
@@ -67,9 +69,16 @@ const loading = ref(false)
 const error = ref('')
 const taskType = ref<TaskType | null>(null)
 const useRowTaskForm = computed(
-  () =>
-    taskType.value?.id === ORDINARY_TASK_TYPE_ID ||
-    taskType.value?.id === VIDEO_SURVEILLANCE_TASK_TYPE_ID,
+  () => {
+    const type = taskType.value
+    if (!type) return false
+    return (
+      type.code === ORDINARY_TASK_TYPE_CODE ||
+      type.code === VIDEO_SURVEILLANCE_TASK_TYPE_CODE ||
+      type.id === ORDINARY_TASK_TYPE_ID ||
+      type.id === VIDEO_SURVEILLANCE_TASK_TYPE_ID
+    )
+  },
 )
 const requiresEquipment = computed(() => Boolean(taskType.value))
 const equipmentRequired = computed(() =>
