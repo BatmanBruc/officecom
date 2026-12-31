@@ -25,6 +25,7 @@ type productResponse struct {
 	Barcode         string              `json:"barcode"`
 	Name            string              `json:"name"`
 	Price           float64             `json:"price"`
+	Unit            string              `json:"unit"`
 	Manufacturer    string              `json:"manufacturer"`
 	ExternalID      string              `json:"external_id"`
 	ExternalBarcode string              `json:"external_barcode"`
@@ -41,6 +42,7 @@ func newProductResponse(product domain.Product) productResponse {
 		Barcode:         product.Barcode,
 		Name:            product.Name,
 		Price:           product.Price,
+		Unit:            product.Unit,
 		Manufacturer:    product.Manufacturer,
 		ExternalID:      product.ExternalID,
 		ExternalBarcode: product.ExternalBarcode,
@@ -82,6 +84,7 @@ type createProductRequest struct {
 	Barcode         string         `json:"barcode"`
 	Name            string         `json:"name"`
 	Price           float64        `json:"price"`
+	Unit            string         `json:"unit"`
 	Manufacturer    string         `json:"manufacturer"`
 	ExternalID      string         `json:"external_id"`
 	ExternalBarcode string         `json:"external_barcode"`
@@ -93,6 +96,7 @@ type updateProductRequest struct {
 	Barcode         *string         `json:"barcode"`
 	Name            *string         `json:"name"`
 	Price           *float64        `json:"price"`
+	Unit            *string         `json:"unit"`
 	Manufacturer    *string         `json:"manufacturer"`
 	ExternalID      *string         `json:"external_id"`
 	ExternalBarcode *string         `json:"external_barcode"`
@@ -180,6 +184,7 @@ func (h *ProductHandler) Create(c *gin.Context) {
 		Barcode:         request.Barcode,
 		Name:            request.Name,
 		Price:           request.Price,
+		Unit:            request.Unit,
 		Manufacturer:    request.Manufacturer,
 		ExternalID:      request.ExternalID,
 		ExternalBarcode: request.ExternalBarcode,
@@ -215,6 +220,7 @@ func (h *ProductHandler) Update(c *gin.Context) {
 		Barcode:         request.Barcode,
 		Name:            request.Name,
 		Price:           request.Price,
+		Unit:            request.Unit,
 		Manufacturer:    request.Manufacturer,
 		ExternalID:      request.ExternalID,
 		ExternalBarcode: request.ExternalBarcode,

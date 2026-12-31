@@ -282,6 +282,25 @@ func (r *taskRepository) UpdateServiceItem(
 	}))
 }
 
+func (r *taskRepository) DeleteServiceItem(
+	ctx context.Context,
+	taskID uuid.UUID,
+	serviceItemID uint64,
+) error {
+	return wrapError("delete task service", r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		result := tx.
+			Where("task_id = ? AND id = ?", taskID, serviceItemID).
+			Delete(&domain.TaskServiceItem{})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return ErrNotFound
+		}
+		return recalculateTaskOrderTx(tx, taskID)
+	}))
+}
+
 func (r *taskRepository) SaveProductItem(
 	ctx context.Context,
 	item *domain.TaskProductItem,
@@ -320,6 +339,43 @@ func (r *taskRepository) SaveProductItem(
 		}
 		return nil
 	}))
+}
+
+func (r *taskRepository) DeleteProductItem(
+	ctx context.Context,
+	taskID uuid.UUID,
+	productItemID uint64,
+) error {
+	return wrapError("delete task product", r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		result := tx.
+			Where("task_id = ? AND id = ?", taskID, productItemID).
+			Delete(&domain.TaskProductItem{})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return ErrNotFound
+		}
+		return recalculateTaskOrderTx(tx, taskID)
+	}))
+}
+
+func recalculateTaskOrderTx(tx *gorm.DB, taskID uuid.UUID) error {
+	var rawOrderID string
+	if err := tx.Model(&domain.Task{}).
+		Select("order_id").
+		Where("id = ?", taskID).
+		Scan(&rawOrderID).Error; err != nil {
+		return err
+	}
+	if rawOrderID == "" {
+		return nil
+	}
+	orderID, err := uuid.Parse(rawOrderID)
+	if err != nil {
+		return err
+	}
+	return recalculateOrderTotal(tx, orderID)
 }
 
 func (r *taskRepository) ListServiceHistory(

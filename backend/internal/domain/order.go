@@ -55,6 +55,8 @@ type Order struct {
 	Returns []OrderReturn `gorm:"foreignKey:OrderID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;" json:"returns,omitempty"`
 	// Payments — платежи и возвраты части суммы по заказу.
 	Payments []OrderPaymentOperation `gorm:"foreignKey:OrderID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;" json:"payments,omitempty"`
+	// ExtraCharges — дополнительные суммы, добавляемые к итогу заказа.
+	ExtraCharges []OrderExtraCharge `gorm:"foreignKey:OrderID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;" json:"extra_charges,omitempty"`
 
 	FulfillmentType FulfillmentType `gorm:"type:varchar(20);not null;check:fulfillment_type IN ('pickup','remote','delivery')" json:"fulfillment_type"`
 	Address         string          `gorm:"size:500" json:"address"`
@@ -129,6 +131,7 @@ type OrderProduct struct {
 
 	ProductName string  `gorm:"type:text;not null;default:''" json:"product_name"`
 	Quantity    int     `gorm:"not null;default:1" json:"quantity"`
+	Unit        string  `gorm:"size:30;not null;default:'шт'" json:"unit"`
 	UnitPrice   float64 `gorm:"type:numeric(12,2);not null;default:0" json:"unit_price"`
 	TotalPrice  float64 `gorm:"type:numeric(12,2);not null;default:0" json:"total_price"`
 

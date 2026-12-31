@@ -441,6 +441,7 @@ func (i *NomenclatureImporter) importItems(
 				Barcode:         internalBarcode,
 				Name:            item.Name,
 				Price:           price,
+				Unit:            "шт",
 				ExternalID:      code,
 				ExternalBarcode: item.Barcode,
 				ProductTypeID:   productTypeID,

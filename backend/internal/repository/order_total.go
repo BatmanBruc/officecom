@@ -43,8 +43,14 @@ func recalculateOrderTotal(tx *gorm.DB, orderID uuid.UUID) error {
 			LEFT JOIN equipment_types et ON et.id = p.product_type_id
 			WHERE op.order_id = ?
 			  AND COALESCE(et.code, '') <> 'toner'
+
+			UNION ALL
+
+			SELECT oec.amount AS amount
+			FROM order_extra_charges oec
+			WHERE oec.order_id = ?
 		) parts
-	`, orderID, orderID, orderID, orderID).Scan(&base).Error; err != nil {
+	`, orderID, orderID, orderID, orderID, orderID).Scan(&base).Error; err != nil {
 		return err
 	}
 

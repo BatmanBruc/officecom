@@ -148,6 +148,46 @@ func (r *fakeOrderRepo) AddPaymentOperation(_ context.Context, operation *domain
 	return nil
 }
 
+func (r *fakeOrderRepo) AddExtraCharge(_ context.Context, extra *domain.OrderExtraCharge) error {
+	order, exists := r.orders[extra.OrderID]
+	if !exists {
+		return repository.ErrNotFound
+	}
+	if extra.ID == uuid.Nil {
+		extra.ID = uuid.New()
+	}
+	order.ExtraCharges = append(order.ExtraCharges, *extra)
+	order.TotalPrice = orderTotal(order)
+	if order.PaidAmount > 0 && order.PaidAmount-order.RefundedAmount < order.TotalPrice {
+		order.PaymentStatus = domain.PaymentStatusPartiallyPaid
+	}
+	r.orders[order.ID] = order
+	return nil
+}
+
+func (r *fakeOrderRepo) DeleteExtraCharge(_ context.Context, orderID, extraID uuid.UUID) error {
+	order, exists := r.orders[orderID]
+	if !exists {
+		return repository.ErrNotFound
+	}
+	extras := make([]domain.OrderExtraCharge, 0, len(order.ExtraCharges))
+	found := false
+	for _, extra := range order.ExtraCharges {
+		if extra.ID == extraID {
+			found = true
+			continue
+		}
+		extras = append(extras, extra)
+	}
+	if !found {
+		return repository.ErrNotFound
+	}
+	order.ExtraCharges = extras
+	order.TotalPrice = orderTotal(order)
+	r.orders[order.ID] = order
+	return nil
+}
+
 func (r *fakeOrderRepo) FindProduct(_ context.Context, orderID, productID uuid.UUID) (*domain.OrderProduct, error) {
 	order, exists := r.orders[orderID]
 	if !exists {
@@ -212,6 +252,9 @@ func orderTotal(order *domain.Order) float64 {
 			total += product.TotalPrice
 		}
 	}
+	for _, extra := range order.ExtraCharges {
+		total += extra.Amount
+	}
 	return total
 }
 
@@ -272,6 +315,7 @@ func cloneOrder(order *domain.Order) *domain.Order {
 	clone.Tasks = append([]domain.Task(nil), order.Tasks...)
 	clone.Returns = append([]domain.OrderReturn(nil), order.Returns...)
 	clone.Payments = append([]domain.OrderPaymentOperation(nil), order.Payments...)
+	clone.ExtraCharges = append([]domain.OrderExtraCharge(nil), order.ExtraCharges...)
 	clone.StatusHistory = append([]domain.OrderStatusHistory(nil), order.StatusHistory...)
 	return &clone
 }

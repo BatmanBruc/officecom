@@ -158,7 +158,7 @@ type TaskServiceItem struct {
 	ServiceName       string          `gorm:"size:200;not null" json:"service_name"`
 	Options           SelectedOptions `gorm:"type:jsonb;not null;default:'[]'" json:"options,omitempty"`
 
-	Quantity   int     `gorm:"not null;default:1" json:"quantity"`
+	Quantity   int     `gorm:"not null" json:"quantity"`
 	UnitPrice  float64 `gorm:"type:numeric(12,2);not null;default:0" json:"unit_price,omitempty"`
 	TotalPrice float64 `gorm:"type:numeric(12,2);not null;default:0" json:"total_price,omitempty"`
 
@@ -186,8 +186,9 @@ type TaskProductItem struct {
 	ProductTypeID     *uint64        `gorm:"index" json:"product_type_id,omitempty"`
 	ProductType       *EquipmentType `gorm:"foreignKey:ProductTypeID" json:"product_type,omitempty"`
 	ProductName       string         `gorm:"size:200;not null" json:"product_name"`
+	Unit              string         `gorm:"size:30;not null;default:'шт'" json:"unit"`
 
-	Quantity   int     `gorm:"not null;default:1" json:"quantity"`
+	Quantity   int     `gorm:"not null" json:"quantity"`
 	UnitPrice  float64 `gorm:"type:numeric(12,2);not null;default:0" json:"unit_price,omitempty"`
 	TotalPrice float64 `gorm:"type:numeric(12,2);not null;default:0" json:"total_price,omitempty"`
 }

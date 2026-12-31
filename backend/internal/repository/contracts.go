@@ -182,6 +182,8 @@ type TaskRepository interface {
 	AddServiceHistory(ctx context.Context, history *domain.TaskServiceHistory) error
 	UpdateServiceItem(ctx context.Context, item *domain.TaskServiceItem) error
 	SaveProductItem(ctx context.Context, item *domain.TaskProductItem) error
+	DeleteServiceItem(ctx context.Context, taskID uuid.UUID, serviceItemID uint64) error
+	DeleteProductItem(ctx context.Context, taskID uuid.UUID, productItemID uint64) error
 	ListServiceHistory(ctx context.Context, taskID uuid.UUID) ([]domain.TaskServiceHistory, error)
 	AddStatusHistory(ctx context.Context, history *domain.TaskStatusHistory) error
 	ListStatusHistory(ctx context.Context, taskID uuid.UUID) ([]domain.TaskStatusHistory, error)
@@ -264,6 +266,8 @@ type OrderRepository interface {
 	AddProduct(ctx context.Context, product *domain.OrderProduct) error
 	UpdateProduct(ctx context.Context, product *domain.OrderProduct) error
 	AddPaymentOperation(ctx context.Context, operation *domain.OrderPaymentOperation) error
+	AddExtraCharge(ctx context.Context, extra *domain.OrderExtraCharge) error
+	DeleteExtraCharge(ctx context.Context, orderID, extraID uuid.UUID) error
 	FindProduct(ctx context.Context, orderID, productID uuid.UUID) (*domain.OrderProduct, error)
 	DeleteProduct(ctx context.Context, product *domain.OrderProduct) error
 	RecalculateTotal(ctx context.Context, orderID uuid.UUID) error

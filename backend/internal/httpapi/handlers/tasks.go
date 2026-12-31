@@ -28,6 +28,9 @@ type TaskManagementService interface {
 	UpdateComposition(ctx context.Context, input service.UpdateTaskCompositionInput) (*domain.Task, error)
 	UpdateTaskServiceQuantity(ctx context.Context, input service.UpdateTaskServiceQuantityInput) (*domain.Task, error)
 	AddProduct(ctx context.Context, input service.AddTaskProductInput) (*domain.Task, error)
+	RemoveService(ctx context.Context, input service.RemoveTaskServiceInput) (*domain.Task, error)
+	UpdateProductQuantity(ctx context.Context, input service.UpdateTaskProductQuantityInput) (*domain.Task, error)
+	RemoveProduct(ctx context.Context, input service.RemoveTaskProductInput) (*domain.Task, error)
 	ChangeService(ctx context.Context, input service.ChangeTaskServiceInput) (*domain.Task, error)
 	Scan(ctx context.Context, input service.ScanTaskInput) (*service.TaskScanResult, error)
 	History(ctx context.Context, actorID uuid.UUID, role domain.Role, taskID uuid.UUID) ([]domain.TaskServiceHistory, error)
@@ -56,6 +59,7 @@ type taskServiceSelectionRequest struct {
 type taskProductSelectionRequest struct {
 	TaskTypeProductID uuid.UUID `json:"task_type_product_id"`
 	ProductID         uuid.UUID `json:"product_id"`
+	Quantity          int       `json:"quantity"`
 }
 
 type createTaskRequest struct {
@@ -110,6 +114,7 @@ func (h *TaskHandler) Create(c *gin.Context) {
 		products = append(products, service.TaskProductSelection{
 			TaskTypeProductID: item.TaskTypeProductID,
 			ProductID:         item.ProductID,
+			Quantity:          item.Quantity,
 		})
 	}
 	task, err := h.tasks.Create(c.Request.Context(), service.CreateTaskInput{
@@ -158,6 +163,7 @@ func (h *TaskHandler) CreateStandalone(c *gin.Context) {
 		products = append(products, service.TaskProductSelection{
 			TaskTypeProductID: item.TaskTypeProductID,
 			ProductID:         item.ProductID,
+			Quantity:          item.Quantity,
 		})
 	}
 	task, err := h.tasks.CreateStandaloneTask(c.Request.Context(), service.CreateStandaloneTaskInput{
@@ -384,6 +390,106 @@ func (h *TaskHandler) AddProduct(c *gin.Context) {
 	response.JSON(c, http.StatusOK, taskForRole(task, claims.Role))
 }
 
+// RemoveService — DELETE /tasks/:taskID/services/:serviceID.
+func (h *TaskHandler) RemoveService(c *gin.Context) {
+	claims, ok := middleware.CurrentClaims(c)
+	if !ok {
+		response.Error(c, http.StatusUnauthorized, "unauthorized", "Требуется авторизация")
+		return
+	}
+	taskID, ok := taskIDParam(c)
+	if !ok {
+		return
+	}
+	serviceID, err := strconv.ParseUint(c.Param("serviceID"), 10, 64)
+	if err != nil || serviceID == 0 {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "Некорректная услуга")
+		return
+	}
+	task, err := h.tasks.RemoveService(c.Request.Context(), service.RemoveTaskServiceInput{
+		ActorID:       claims.UserID,
+		ActorRole:     claims.Role,
+		TaskID:        taskID,
+		TaskServiceID: serviceID,
+	})
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	response.JSON(c, http.StatusOK, taskForRole(task, claims.Role))
+}
+
+type updateTaskProductQuantityRequest struct {
+	Quantity int `json:"quantity"`
+}
+
+// UpdateProductQuantity — PATCH /tasks/:taskID/products/:productItemID/quantity.
+func (h *TaskHandler) UpdateProductQuantity(c *gin.Context) {
+	claims, ok := middleware.CurrentClaims(c)
+	if !ok {
+		response.Error(c, http.StatusUnauthorized, "unauthorized", "Требуется авторизация")
+		return
+	}
+	taskID, ok := taskIDParam(c)
+	if !ok {
+		return
+	}
+	productItemID, err := strconv.ParseUint(c.Param("productItemID"), 10, 64)
+	if err != nil || productItemID == 0 {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "Некорректный товар")
+		return
+	}
+	var request updateTaskProductQuantityRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "Некорректный JSON")
+		return
+	}
+	task, err := h.tasks.UpdateProductQuantity(
+		c.Request.Context(),
+		service.UpdateTaskProductQuantityInput{
+			ActorID:       claims.UserID,
+			ActorRole:     claims.Role,
+			TaskID:        taskID,
+			TaskProductID: productItemID,
+			Quantity:      request.Quantity,
+		},
+	)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	response.JSON(c, http.StatusOK, taskForRole(task, claims.Role))
+}
+
+// RemoveProduct — DELETE /tasks/:taskID/products/:productItemID.
+func (h *TaskHandler) RemoveProduct(c *gin.Context) {
+	claims, ok := middleware.CurrentClaims(c)
+	if !ok {
+		response.Error(c, http.StatusUnauthorized, "unauthorized", "Требуется авторизация")
+		return
+	}
+	taskID, ok := taskIDParam(c)
+	if !ok {
+		return
+	}
+	productItemID, err := strconv.ParseUint(c.Param("productItemID"), 10, 64)
+	if err != nil || productItemID == 0 {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "Некорректный товар")
+		return
+	}
+	task, err := h.tasks.RemoveProduct(c.Request.Context(), service.RemoveTaskProductInput{
+		ActorID:       claims.UserID,
+		ActorRole:     claims.Role,
+		TaskID:        taskID,
+		TaskProductID: productItemID,
+	})
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	response.JSON(c, http.StatusOK, taskForRole(task, claims.Role))
+}
+
 // Scan — POST /tasks/:taskID/scan.
 func (h *TaskHandler) Scan(c *gin.Context) {
 	claims, ok := middleware.CurrentClaims(c)
@@ -502,6 +608,7 @@ func (h *TaskHandler) UpdateComposition(c *gin.Context) {
 			mapped = append(mapped, service.TaskProductSelection{
 				TaskTypeProductID: item.TaskTypeProductID,
 				ProductID:         item.ProductID,
+				Quantity:          item.Quantity,
 			})
 		}
 		products = &mapped

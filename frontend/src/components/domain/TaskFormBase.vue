@@ -10,7 +10,14 @@ import { useBarcodeContext } from '@/composables/barcodeContext'
 import ClientEquipmentField from '@/components/domain/ClientEquipmentField.vue'
 import TaskFreeServicesField from '@/components/domain/TaskFreeServicesField.vue'
 import TaskFieldInputs from '@/components/domain/TaskFieldInputs.vue'
+import AppButton from '@/components/ui/AppButton.vue'
+import AppIcon from '@/components/ui/AppIcon.vue'
+import AppModal from '@/components/ui/AppModal.vue'
 import AppSelect from '@/components/ui/AppSelect.vue'
+import {
+  ORDINARY_TASK_TYPE_ID,
+  VIDEO_SURVEILLANCE_TASK_TYPE_ID,
+} from '@/constants/taskTypes'
 import { useAuthStore } from '@/stores/auth'
 import type {
   ClientEquipment,
@@ -59,6 +66,11 @@ const auth = useAuthStore()
 const loading = ref(false)
 const error = ref('')
 const taskType = ref<TaskType | null>(null)
+const useRowTaskForm = computed(
+  () =>
+    taskType.value?.id === ORDINARY_TASK_TYPE_ID ||
+    taskType.value?.id === VIDEO_SURVEILLANCE_TASK_TYPE_ID,
+)
 const requiresEquipment = computed(() => Boolean(taskType.value))
 const equipmentRequired = computed(() =>
   (taskType.value?.equipment ?? []).some((item) => item.min_quantity > 0),
@@ -72,10 +84,18 @@ const equipmentFieldRef = ref<{ openCreate: (barcode?: string) => void } | null>
 const selectedEquipmentIds = ref<string[]>([])
 const selectedServices = reactive<Record<string, string[]>>({})
 const selectedFreeServiceIds = ref<string[]>([])
+const excludedAutomaticServiceIds = ref<string[]>([])
 const serviceQuantities = reactive<Record<string, number>>({})
 const catalogServices = ref<Service[]>([])
 const catalogServicesLoading = ref(false)
 const selectedProducts = reactive<Record<string, string>>({})
+const productQuantities = reactive<Record<string, number>>({})
+const showServicePicker = ref(false)
+const servicePickerGroups = reactive<Record<string, string[]>>({})
+const servicePickerFreeServiceIds = ref<string[]>([])
+const showProductPicker = ref(false)
+const productPickerChoice = ref('')
+const productPickerQuantity = ref(1)
 const comment = ref('')
 const engineerId = ref(props.initialTask?.engineer_id ?? props.defaultEngineerId ?? '')
 const engineerOptions = computed(() => [
@@ -124,7 +144,10 @@ const groupServiceItems = computed(() => {
   )
 })
 const automaticServiceItems = computed(() =>
-  (taskType.value?.services ?? []).filter((item) => !item.group_id),
+  (taskType.value?.services ?? []).filter(
+    (item) =>
+      !item.group_id && !excludedAutomaticServiceIds.value.includes(item.id),
+  ),
 )
 const freeServiceMode = computed(
   () => Boolean(taskType.value) && (taskType.value?.services.length ?? 0) === 0,
@@ -213,6 +236,77 @@ const selectedSpecificProductIds = computed({
     }
   },
 })
+interface ProductChoice {
+  key: string
+  template: TaskTypeProduct
+  product: Product
+  defaultQuantity: number
+}
+
+interface SelectedProductRow {
+  key: string
+  template: TaskTypeProduct
+  product: Product
+  quantity: number
+}
+
+const allowedProductChoices = computed<ProductChoice[]>(() => {
+  if (!taskType.value) return []
+  if (hasSpecificProducts.value) {
+    return specificProductItems.value.flatMap((template) => {
+      const product =
+        template.product ??
+        products.value.find((item) => item.id === template.product_id)
+      if (!product) return []
+      return [
+        {
+          key: `${template.id}:${product.id}`,
+          template,
+          product,
+          defaultQuantity: template.quantity || 1,
+        },
+      ]
+    })
+  }
+  return legacyProductGroups.value.flatMap((template) =>
+    products.value
+      .filter((product) => product.product_type_id === template.product_type_id)
+      .map((product) => ({
+        key: `${template.id}:${product.id}`,
+        template,
+        product,
+        defaultQuantity: template.quantity || 1,
+      })),
+  )
+})
+
+const availableProductChoices = computed(() =>
+  allowedProductChoices.value.filter(
+    (choice) => !selectedProducts[choice.template.id],
+  ),
+)
+
+const selectedProductRows = computed<SelectedProductRow[]>(() =>
+  productTemplatesInUse.value.flatMap((template) => {
+    if (!selectedProducts[template.id]) return []
+    const product =
+      template.product ??
+      products.value.find((item) => item.id === selectedProducts[template.id])
+    if (!product) return []
+    return [
+      {
+        key: template.id,
+        template,
+        product,
+        quantity: productQuantities[template.id] ?? template.quantity ?? 1,
+      },
+    ]
+  }),
+)
+
+const canAddServices = computed(
+  () => availableServiceGroups.value.length > 0 || freeServiceMode.value,
+)
 
 const totalPerTask = computed(() => {
   const serviceTotal = selectedServiceRows.value.reduce(
@@ -229,7 +323,11 @@ const totalPerTask = computed(() => {
       group.product ??
       products.value.find((item) => item.id === productId)
     if (product?.product_type?.code === 'toner') return sum
-    return sum + (product?.price ?? 0) * group.quantity
+    return (
+      sum +
+      (product?.price ?? 0) *
+        (productQuantities[group.id] ?? group.quantity ?? 1)
+    )
   }, 0)
   return serviceTotal + productTotal
 })
@@ -249,6 +347,11 @@ function serviceOptions(groupId: string) {
     }))
 }
 
+function productChoiceLabel(choice: ProductChoice): string {
+  const unit = choice.product.unit ? ` / ${choice.product.unit}` : ''
+  return `${choice.product.name} · ${formatPrice(choice.product.price)}${unit}`
+}
+
 function productGroupLabel(group: TaskTypeProduct): string {
   const name = group.product_type?.name ?? 'Товар'
   return group.quantity > 1 ? `${name} × ${group.quantity}` : name
@@ -257,7 +360,8 @@ function productGroupLabel(group: TaskTypeProduct): string {
 function productSelectionLabel(item: TaskTypeProduct): string {
   const name = item.product?.name ?? 'Товар'
   const price = item.product?.price
-  return price !== undefined ? `${name} · ${formatPrice(price)}` : name
+  const unit = item.product?.unit ? ` / ${item.product.unit}` : ''
+  return price !== undefined ? `${name} · ${formatPrice(price)}${unit}` : name
 }
 
 function productOptionsFor(group: TaskTypeProduct): { value: string; label: string }[] {
@@ -265,7 +369,12 @@ function productOptionsFor(group: TaskTypeProduct): { value: string; label: stri
     .filter((product) => product.product_type_id === group.product_type_id)
     .map((product) => ({
       value: product.id,
-      label: `${product.name} · ${formatPrice(product.price)}`,
+      label: productChoiceLabel({
+        key: product.id,
+        template: group,
+        product,
+        defaultQuantity: group.quantity || 1,
+      }),
     }))
 }
 
@@ -281,6 +390,84 @@ function setSingleService(groupId: string, serviceId?: string): void {
   selectedServices[groupId] = serviceId ? [serviceId] : []
 }
 
+function changeServiceQuantity(key: string, delta: number): void {
+  const current = serviceQuantities[key] ?? 1
+  serviceQuantities[key] = Math.min(100000, Math.max(1, current + delta))
+}
+
+function removeSelectedService(row: { key: string; item: TaskTypeService }): void {
+  if (row.key.startsWith('service:')) {
+    selectedFreeServiceIds.value = selectedFreeServiceIds.value.filter(
+      (id) => id !== row.item.service_id,
+    )
+  } else if (row.item.group_id) {
+    selectedServices[row.item.group_id] = (
+      selectedServices[row.item.group_id] ?? []
+    ).filter((id) => id !== row.item.id)
+  } else {
+    excludedAutomaticServiceIds.value = [
+      ...new Set([...excludedAutomaticServiceIds.value, row.item.id]),
+    ]
+  }
+}
+
+function changeProductQuantity(templateId: string, delta: number): void {
+  const current = productQuantities[templateId] ?? 1
+  productQuantities[templateId] = Math.min(100000, Math.max(1, current + delta))
+}
+
+function removeSelectedProduct(templateId: string): void {
+  delete selectedProducts[templateId]
+  delete productQuantities[templateId]
+}
+
+function openServicePicker(): void {
+  for (const group of availableServiceGroups.value) {
+    servicePickerGroups[group.id] = [...(selectedServices[group.id] ?? [])]
+  }
+  servicePickerFreeServiceIds.value = [...selectedFreeServiceIds.value]
+  showServicePicker.value = true
+}
+
+function setPickerSingleService(groupId: string, serviceId?: string): void {
+  servicePickerGroups[groupId] = serviceId ? [serviceId] : []
+}
+
+function applyServicePicker(): void {
+  for (const group of availableServiceGroups.value) {
+    selectedServices[group.id] = [...(servicePickerGroups[group.id] ?? [])]
+  }
+  if (freeServiceMode.value) {
+    selectedFreeServiceIds.value = [...servicePickerFreeServiceIds.value]
+  }
+  showServicePicker.value = false
+}
+
+function openProductPicker(): void {
+  const first = availableProductChoices.value[0]
+  if (!first) return
+  productPickerChoice.value = first.key
+  productPickerQuantity.value = first.defaultQuantity
+  showProductPicker.value = true
+}
+
+function applyProductPicker(): void {
+  const choice = availableProductChoices.value.find(
+    (item) => item.key === productPickerChoice.value,
+  )
+  if (!choice) {
+    message.error('Выберите товар')
+    return
+  }
+  if (!Number.isInteger(productPickerQuantity.value) || productPickerQuantity.value < 1) {
+    message.error('Укажите количество товара')
+    return
+  }
+  selectedProducts[choice.template.id] = choice.product.id
+  productQuantities[choice.template.id] = productPickerQuantity.value
+  showProductPicker.value = false
+}
+
 watch(
   [selectedFreeServiceIds, catalogServices],
   () => {
@@ -290,6 +477,11 @@ watch(
   },
   { deep: true },
 )
+
+watch(productPickerChoice, (key) => {
+  const choice = availableProductChoices.value.find((item) => item.key === key)
+  if (choice) productPickerQuantity.value = choice.defaultQuantity
+})
 
 watch(error, (value) => {
   if (value) message.error(value)
@@ -421,6 +613,11 @@ async function load(): Promise<void> {
         .map((selection) => selection.service_id)
       for (const selection of props.initialTask.product_selections) {
         selectedProducts[selection.task_type_product_id] = selection.product_id
+        const template = type.products.find(
+          (item) => item.id === selection.task_type_product_id,
+        )
+        productQuantities[selection.task_type_product_id] =
+          selection.quantity || template?.quantity || 1
       }
     }
   } catch (caught) {
@@ -536,7 +733,15 @@ async function addProductToTask(code: string): Promise<void> {
       message.error('Для этого товара нет группы в задаче')
       return
     }
-    selectedProducts[group.id] = product.id
+    if (selectedProducts[group.id] === product.id) {
+      productQuantities[group.id] = Math.min(
+        100000,
+        (productQuantities[group.id] ?? group.quantity ?? 1) + 1,
+      )
+    } else {
+      selectedProducts[group.id] = product.id
+      productQuantities[group.id] = group.quantity ?? 1
+    }
     if (!products.value.some((item) => item.id === product.id)) {
       products.value = [...products.value, product]
     }
@@ -597,8 +802,18 @@ function save(): void {
   for (const group of productTemplatesInUse.value) {
     if (group.required && !selectedProducts[group.id]) {
       errors.push(
-        `Выберите товар: ${group.product_id ? productSelectionLabel(group) : productGroupLabel(group)}`,
+        `Выберите товар: ${
+          group.product?.name ?? group.product_type?.name ?? 'Товар'
+        }`,
       )
+    }
+  }
+  if (useRowTaskForm.value) {
+    for (const row of selectedProductRows.value) {
+      const quantity = productQuantities[row.template.id]
+      if (!Number.isInteger(quantity) || quantity < 1) {
+        errors.push(`Укажите количество товара: ${row.product.name}`)
+      }
     }
   }
   for (const row of selectedServiceRows.value) {
@@ -636,6 +851,7 @@ function save(): void {
     .map((group) => ({
       task_type_product_id: group.id,
       product_id: selectedProducts[group.id],
+      quantity: productQuantities[group.id] ?? group.quantity ?? 1,
     }))
   const productNames = productTemplatesInUse.value
     .filter((group) => selectedProducts[group.id])
@@ -729,92 +945,7 @@ function save(): void {
         </p>
       </template>
 
-      <a-form-item
-        v-for="group in availableServiceGroups"
-        :key="group.id"
-        :label="group.name === 'Что делаем с картриджем' ? 'Услуга' : group.name"
-      >
-        <a-select
-          v-if="group.max_select > 1"
-          v-model:value="selectedServices[group.id]"
-          :options="serviceOptions(group.id)"
-          mode="multiple"
-          size="large"
-          show-search
-          option-filter-prop="label"
-          :allow-clear="group.min_select === 0"
-          placeholder="Выберите услуги"
-        />
-        <a-select
-          v-else
-          :value="selectedServices[group.id]?.[0]"
-          :options="serviceOptions(group.id)"
-          size="large"
-          show-search
-          option-filter-prop="label"
-          :allow-clear="group.min_select === 0"
-          :placeholder="group.min_select === 0 ? 'Не выбрано' : undefined"
-          @update:value="(value: string | undefined) => setSingleService(group.id, value)"
-        />
-      </a-form-item>
-
-      <TaskFreeServicesField
-        v-if="freeServiceMode"
-        v-model="selectedFreeServiceIds"
-        :options="freeServiceOptions"
-        :loading="catalogServicesLoading"
-      />
-
-      <a-form-item
-        v-for="row in selectedServiceRows"
-        :key="`quantity-${row.key}`"
-        :label="`${row.item.service?.name ?? 'Услуга'} — количество`"
-      >
-        <a-input-number
-          v-model:value="serviceQuantities[row.key]"
-          :min="1"
-          :max="100000"
-          :precision="0"
-          size="large"
-          class="w-full"
-        />
-      </a-form-item>
-
-      <section v-if="productTemplatesInUse.length" class="space-y-3">
-        <h3 class="text-sm font-semibold text-slate-900">Товары</h3>
-        <a-form-item v-if="hasSpecificProducts" label="Товары">
-          <a-select
-            v-model:value="selectedSpecificProductIds"
-            :options="allowedProductOptions"
-            mode="multiple"
-            size="large"
-            show-search
-            option-filter-prop="label"
-            allow-clear
-            placeholder="Выберите товары"
-          />
-        </a-form-item>
-        <template v-else>
-          <a-form-item
-            v-for="group in productTemplatesInUse"
-            :key="group.id"
-            :label="productGroupLabel(group)"
-            :required="group.required"
-          >
-            <a-select
-              :value="selectedProducts[group.id]"
-              :options="productOptionsFor(group)"
-              size="large"
-              show-search
-              option-filter-prop="label"
-              allow-clear
-              placeholder="Выберите товар"
-              @update:value="(value: string | undefined) => setSelectedProduct(group.id, value)"
-            />
-          </a-form-item>
-        </template>
-      </section>
-
+      <template v-if="useRowTaskForm">
       <AppSelect
         v-if="engineers?.length"
         v-model="engineerId"
@@ -830,6 +961,241 @@ function save(): void {
         />
       </a-form-item>
 
+      <section
+        v-if="selectedServiceRows.length || canAddServices"
+        class="space-y-3"
+      >
+        <h3 class="text-sm font-semibold text-slate-900">Услуги</h3>
+        <div v-if="selectedServiceRows.length" class="space-y-5">
+          <div
+            v-for="row in selectedServiceRows"
+            :key="row.key"
+            class="space-y-2"
+          >
+            <p class="text-sm font-medium text-slate-800">
+              {{ row.item.service?.name ?? 'Услуга' }} - количество
+            </p>
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <a-button
+                  shape="circle"
+                  size="large"
+                  aria-label="Уменьшить количество"
+                  :disabled="(serviceQuantities[row.key] ?? 1) <= 1"
+                  @click="changeServiceQuantity(row.key, -1)"
+                >
+                  <template #icon><AppIcon name="minus" class="size-4" /></template>
+                </a-button>
+                <a-input-number
+                  v-model:value="serviceQuantities[row.key]"
+                  :controls="false"
+                  :min="1"
+                  :max="100000"
+                  :precision="0"
+                  size="large"
+                  class="quantity-input w-24 !h-12 !text-lg"
+                />
+                <a-button
+                  shape="circle"
+                  size="large"
+                  aria-label="Увеличить количество"
+                  @click="changeServiceQuantity(row.key, 1)"
+                >
+                  <template #icon><AppIcon name="plus" class="size-4" /></template>
+                </a-button>
+              </div>
+              <button
+                type="button"
+                class="text-sm font-medium !text-red-500 hover:!text-red-600"
+                @click="removeSelectedService(row)"
+              >
+                Удалить
+              </button>
+            </div>
+          </div>
+        </div>
+        <div v-if="canAddServices">
+          <button
+            type="button"
+            class="w-full rounded-xl border border-slate-300 px-4 py-3 text-sm font-medium text-slate-800 transition-colors hover:bg-slate-50"
+            @click="openServicePicker"
+          >
+            Добавить +
+          </button>
+        </div>
+      </section>
+
+      <section v-if="productTemplatesInUse.length" class="space-y-4">
+        <h3 class="text-sm font-semibold text-slate-900">Товар</h3>
+        <div v-if="selectedProductRows.length" class="space-y-5">
+          <div
+            v-for="row in selectedProductRows"
+            :key="row.key"
+            class="space-y-2"
+          >
+            <p class="text-sm font-medium text-slate-800">
+              {{ row.product.name }}
+              <span class="text-xs font-normal text-slate-400">
+                · {{ row.product.unit || 'шт' }}
+              </span>
+            </p>
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <a-button
+                  shape="circle"
+                  size="large"
+                  aria-label="Уменьшить количество"
+                  :disabled="row.quantity <= 1"
+                  @click="changeProductQuantity(row.template.id, -1)"
+                >
+                  <template #icon><AppIcon name="minus" class="size-4" /></template>
+                </a-button>
+                <a-input-number
+                  v-model:value="productQuantities[row.template.id]"
+                  :controls="false"
+                  :min="1"
+                  :max="100000"
+                  :precision="0"
+                  size="large"
+                  class="quantity-input w-24 !h-12 !text-lg"
+                />
+                <a-button
+                  shape="circle"
+                  size="large"
+                  aria-label="Увеличить количество"
+                  @click="changeProductQuantity(row.template.id, 1)"
+                >
+                  <template #icon><AppIcon name="plus" class="size-4" /></template>
+                </a-button>
+              </div>
+              <button
+                type="button"
+                class="text-sm font-medium !text-red-500 hover:!text-red-600"
+                @click="removeSelectedProduct(row.template.id)"
+              >
+                Удалить
+              </button>
+            </div>
+          </div>
+        </div>
+        <div v-if="availableProductChoices.length">
+          <button
+            type="button"
+            class="w-full rounded-xl border border-slate-300 px-4 py-3 text-sm font-medium text-slate-800 transition-colors hover:bg-slate-50"
+            @click="openProductPicker"
+          >
+            Добавить +
+          </button>
+        </div>
+      </section>
+      </template>
+      <template v-else>
+        <a-form-item
+          v-for="group in availableServiceGroups"
+          :key="group.id"
+          :label="group.name === 'Что делаем с картриджем' ? 'Услуга' : group.name"
+        >
+          <a-select
+            v-if="group.max_select > 1"
+            v-model:value="selectedServices[group.id]"
+            :options="serviceOptions(group.id)"
+            mode="multiple"
+            size="large"
+            show-search
+            option-filter-prop="label"
+            :allow-clear="group.min_select === 0"
+            placeholder="Выберите услуги"
+            class="w-full"
+          />
+          <a-select
+            v-else
+            :value="selectedServices[group.id]?.[0]"
+            :options="serviceOptions(group.id)"
+            size="large"
+            show-search
+            option-filter-prop="label"
+            :allow-clear="group.min_select === 0"
+            :placeholder="group.min_select === 0 ? 'Не выбрано' : undefined"
+            class="w-full"
+            @update:value="(value: string | undefined) => setSingleService(group.id, value)"
+          />
+        </a-form-item>
+
+        <TaskFreeServicesField
+          v-if="freeServiceMode"
+          v-model="selectedFreeServiceIds"
+          :options="freeServiceOptions"
+          :loading="catalogServicesLoading"
+        />
+
+        <a-form-item
+          v-for="row in selectedServiceRows"
+          :key="`quantity-${row.key}`"
+          :label="`${row.item.service?.name ?? 'Услуга'} — количество`"
+        >
+          <a-input-number
+            v-model:value="serviceQuantities[row.key]"
+            :min="1"
+            :max="100000"
+            :precision="0"
+            size="large"
+            class="w-full"
+          />
+        </a-form-item>
+
+        <section v-if="productTemplatesInUse.length" class="space-y-3">
+          <h3 class="text-sm font-semibold text-slate-900">Товары</h3>
+          <a-form-item v-if="hasSpecificProducts" label="Товары">
+            <a-select
+              v-model:value="selectedSpecificProductIds"
+              :options="allowedProductOptions"
+              mode="multiple"
+              size="large"
+              show-search
+              option-filter-prop="label"
+              allow-clear
+              placeholder="Выберите товары"
+              class="w-full"
+            />
+          </a-form-item>
+          <template v-else>
+            <a-form-item
+              v-for="group in productTemplatesInUse"
+              :key="group.id"
+              :label="productGroupLabel(group)"
+              :required="group.required"
+            >
+              <a-select
+                :value="selectedProducts[group.id]"
+                :options="productOptionsFor(group)"
+                size="large"
+                show-search
+                option-filter-prop="label"
+                allow-clear
+                placeholder="Выберите товар"
+                class="w-full"
+                @update:value="(value: string | undefined) => setSelectedProduct(group.id, value)"
+              />
+            </a-form-item>
+          </template>
+        </section>
+
+        <AppSelect
+          v-if="engineers?.length"
+          v-model="engineerId"
+          label="Инженер"
+          :options="engineerOptions"
+          placeholder="Не назначен"
+        />
+
+        <a-form-item :label="isOrdinary ? 'Описание задачи' : 'Комментарий'">
+          <a-textarea
+            v-model:value="comment"
+            :rows="isOrdinary ? 5 : 3"
+          />
+        </a-form-item>
+      </template>
+
       <div class="flex justify-end gap-2 border-t border-slate-100 pt-4">
         <a-button @click="emit('cancel')">Отмена</a-button>
         <a-button
@@ -840,6 +1206,112 @@ function save(): void {
           {{ submitLabel || 'Добавить задачи' }}
         </a-button>
       </div>
+
+      <AppModal
+        v-if="showServicePicker"
+        title="Добавить услуги"
+        @close="showServicePicker = false"
+      >
+        <div class="space-y-4">
+          <template v-if="!freeServiceMode">
+            <div
+              v-for="group in availableServiceGroups"
+              :key="group.id"
+              class="space-y-2"
+            >
+              <label class="block text-sm font-medium text-slate-700">
+                {{ group.name === 'Что делаем с картриджем' ? 'Услуга' : group.name }}
+              </label>
+              <a-select
+                v-if="group.max_select > 1"
+                v-model:value="servicePickerGroups[group.id]"
+                :options="serviceOptions(group.id)"
+                mode="multiple"
+                size="large"
+                show-search
+                option-filter-prop="label"
+                :allow-clear="group.min_select === 0"
+                placeholder="Выберите услуги"
+                class="w-full"
+              />
+              <a-select
+                v-else
+                :value="servicePickerGroups[group.id]?.[0]"
+                :options="serviceOptions(group.id)"
+                size="large"
+                show-search
+                option-filter-prop="label"
+                :allow-clear="group.min_select === 0"
+                :placeholder="group.min_select === 0 ? 'Не выбрано' : undefined"
+                class="w-full"
+                @update:value="
+                  (value: string | undefined) =>
+                    setPickerSingleService(group.id, value)
+                "
+              />
+            </div>
+          </template>
+          <TaskFreeServicesField
+            v-else
+            v-model="servicePickerFreeServiceIds"
+            :options="freeServiceOptions"
+            :loading="catalogServicesLoading"
+          />
+        </div>
+        <template #footer>
+          <AppButton variant="secondary" @click="showServicePicker = false">
+            Отмена
+          </AppButton>
+          <AppButton @click="applyServicePicker">Добавить</AppButton>
+        </template>
+      </AppModal>
+
+      <AppModal
+        v-if="showProductPicker"
+        title="Добавить товар"
+        @close="showProductPicker = false"
+      >
+        <div class="space-y-4">
+          <AppSelect
+            v-model="productPickerChoice"
+            label="Товар"
+            :options="
+              availableProductChoices.map((choice) => ({
+                value: choice.key,
+                label: productChoiceLabel(choice),
+              }))
+            "
+            show-search
+            option-filter-prop="label"
+          />
+          <div>
+            <label class="mb-1.5 block text-sm font-medium text-slate-700">
+              Количество
+            </label>
+            <a-input-number
+              v-model:value="productPickerQuantity"
+              :min="1"
+              :max="100000"
+              :precision="0"
+              size="large"
+              class="w-full"
+            />
+          </div>
+        </div>
+        <template #footer>
+          <AppButton variant="secondary" @click="showProductPicker = false">
+            Отмена
+          </AppButton>
+          <AppButton @click="applyProductPicker">Добавить</AppButton>
+        </template>
+      </AppModal>
     </template>
   </a-form>
 </template>
+
+<style scoped>
+.quantity-input :deep(input) {
+  text-align: center;
+  font-weight: 600;
+}
+</style>

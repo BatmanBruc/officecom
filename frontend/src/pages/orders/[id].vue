@@ -51,6 +51,7 @@ import { useAuthStore } from '@/stores/auth'
 import type {
   ClientEquipment,
   Order,
+  OrderExtraCharge,
   OrderPaymentOperation,
   EquipmentItem,
   EquipmentType,
@@ -91,6 +92,12 @@ const paymentMode = ref<'payment' | 'refund'>('payment')
 const paymentForm = reactive({
   amount: '',
   method: 'cash',
+  comment: '',
+})
+const showExtraChargeModal = ref(false)
+const extraChargeSaving = ref(false)
+const extraChargeForm = reactive({
+  amount: '',
   comment: '',
 })
 const paymentMethodLabels: Record<string, string> = {
@@ -258,6 +265,9 @@ const STATUS_TIMELINE_COLORS: Record<OrderStatus, string> = {
 }
 
 const canManage = computed(() => auth.role === 'manager' || auth.role === 'admin')
+const canEditExtraCharges = computed(
+  () => canManage.value && order.value?.status !== 'completed',
+)
 const isAdmin = computed(() => auth.role === 'admin')
 const isClient = computed(() => auth.role === 'client')
 const isEngineer = computed(() => auth.role === 'engineer')
@@ -536,7 +546,7 @@ async function loadServices(): Promise<void> {
 const productOptions = computed(() =>
   products.value.map((product) => ({
     value: product.id,
-    label: `${product.name} · ${formatPrice(product.price)}`,
+    label: `${product.name} · ${formatPrice(product.price)} / ${product.unit || 'шт'}`,
   })),
 )
 const orderEngineerOptions = computed(() =>
@@ -723,6 +733,7 @@ function openEditTask(key: string): void {
       .map((item) => ({
         task_type_product_id: item.task_type_product_id!,
         product_id: item.product_id,
+        quantity: item.quantity,
       })),
     ...(task.engineer_id ? { engineer_id: task.engineer_id } : {}),
     ...(task.client_comment ? { comment: task.client_comment } : {}),
@@ -1438,6 +1449,49 @@ async function savePayment(): Promise<void> {
   }
 }
 
+function openExtraChargeModal(): void {
+  extraChargeForm.amount = ''
+  extraChargeForm.comment = ''
+  showExtraChargeModal.value = true
+}
+
+async function saveExtraCharge(): Promise<void> {
+  const current = order.value
+  if (!current || extraChargeSaving.value) return
+  const amount = Number(String(extraChargeForm.amount).replace(',', '.'))
+  if (!Number.isFinite(amount) || amount <= 0) {
+    message.error('Укажите сумму')
+    return
+  }
+  const comment = extraChargeForm.comment.trim()
+  if (!comment) {
+    message.error('Укажите комментарий')
+    return
+  }
+  extraChargeSaving.value = true
+  try {
+    order.value = await ordersApi.addExtraCharge(current.id, { amount, comment })
+    showExtraChargeModal.value = false
+    message.success('Дополнительная сумма добавлена')
+  } catch (caught) {
+    message.error(errorText(caught, 'Не удалось добавить сумму'))
+  } finally {
+    extraChargeSaving.value = false
+  }
+}
+
+async function removeExtraCharge(extra: OrderExtraCharge): Promise<void> {
+  const current = order.value
+  if (!current) return
+  if (!window.confirm(`Удалить дополнительную сумму «${extra.comment}»?`)) return
+  try {
+    order.value = await ordersApi.removeExtraCharge(current.id, extra.id)
+    message.success('Дополнительная сумма удалена')
+  } catch (caught) {
+    message.error(errorText(caught, 'Не удалось удалить сумму'))
+  }
+}
+
 function paymentOperationLabel(item: OrderPaymentOperation): string {
   return item.kind === 'payment' ? 'Платёж' : 'Возврат'
 }
@@ -2038,6 +2092,56 @@ async function saveItems(): Promise<void> {
 
         <template #left-footer>
           <div class="mt-4 space-y-2 border-t border-slate-100 pt-3">
+            <section
+              v-if="canEditExtraCharges || (order.extra_charges?.length ?? 0) > 0"
+              class="space-y-2 pb-1"
+            >
+              <div class="flex items-center justify-between gap-2">
+                <p class="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400">
+                  Дополнительные суммы
+                </p>
+                <AppButton
+                  v-if="canEditExtraCharges"
+                  size="sm"
+                  variant="secondary"
+                  @click="openExtraChargeModal"
+                >
+                  <template #icon><AppIcon name="plus" class="size-4" /></template>
+                  Сумма
+                </AppButton>
+              </div>
+              <div v-if="order.extra_charges?.length" class="space-y-2">
+                <div
+                  v-for="extra in order.extra_charges"
+                  :key="extra.id"
+                  class="flex items-start justify-between gap-2 rounded-xl border border-slate-200 px-3 py-2"
+                >
+                  <div class="min-w-0">
+                    <p class="whitespace-pre-line text-sm text-slate-700">
+                      {{ extra.comment }}
+                    </p>
+                    <p class="mt-0.5 text-[11px] text-slate-400">
+                      {{ extra.created_by ? formatPersonName(extra.created_by) : 'Менеджер' }}
+                      · {{ formatDateTime(extra.created_at) }}
+                    </p>
+                  </div>
+                  <div class="flex shrink-0 items-center gap-2">
+                    <span class="text-sm font-medium tabular-nums text-slate-900">
+                      {{ formatPrice(extra.amount, order.currency) }}
+                    </span>
+                    <a-button
+                      v-if="canEditExtraCharges"
+                      type="text"
+                      danger
+                      size="small"
+                      @click="removeExtraCharge(extra)"
+                    >
+                      Удалить
+                    </a-button>
+                  </div>
+                </div>
+              </div>
+            </section>
             <p class="text-xs text-slate-500">
               Способ оплаты: {{ PAYMENT_METHOD_LABELS[order.payment_method] }}
             </p>
@@ -2058,37 +2162,39 @@ async function saveItems(): Promise<void> {
               {{ paymentBalance > 0 ? 'К доплате' : 'К возврату' }}:
               {{ formatPrice(Math.abs(paymentBalance), order.currency) }}
             </p>
-            <AppButton
-              v-if="canManage && paymentBalance > 0"
-              block
-              variant="secondary"
-              @click="openPaymentModal('payment')"
-            >
-              Внести платёж
-            </AppButton>
-            <AppButton
-              v-if="canManage && paymentBalance < 0"
-              block
-              variant="secondary"
-              @click="openPaymentModal('refund')"
-            >
-              Вернуть часть суммы
-            </AppButton>
-            <AppButton
-              v-if="
-                canManage &&
-                order.status === 'ready' &&
-                order.payment_status !== 'partial_refunded' &&
-                order.payment_status !== 'refunded'
-              "
-              block
-              variant="success"
-              :loading="actionLoading"
-              :disabled="!allTasksDone"
-              @click="confirmPayment"
-            >
-              {{ paymentBalance > 0 ? 'Оплатить остаток' : 'Завершить заказ' }}
-            </AppButton>
+            <div class="flex flex-col gap-3">
+              <AppButton
+                v-if="canManage && paymentBalance > 0"
+                block
+                variant="secondary"
+                @click="openPaymentModal('payment')"
+              >
+                Внести платёж
+              </AppButton>
+              <AppButton
+                v-if="canManage && paymentBalance < 0"
+                block
+                variant="secondary"
+                @click="openPaymentModal('refund')"
+              >
+                Вернуть часть суммы
+              </AppButton>
+              <AppButton
+                v-if="
+                  canManage &&
+                  order.status === 'ready' &&
+                  order.payment_status !== 'partial_refunded' &&
+                  order.payment_status !== 'refunded'
+                "
+                block
+                variant="success"
+                :loading="actionLoading"
+                :disabled="!allTasksDone"
+                @click="confirmPayment"
+              >
+                {{ paymentBalance > 0 ? 'Оплатить остаток' : 'Завершить заказ' }}
+              </AppButton>
+            </div>
           </div>
         </template>
       </OrderSketchCard>
@@ -2534,7 +2640,9 @@ async function saveItems(): Promise<void> {
           @update:model-value="(checked) => toggleIssueProduct(product.id, checked)"
         >
           {{ product.product_name }}
-          <span v-if="product.quantity > 1">× {{ product.quantity }}</span>
+          <span v-if="product.quantity > 1">
+            × {{ product.quantity }} {{ product.unit || 'шт' }}
+          </span>
         </AppCheckbox>
       </div>
       <p v-else class="text-sm text-slate-500">Нет товаров для оформления.</p>
@@ -2587,6 +2695,37 @@ async function saveItems(): Promise<void> {
         </AppButton>
         <AppButton :loading="paymentSaving" @click="savePayment">
           {{ paymentMode === 'payment' ? 'Внести' : 'Вернуть' }}
+        </AppButton>
+      </template>
+    </AppModal>
+
+    <AppModal
+      v-if="showExtraChargeModal"
+      title="Дополнительная сумма"
+      @close="showExtraChargeModal = false"
+    >
+      <div class="space-y-4">
+        <AppInput
+          v-model="extraChargeForm.amount"
+          label="Сумма, ₽"
+          type="number"
+          inputmode="decimal"
+          required
+        />
+        <AppTextarea
+          v-model="extraChargeForm.comment"
+          label="Комментарий"
+          :rows="3"
+          :maxlength="2000"
+          required
+        />
+      </div>
+      <template #footer>
+        <AppButton variant="secondary" @click="showExtraChargeModal = false">
+          Отмена
+        </AppButton>
+        <AppButton :loading="extraChargeSaving" @click="saveExtraCharge">
+          Добавить
         </AppButton>
       </template>
     </AppModal>
@@ -2783,7 +2922,9 @@ async function saveItems(): Promise<void> {
               :key="product.id"
               class="flex items-center justify-between gap-3 rounded-xl border border-slate-200 p-3 text-sm"
             >
-              <span class="text-slate-700">{{ product.product_name }} × {{ product.quantity }}</span>
+              <span class="text-slate-700">
+                {{ product.product_name }} × {{ product.quantity }} {{ product.unit || 'шт' }}
+              </span>
               <span
                 v-if="product.product_type?.code !== 'toner'"
                 class="font-medium tabular-nums text-slate-900"

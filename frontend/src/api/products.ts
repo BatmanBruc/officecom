@@ -14,6 +14,7 @@ export interface ProductPayload {
   barcode: string
   name: string
   price: number
+  unit: string
   manufacturer: string
   external_id: string
   external_barcode: string

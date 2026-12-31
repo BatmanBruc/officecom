@@ -334,6 +334,7 @@ func addTonerProductToTask(
 		ProductID:         &product.ID,
 		ProductTypeID:     product.ProductTypeID,
 		ProductName:       product.Name,
+		Unit:              product.Unit,
 		Quantity:          1,
 	}
 	tonerItem.RecalculateTotal()

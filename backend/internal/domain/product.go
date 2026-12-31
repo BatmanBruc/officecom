@@ -14,6 +14,7 @@ type Product struct {
 	Barcode         string  `gorm:"size:13;not null;uniqueIndex" json:"barcode"`
 	Name            string  `gorm:"size:200;not null;index" json:"name"`
 	Price           float64 `gorm:"type:numeric(12,2);not null;default:0" json:"price"`
+	Unit            string  `gorm:"size:30;not null;default:'шт'" json:"unit"`
 	Manufacturer    string  `gorm:"size:200;index" json:"manufacturer"`
 	Vendor          string  `gorm:"size:200;index" json:"vendor"`
 	ExternalID      string  `gorm:"column:external_id;type:text;not null;default:''" json:"external_id"`

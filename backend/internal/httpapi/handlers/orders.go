@@ -72,6 +72,8 @@ type OrderManagementService interface {
 	IssueEquipment(ctx context.Context, actorID uuid.UUID, role domain.Role, orderID uuid.UUID, productIDs []uuid.UUID) (*domain.Order, error)
 	RecordPayment(ctx context.Context, actorID uuid.UUID, role domain.Role, orderID uuid.UUID, amount float64, method, comment string) (*domain.Order, error)
 	RecordRefund(ctx context.Context, actorID uuid.UUID, role domain.Role, orderID uuid.UUID, amount float64, method, comment string) (*domain.Order, error)
+	AddExtraCharge(ctx context.Context, actorID uuid.UUID, role domain.Role, orderID uuid.UUID, amount float64, comment string) (*domain.Order, error)
+	RemoveExtraCharge(ctx context.Context, actorID uuid.UUID, role domain.Role, orderID, extraID uuid.UUID) (*domain.Order, error)
 	CreateProductReturn(
 		ctx context.Context,
 		actorID uuid.UUID,
@@ -900,6 +902,68 @@ func (h *OrderManagementHandler) recordPaymentOperation(c *gin.Context, refund b
 			request.Comment,
 		)
 	}
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	response.JSON(c, http.StatusOK, order)
+}
+
+type addOrderExtraChargeRequest struct {
+	Amount  float64 `json:"amount"`
+	Comment string  `json:"comment"`
+}
+
+// AddExtraCharge — POST /orders/:orderID/extra-charges.
+func (h *OrderManagementHandler) AddExtraCharge(c *gin.Context) {
+	if h.unavailable(c) {
+		return
+	}
+	claims, orderID, ok := h.actorAndOrder(c)
+	if !ok {
+		return
+	}
+	var request addOrderExtraChargeRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "Некорректный JSON")
+		return
+	}
+	order, err := h.orders.AddExtraCharge(
+		c.Request.Context(),
+		claims.UserID,
+		claims.Role,
+		orderID,
+		request.Amount,
+		request.Comment,
+	)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	response.JSON(c, http.StatusOK, order)
+}
+
+// RemoveExtraCharge — DELETE /orders/:orderID/extra-charges/:extraID.
+func (h *OrderManagementHandler) RemoveExtraCharge(c *gin.Context) {
+	if h.unavailable(c) {
+		return
+	}
+	claims, orderID, ok := h.actorAndOrder(c)
+	if !ok {
+		return
+	}
+	extraID, err := uuid.Parse(c.Param("extraID"))
+	if err != nil {
+		response.Error(c, http.StatusBadRequest, "invalid_request", "extraID должен быть UUID")
+		return
+	}
+	order, err := h.orders.RemoveExtraCharge(
+		c.Request.Context(),
+		claims.UserID,
+		claims.Role,
+		orderID,
+		extraID,
+	)
 	if err != nil {
 		writeServiceError(c, err)
 		return

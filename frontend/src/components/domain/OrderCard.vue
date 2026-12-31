@@ -2,7 +2,8 @@
 import { computed } from 'vue'
 
 import AppCard from '@/components/ui/AppCard.vue'
-import { orderStatusDisplay } from '@/constants/orders'
+import AppBadge from '@/components/ui/AppBadge.vue'
+import { orderStatusDisplay, PAYMENT_STATUS_META } from '@/constants/orders'
 import type { Order, OrderStatus } from '@/types'
 import { formatDate, formatPersonName } from '@/utils/format'
 
@@ -58,6 +59,14 @@ function antStatus(status: OrderStatus): AntBadgeStatus {
             :text="statusDisplay.label"
             class="shrink-0 whitespace-nowrap"
           />
+          <div
+            v-if="order.payment_status === 'partially_paid'"
+            class="mt-2 flex justify-end"
+          >
+            <AppBadge tone="warning">
+              {{ PAYMENT_STATUS_META.partially_paid.label }}
+            </AppBadge>
+          </div>
           <div v-if="order.master" class="mt-1 truncate text-xs text-slate-500 text-right">
             Мастер: {{ order.master }}
           </div>

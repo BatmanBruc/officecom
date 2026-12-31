@@ -46,7 +46,7 @@ import {
 } from '@/utils/taskFields'
 
 const props = defineProps<{
-  kind: 'ordinary' | 'cartridge' | 'cash_register' | 'video' | 'other'
+  kind: 'ordinary' | 'cartridge' | 'cash_register' | 'other'
   initialTask?: OrderTask | null
 }>()
 
@@ -57,8 +57,6 @@ const taskId = computed(() => String((route.params as { id?: string }).id ?? '')
 const task = ref<OrderTask | null>(props.initialTask ?? null)
 const taskType = ref<TaskType | null>(null)
 const isOrdinaryTask = computed(() => props.kind === 'ordinary')
-const isVideoTask = computed(() => props.kind === 'video')
-const isManualStatusTask = computed(() => isOrdinaryTask.value || isVideoTask.value)
 const isCartridgeTask = computed(() => props.kind === 'cartridge')
 const isCashRegisterTask = computed(
   () =>
@@ -74,6 +72,7 @@ const descriptionDraft = ref('')
 const descriptionSaving = ref(false)
 const showServicesModal = ref(false)
 const completionServiceQuantities = ref<Record<string, number>>({})
+const completionProductQuantities = ref<Record<string, number>>({})
 const selectedServiceIds = ref<string[]>([])
 const selectedFreeServiceIds = ref<string[]>([])
 const catalogServices = ref<Service[]>([])
@@ -84,6 +83,7 @@ const taskProductSaving = ref(false)
 const taskProductForm = reactive({ productId: '', quantity: 1 })
 const showOrdinaryStatusModal = ref(false)
 const showFieldsModal = ref(false)
+const showDetailsModal = ref(false)
 const fieldDraft = ref<Record<string, unknown>>({})
 const fieldsSaving = ref(false)
 const showEditTaskModal = ref(false)
@@ -203,7 +203,7 @@ interface OrdinaryStatusAction {
 }
 const ordinaryStatusActions = computed<OrdinaryStatusAction[]>(() => {
   const current = task.value
-  if (!current || !isManualStatusTask.value || !canRunActions.value) return []
+  if (!current || !isOrdinaryTask.value || !canRunActions.value) return []
   const transitions = ORDINARY_TASK_TRANSITIONS[current.status] ?? []
   if (isEngineer.value && current.engineer_id !== auth.user?.id) {
     if (
@@ -238,7 +238,7 @@ const ordinaryStatusActions = computed<OrdinaryStatusAction[]>(() => {
 const canPostponeByHotkey = computed(() => {
   const current = task.value
   if (!current || !canRunActions.value) return false
-  if (isManualStatusTask.value) {
+  if (isOrdinaryTask.value) {
     return ordinaryStatusActions.value.some((action) => action.status === 'postponed')
   }
   if (current.status !== 'created' && current.status !== 'in_progress') return false
@@ -276,7 +276,6 @@ const serviceFieldLabel = computed(() =>
 const showNonOrdinaryServices = computed(
   () =>
     !isOrdinaryTask.value &&
-    !isVideoTask.value &&
     (Boolean(task.value?.services.length) ||
       serviceGroups.value.length > 0 ||
       freeServiceMode.value),
@@ -383,7 +382,7 @@ const allowedTaskProducts = computed(() =>
 const taskProductOptions = computed(() =>
   allowedTaskProducts.value.map((item) => ({
     value: item.product_id as string,
-    label: item.product?.name ?? 'Товар',
+    label: `${item.product?.name ?? 'Товар'}${item.product?.unit ? ` · ${item.product.unit}` : ''}`,
   })),
 )
 const showTaskProducts = computed(
@@ -748,7 +747,13 @@ function openServicesModal(): void {
 
 function initCompletionServiceQuantities(current: OrderTask): void {
   completionServiceQuantities.value = Object.fromEntries(
-    current.services.map((service) => [service.id, service.quantity || 1]),
+    current.services.map((service) => [service.id, service.quantity ?? 1]),
+  )
+}
+
+function initCompletionProductQuantities(current: OrderTask): void {
+  completionProductQuantities.value = Object.fromEntries(
+    current.products.map((product) => [product.id, product.quantity ?? 1]),
   )
 }
 
@@ -756,8 +761,19 @@ function completionServiceQuantityErrors(): string[] {
   const errors: string[] = []
   for (const service of task.value?.services ?? []) {
     const quantity = completionServiceQuantities.value[service.id]
-    if (!Number.isInteger(quantity) || quantity < 1) {
+    if (!Number.isInteger(quantity) || quantity < 0) {
       errors.push(`Укажите количество услуги: ${service.service_name}`)
+    }
+  }
+  return errors
+}
+
+function completionProductQuantityErrors(): string[] {
+  const errors: string[] = []
+  for (const product of task.value?.products ?? []) {
+    const quantity = completionProductQuantities.value[product.id]
+    if (!Number.isInteger(quantity) || quantity < 0) {
+      errors.push(`Укажите количество товара: ${product.product_name}`)
     }
   }
   return errors
@@ -769,6 +785,66 @@ async function saveCompletionServiceQuantities(current: OrderTask): Promise<void
     if (quantity === service.quantity) continue
     await tasksApi.updateServiceQuantity(current.id, service.id, { quantity })
   }
+}
+
+async function saveCompletionProductQuantities(current: OrderTask): Promise<void> {
+  for (const product of current.products) {
+    const quantity = completionProductQuantities.value[product.id]
+    if (quantity === product.quantity) continue
+    await tasksApi.updateProductQuantity(current.id, product.id, { quantity })
+  }
+}
+
+function changeCompletionServiceQuantity(serviceId: string, delta: number): void {
+  const current = completionServiceQuantities.value[serviceId] ?? 1
+  completionServiceQuantities.value[serviceId] = Math.min(
+    100000,
+    Math.max(0, current + delta),
+  )
+}
+
+function changeCompletionProductQuantity(productId: string, delta: number): void {
+  const current = completionProductQuantities.value[productId] ?? 1
+  completionProductQuantities.value[productId] = Math.min(
+    100000,
+    Math.max(0, current + delta),
+  )
+}
+
+async function removeCompletionService(serviceId: string): Promise<void> {
+  const current = task.value
+  if (!current) return
+  try {
+    task.value = await tasksApi.removeService(current.id, serviceId)
+    delete completionServiceQuantities.value[serviceId]
+    await loadHistory()
+    message.success('Услуга удалена')
+  } catch (caught) {
+    message.error(errorText(caught, 'Не удалось удалить услугу'))
+  }
+}
+
+async function removeCompletionProduct(productId: string): Promise<void> {
+  const current = task.value
+  if (!current) return
+  try {
+    task.value = await tasksApi.removeProduct(current.id, productId)
+    delete completionProductQuantities.value[productId]
+    message.success('Товар удалён')
+  } catch (caught) {
+    message.error(errorText(caught, 'Не удалось удалить товар'))
+  }
+}
+
+function syncCompletionProductQuantities(current: OrderTask, productId?: string): void {
+  if (!showOrdinaryStatusModal.value) return
+  const next = { ...completionProductQuantities.value }
+  for (const product of current.products) {
+    if (!(product.id in next) || (productId && product.product_id === productId)) {
+      next[product.id] = product.quantity ?? 1
+    }
+  }
+  completionProductQuantities.value = next
 }
 
 function openTaskProductModal(): void {
@@ -795,6 +871,7 @@ async function saveTaskProduct(): Promise<void> {
       product_id: taskProductForm.productId,
       quantity: taskProductForm.quantity,
     })
+    syncCompletionProductQuantities(task.value, taskProductForm.productId)
     showTaskProductModal.value = false
     await loadHistory()
     message.success('Товар добавлен в задачу')
@@ -880,6 +957,7 @@ async function handleOrdinaryStatusAction(target: TaskStatus): Promise<void> {
   ordinaryStatusWorkDone.value = ''
   if (target === 'done') {
     initCompletionServiceQuantities(current)
+    initCompletionProductQuantities(current)
   }
   showOrdinaryStatusModal.value = true
 }
@@ -899,6 +977,7 @@ async function submitOrdinaryStatus(): Promise<void> {
   }
   if (target === 'done') {
     errors.push(...completionServiceQuantityErrors())
+    errors.push(...completionProductQuantityErrors())
   }
   if (errors.length) {
     showErrors(errors)
@@ -908,6 +987,7 @@ async function submitOrdinaryStatus(): Promise<void> {
   try {
     if (target === 'done') {
       await saveCompletionServiceQuantities(current)
+      await saveCompletionProductQuantities(current)
     }
     const updated = await tasksApi.update(current.id, {
       status: target,
@@ -1008,9 +1088,9 @@ useBarcodeContext({
   routes: ['task-detail'],
   priority: 100,
   isActive: () =>
-    isEngineer.value && !isManualStatusTask.value && !scanning.value,
+    isEngineer.value && !isOrdinaryTask.value && !scanning.value,
   handle: (code) => {
-    if (!isEngineer.value || isManualStatusTask.value) return false
+    if (!isEngineer.value || isOrdinaryTask.value) return false
     void processScan(code)
     return true
   },
@@ -1067,6 +1147,16 @@ onUnmounted(() => {
       <template #actions>
         <AppBadge v-if="task?.order_is_asap" tone="danger">Срочно</AppBadge>
         <AppBadge v-if="statusMeta" :tone="statusMeta.tone">{{ statusMeta.label }}</AppBadge>
+        <a-button
+          v-if="isOrdinaryTask"
+          type="text"
+          shape="circle"
+          title="Сведения"
+          aria-label="Сведения"
+          @click="showDetailsModal = true"
+        >
+          <AppIcon name="info" class="size-4" />
+        </a-button>
         <AppButton v-if="canEditTaskForm" variant="secondary" @click="openTaskEdit">
           Редактировать
         </AppButton>
@@ -1153,116 +1243,6 @@ onUnmounted(() => {
       </section>
 
       <section
-        v-if="isOrdinaryTask"
-        class="rounded-2xl border border-slate-200 bg-white px-4 py-3"
-      >
-        <p class="mb-2 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-          Сведения
-        </p>
-        <dl class="grid gap-x-6 gap-y-2 text-xs sm:grid-cols-2 lg:grid-cols-4">
-          <div v-if="task.order_id">
-            <dt class="text-slate-400">Заказ</dt>
-            <dd class="mt-0.5 font-medium text-slate-800">
-              <RouterLink
-                v-if="auth.canAccessSection('orders')"
-                class="text-brand-700 hover:underline"
-                :to="`/orders/${task.order_id}`"
-              >
-                {{ shortId(task.order_id) }}
-              </RouterLink>
-              <span v-else>{{ shortId(task.order_id) }}</span>
-            </dd>
-          </div>
-          <div>
-            <dt class="text-slate-400">Инженер</dt>
-            <dd class="mt-0.5 text-slate-800">
-              {{ task.engineer ? formatPersonName(task.engineer) : 'Не назначен' }}
-            </dd>
-          </div>
-          <div>
-            <dt class="text-slate-400">Создана</dt>
-            <dd class="mt-0.5 text-slate-800">{{ formatDateTime(task.created_at) }}</dd>
-          </div>
-          <div>
-            <dt class="text-slate-400">Оборудование</dt>
-            <dd v-if="task.equipment.length" class="mt-0.5 space-y-0.5 text-slate-800">
-              <div
-                v-for="item in task.equipment"
-                :key="item.id"
-                class="flex flex-wrap items-baseline gap-x-2"
-              >
-                <button
-                  type="button"
-                  class="cursor-pointer text-left font-medium text-brand-700 underline decoration-brand-300 underline-offset-2 hover:text-brand-900"
-                  @click="openEquipmentPage(item)"
-                >
-                  {{ item.equipment_name || item.equipment_barcode }}
-                </button>
-                <span
-                  v-if="item.equipment_barcode && item.equipment_barcode !== item.equipment_name"
-                  class="font-mono text-[11px] text-slate-400"
-                >
-                  {{ item.equipment_barcode }}
-                </span>
-              </div>
-            </dd>
-            <dd v-else class="mt-0.5 text-slate-400">—</dd>
-          </div>
-          <div
-            v-if="task.services.length || serviceGroups.length || freeServiceMode"
-            class="sm:col-span-2 lg:col-span-4"
-          >
-            <dt class="flex flex-wrap items-center gap-2 text-slate-400">
-              <span>Услуги</span>
-              <AppButton
-                v-if="canEditOrdinaryServices"
-                size="sm"
-                variant="secondary"
-                class="!h-[24px] !px-2 !text-[11px] !leading-none !border-brand-300 !text-brand-700"
-                @click="openServicesModal"
-              >
-                {{ task.services.length ? 'Изменить' : 'Добавить' }}
-              </AppButton>
-            </dt>
-            <dd v-if="task.services.length" class="mt-0.5 flex flex-wrap gap-1.5">
-              <div
-                v-for="service in task.services"
-                :key="service.id"
-                class="flex flex-wrap items-center gap-1.5"
-              >
-                <AppBadge tone="info">
-                  {{ service.service_name }}
-                  <template v-if="service.quantity > 1"> × {{ service.quantity }}</template>
-                </AppBadge>
-              </div>
-            </dd>
-            <dd v-else class="mt-0.5 text-slate-400">—</dd>
-          </div>
-          <div v-if="isOrdinaryTask" class="sm:col-span-2 lg:col-span-4">
-            <dt class="flex flex-wrap items-center gap-2 text-slate-400">
-              <span>Описание задачи</span>
-              <AppButton
-                v-if="canEditDescription"
-                size="sm"
-                variant="secondary"
-                class="!h-[24px] !px-2 !text-[11px] !leading-none !border-brand-300 !text-brand-700"
-                @click="openDescriptionModal"
-              >
-                Изменить
-              </AppButton>
-            </dt>
-            <dd class="mt-0.5 whitespace-pre-line text-slate-800">
-              {{ task.client_comment || 'Описание не указано.' }}
-            </dd>
-          </div>
-          <div v-if="task.work_done" class="sm:col-span-2 lg:col-span-4">
-            <dt class="text-slate-400">Что сделано</dt>
-            <dd class="mt-0.5 text-slate-800">{{ task.work_done }}</dd>
-          </div>
-        </dl>
-      </section>
-
-      <section
         v-if="requisiteRows.length"
         class="rounded-2xl border border-slate-200 bg-white p-4"
       >
@@ -1309,7 +1289,7 @@ onUnmounted(() => {
             {{ formatDuration(workSeconds) }}
           </p>
           <AppButton
-            v-if="!isManualStatusTask && workAction"
+            v-if="!isOrdinaryTask && workAction"
             class="mt-3"
             size="lg"
             variant="secondary"
@@ -1320,7 +1300,7 @@ onUnmounted(() => {
             {{ workAction.label }}
           </AppButton>
           <div
-            v-if="isManualStatusTask && ordinaryStatusActions.length"
+            v-if="isOrdinaryTask && ordinaryStatusActions.length"
             class="mt-3 flex flex-col gap-2"
           >
             <AppButton
@@ -1379,7 +1359,7 @@ onUnmounted(() => {
         <AttachmentPanel v-if="!isCartridgeTask" owner-type="task" :owner-id="task.id" />
       </div>
 
-      <div class="space-y-4">
+      <div class="space-y-5">
         <section
           v-if="showProcessNotes"
           class="rounded-2xl border border-slate-200 bg-white p-5"
@@ -1405,7 +1385,7 @@ onUnmounted(() => {
         >
           <div class="flex flex-wrap items-center justify-between gap-2">
             <h3 class="text-sm font-semibold text-slate-900">
-              {{ isManualStatusTask ? 'Товары' : 'Комплектующие' }}
+              {{ isOrdinaryTask ? 'Товары' : 'Комплектующие' }}
             </h3>
             <AppButton
               v-if="canEditTaskForm && allowedTaskProducts.length"
@@ -1424,7 +1404,9 @@ onUnmounted(() => {
               class="flex items-center justify-between gap-2 rounded-xl border border-slate-200 px-3 py-2 text-sm"
             >
               <span class="text-slate-700">{{ product.product_name }}</span>
-              <span class="text-xs text-slate-400">× {{ product.quantity }}</span>
+              <span class="text-xs text-slate-400">
+                × {{ product.quantity }} {{ product.unit || 'шт' }}
+              </span>
             </div>
           </div>
           <p v-else class="mt-3 text-sm text-slate-500">Товаров нет.</p>
@@ -1529,9 +1511,11 @@ onUnmounted(() => {
     <AppModal
       v-if="showOrdinaryStatusModal && ordinaryStatusTarget"
       :title="ordinaryStatusTitle"
+      width="480px"
+      mobile-fullscreen
       @close="showOrdinaryStatusModal = false"
     >
-      <div class="space-y-3">
+      <div class="space-y-4">
         <AppTextarea
           v-if="ordinaryStatusTarget === 'postponed'"
           v-model="ordinaryStatusReason"
@@ -1555,41 +1539,131 @@ onUnmounted(() => {
         />
         <div
           v-if="ordinaryStatusTarget === 'done' && task?.services.length"
-          class="space-y-3"
+          class="space-y-5"
         >
           <div
             v-for="service in task.services"
             :key="service.id"
-            class="rounded-xl border border-slate-200 p-3"
+            class="space-y-2.5"
           >
-            <p class="mb-3 text-sm font-semibold text-slate-900">
-              {{ service.service_name }}
+            <p class="text-sm font-medium text-slate-800">
+              {{ service.service_name }} - количество
             </p>
-            <label class="mb-1.5 block text-sm font-medium text-slate-700">
-              Количество
-              <span class="text-red-500">*</span>
-            </label>
-            <a-input-number
-              v-model:value="completionServiceQuantities[service.id]"
-              :min="1"
-              :max="100000"
-              :precision="0"
-              size="large"
-              class="w-full"
-            />
+            <div class="flex flex-wrap items-center gap-2">
+              <div class="flex items-center gap-2">
+                <a-button
+                  shape="circle"
+                  size="large"
+                  aria-label="Уменьшить количество"
+                  :disabled="(completionServiceQuantities[service.id] ?? 1) <= 0"
+                  @click="changeCompletionServiceQuantity(service.id, -1)"
+                >
+                  <template #icon><AppIcon name="minus" class="size-4" /></template>
+                </a-button>
+                <a-input-number
+                  v-model:value="completionServiceQuantities[service.id]"
+                  :controls="false"
+                  :min="0"
+                  :max="100000"
+                  :precision="0"
+                  size="large"
+                  class="quantity-input w-24 !h-12 !text-lg"
+                />
+                <a-button
+                  shape="circle"
+                  size="large"
+                  aria-label="Увеличить количество"
+                  @click="changeCompletionServiceQuantity(service.id, 1)"
+                >
+                  <template #icon><AppIcon name="plus" class="size-4" /></template>
+                </a-button>
+              </div>
+            </div>
           </div>
         </div>
-      </div>
-      <template #footer>
-        <AppButton variant="secondary" @click="showOrdinaryStatusModal = false">Отмена</AppButton>
-        <AppButton
-          :loading="ordinaryStatusSaving"
-          :disabled="!ordinaryStatusCanSubmit || ordinaryStatusSaving"
-          @click="submitOrdinaryStatus"
+        <div
+          v-if="
+            ordinaryStatusTarget === 'done' &&
+            (task?.products.length || allowedTaskProducts.length)
+          "
+          class="pt-4"
         >
-          Сохранить
-        </AppButton>
-      </template>
+          <p class="text-center text-sm font-medium text-slate-800">Товар</p>
+          <div class="mt-2 border-t border-slate-300" />
+          <div v-if="task?.products.length" class="mt-5 space-y-6">
+            <div
+              v-for="product in task.products"
+              :key="product.id"
+              class="space-y-2.5"
+            >
+              <p class="text-sm font-medium text-slate-800">
+                {{ product.product_name }}
+                <span class="text-xs font-normal text-slate-400">
+                  · {{ product.unit || 'шт' }}
+                </span>
+              </p>
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2">
+                  <a-button
+                    shape="circle"
+                    size="large"
+                    aria-label="Уменьшить количество"
+                    :disabled="(completionProductQuantities[product.id] ?? 1) <= 0"
+                    @click="changeCompletionProductQuantity(product.id, -1)"
+                  >
+                    <template #icon><AppIcon name="minus" class="size-4" /></template>
+                  </a-button>
+                  <a-input-number
+                    v-model:value="completionProductQuantities[product.id]"
+                    :controls="false"
+                    :min="0"
+                    :max="100000"
+                    :precision="0"
+                    size="large"
+                    class="quantity-input w-24 !h-12 !text-lg"
+                  />
+                  <a-button
+                    shape="circle"
+                    size="large"
+                    aria-label="Увеличить количество"
+                    @click="changeCompletionProductQuantity(product.id, 1)"
+                  >
+                    <template #icon><AppIcon name="plus" class="size-4" /></template>
+                  </a-button>
+                </div>
+                <button
+                  type="button"
+                  class="text-sm font-medium !text-red-500 hover:!text-red-600"
+                  @click="removeCompletionProduct(product.id)"
+                >
+                  Удалить
+                </button>
+              </div>
+            </div>
+          </div>
+          <div v-if="allowedTaskProducts.length" class="mt-6">
+            <button
+              type="button"
+              class="w-full rounded-xl border border-slate-300 px-4 py-3 text-sm font-medium text-slate-800 transition-colors hover:bg-slate-50"
+              @click="openTaskProductModal"
+            >
+              Добавить +
+            </button>
+          </div>
+        </div>
+        <div class="w-full">
+          <AppButton
+            block
+            size="lg"
+            class="!h-12"
+            :loading="ordinaryStatusSaving"
+            :disabled="!ordinaryStatusCanSubmit || ordinaryStatusSaving"
+            @click="submitOrdinaryStatus"
+          >
+            Сохранить
+          </AppButton>
+        </div>
+      </div>
     </AppModal>
 
     <AppModal
@@ -1648,6 +1722,91 @@ onUnmounted(() => {
     </AppModal>
 
     <AppModal
+      v-if="showDetailsModal && task"
+      title="Сведения"
+      wide
+      @close="showDetailsModal = false"
+    >
+      <dl class="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-2">
+        <div v-if="task.order_id">
+          <dt class="text-xs text-slate-400">Заказ</dt>
+          <dd class="mt-0.5 font-medium text-slate-800">
+            <RouterLink
+              v-if="auth.canAccessSection('orders')"
+              class="text-brand-700 hover:underline"
+              :to="`/orders/${task.order_id}`"
+            >
+              {{ shortId(task.order_id) }}
+            </RouterLink>
+            <span v-else>{{ shortId(task.order_id) }}</span>
+          </dd>
+        </div>
+        <div>
+          <dt class="text-xs text-slate-400">Инженер</dt>
+          <dd class="mt-0.5 text-slate-800">
+            {{ task.engineer ? formatPersonName(task.engineer) : 'Не назначен' }}
+          </dd>
+        </div>
+        <div>
+          <dt class="text-xs text-slate-400">Создана</dt>
+          <dd class="mt-0.5 text-slate-800">{{ formatDateTime(task.created_at) }}</dd>
+        </div>
+        <div>
+          <dt class="text-xs text-slate-400">Оборудование</dt>
+          <dd v-if="task.equipment.length" class="mt-0.5 space-y-0.5 text-slate-800">
+            <div
+              v-for="item in task.equipment"
+              :key="item.id"
+              class="flex flex-wrap items-baseline gap-x-2"
+            >
+              <button
+                type="button"
+                class="cursor-pointer text-left font-medium text-brand-700 underline decoration-brand-300 underline-offset-2 hover:text-brand-900"
+                @click="openEquipmentPage(item)"
+              >
+                {{ item.equipment_name || item.equipment_barcode }}
+              </button>
+              <span
+                v-if="item.equipment_barcode && item.equipment_barcode !== item.equipment_name"
+                class="font-mono text-[11px] text-slate-400"
+              >
+                {{ item.equipment_barcode }}
+              </span>
+            </div>
+          </dd>
+          <dd v-else class="mt-0.5 text-slate-400">—</dd>
+        </div>
+        <div
+          v-if="task.services.length || serviceGroups.length || freeServiceMode"
+          class="sm:col-span-2"
+        >
+          <dt class="text-xs text-slate-400">Услуги</dt>
+          <dd v-if="task.services.length" class="mt-0.5 flex flex-wrap gap-1.5">
+            <AppBadge
+              v-for="service in task.services"
+              :key="service.id"
+              tone="info"
+            >
+              {{ service.service_name }}
+              <template v-if="service.quantity > 1"> × {{ service.quantity }}</template>
+            </AppBadge>
+          </dd>
+          <dd v-else class="mt-0.5 text-slate-400">—</dd>
+        </div>
+        <div class="sm:col-span-2">
+          <dt class="text-xs text-slate-400">Описание задачи</dt>
+          <dd class="mt-0.5 whitespace-pre-line text-slate-800">
+            {{ task.client_comment || 'Описание не указано.' }}
+          </dd>
+        </div>
+        <div v-if="task.work_done" class="sm:col-span-2">
+          <dt class="text-xs text-slate-400">Что сделано</dt>
+          <dd class="mt-0.5 text-slate-800">{{ task.work_done }}</dd>
+        </div>
+      </dl>
+    </AppModal>
+
+    <AppModal
       v-if="showTaskProductModal"
       title="Добавить товар"
       @close="showTaskProductModal = false"
@@ -1683,3 +1842,10 @@ onUnmounted(() => {
     </AppModal>
   </div>
 </template>
+
+<style scoped>
+.quantity-input :deep(input) {
+  text-align: center;
+  font-weight: 600;
+}
+</style>

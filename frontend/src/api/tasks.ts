@@ -119,7 +119,7 @@ export const tasksApi = {
     id: string,
     payload: {
       services?: OrderTaskServiceSelection[]
-      products?: { task_type_product_id: string; product_id: string }[]
+      products?: { task_type_product_id: string; product_id: string; quantity?: number }[]
     },
   ): Promise<OrderTask> {
     return taskRequest(http.patch<OrderTask>(`/tasks/${id}/composition`, payload))
@@ -140,6 +140,28 @@ export const tasksApi = {
     payload: { product_id: string; quantity: number },
   ): Promise<OrderTask> {
     return taskRequest(http.post<OrderTask>(`/tasks/${taskId}/products`, payload))
+  },
+
+  async updateProductQuantity(
+    taskId: string,
+    productItemId: string,
+    payload: { quantity: number },
+  ): Promise<OrderTask> {
+    return taskRequest(
+      http.patch<OrderTask>(`/tasks/${taskId}/products/${productItemId}/quantity`, payload),
+    )
+  },
+
+  async removeProduct(taskId: string, productItemId: string): Promise<OrderTask> {
+    return taskRequest(
+      http.delete<OrderTask>(`/tasks/${taskId}/products/${productItemId}`),
+    )
+  },
+
+  async removeService(taskId: string, serviceId: string): Promise<OrderTask> {
+    return taskRequest(
+      http.delete<OrderTask>(`/tasks/${taskId}/services/${serviceId}`),
+    )
   },
 
   async remove(id: string): Promise<void> {

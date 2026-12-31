@@ -162,6 +162,7 @@ export interface OrderProduct {
   equipment_issued_at?: string | null
   product_name: string
   quantity: number
+  unit: string
   unit_price: number
   total_price: number
   created_by?: string | null
@@ -208,6 +209,7 @@ export interface TaskProductItem {
   product_id: string
   product_name: string
   quantity: number
+  unit: string
   unit_price?: number
   total_price?: number
 }
@@ -315,6 +317,7 @@ export interface Order {
   products?: OrderProduct[]
   returns?: OrderReturn[]
   payments?: OrderPaymentOperation[]
+  extra_charges?: OrderExtraCharge[]
   equipment: OrderEquipment[]
 
   client?: OrderParticipant | null
@@ -702,6 +705,7 @@ export interface OrderTaskServiceSelection {
 export interface OrderTaskProductSelection {
   task_type_product_id: string
   product_id: string
+  quantity?: number
 }
 
 export type PaymentOperationKind = 'payment' | 'refund'
@@ -712,6 +716,16 @@ export interface OrderPaymentOperation {
   kind: PaymentOperationKind
   amount: number
   method: 'cash' | 'card' | 'transfer'
+  comment: string
+  created_by_id?: string | null
+  created_by?: OrderParticipant | null
+  created_at: string
+}
+
+export interface OrderExtraCharge {
+  id: string
+  order_id: string
+  amount: number
   comment: string
   created_by_id?: string | null
   created_by?: OrderParticipant | null
@@ -734,6 +748,7 @@ export interface Product {
   barcode: string
   name: string
   price: number
+  unit: string
   manufacturer: string | null
   external_id: string
   external_barcode: string

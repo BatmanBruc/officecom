@@ -9,12 +9,14 @@ const props = withDefaults(
     priority?: number
     maskClosable?: boolean
     keyboard?: boolean
+    mobileFullscreen?: boolean
   }>(),
   {
     wide: false,
     priority: 0,
     maskClosable: true,
     keyboard: true,
+    mobileFullscreen: false,
   },
 )
 
@@ -29,6 +31,7 @@ const emit = defineEmits<{ close: [] }>()
     :priority="props.priority"
     :mask-closable="props.maskClosable"
     :keyboard="props.keyboard"
+    :mobile-fullscreen="props.mobileFullscreen"
     @close="emit('close')"
   >
     <slot />

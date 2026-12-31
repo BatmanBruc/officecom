@@ -3,6 +3,7 @@ export type BadgeTone = 'neutral' | 'info' | 'success' | 'warning' | 'danger'
 export type IconName =
   | 'orders'
   | 'plus'
+  | 'minus'
   | 'catalog'
   | 'team'
   | 'shield'

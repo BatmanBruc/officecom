@@ -255,6 +255,9 @@ function onProductSaved(): void {
               </div>
               <p class="shrink-0 text-lg font-semibold text-brand-700">
                 {{ formatPrice(item.price) }}
+                <span class="text-xs font-medium text-slate-500">
+                  / {{ item.unit || 'шт' }}
+                </span>
               </p>
             </div>
           </AppCard>

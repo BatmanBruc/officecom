@@ -80,6 +80,7 @@ interface SaleDraft {
   productId?: string
   equipmentId?: number
   quantity: number
+  unit: string
   isToner?: boolean
 }
 
@@ -250,7 +251,7 @@ const cartCurrency = computed(() => cartItems.value[0]?.service.currency ?? 'RUB
 const productOptions = computed(() =>
   products.value.map((product) => ({
     value: product.id,
-    label: `${product.name} · ${formatPrice(product.price)}`,
+    label: `${product.name} · ${formatPrice(product.price)} / ${product.unit || 'шт'}`,
   })),
 )
 const saleEquipmentOptions = computed(() =>
@@ -424,6 +425,7 @@ async function loadDraft(orderId: string): Promise<void> {
           .map((entry) => ({
             task_type_product_id: entry.task_type_product_id as string,
             product_id: entry.product_id,
+            quantity: entry.quantity,
           })),
         ...(task.client_comment ? { comment: task.client_comment } : {}),
         ...(task.due_date ? { due_date: task.due_date } : {}),
@@ -448,6 +450,7 @@ async function loadDraft(orderId: string): Promise<void> {
       ...(product.product_id ? { productId: product.product_id } : {}),
       ...(product.equipment_id ? { equipmentId: product.equipment_id } : {}),
       quantity: product.quantity,
+      unit: product.unit || product.product?.unit || 'шт',
       isToner: product.product?.product_type?.code === 'toner',
     }))
     const taskBarcodes = new Set(
@@ -821,6 +824,7 @@ async function addProductToOrderDraft(code: string): Promise<void> {
       name: product.name,
       price: product.price,
       productId: product.id,
+      unit: product.unit,
       isToner: product.product_type?.code === 'toner',
     })
   } catch (caught) {
@@ -860,6 +864,7 @@ function addSelectedProduct(): void {
     price: product.price,
     productId: product.id,
     quantity: productQuantity.value,
+    unit: product.unit,
     isToner: product.product_type?.code === 'toner',
   })
   showProductModal.value = false
@@ -899,6 +904,7 @@ function addSelectedEquipment(): void {
     name: equipment.name,
     price: equipment.sale_price,
     equipmentId: equipment.id,
+    unit: 'шт',
   })
   showEquipmentModal.value = false
 }
@@ -916,6 +922,7 @@ function addDraftProduct(input: {
   productId?: string
   equipmentId?: number
   quantity?: number
+  unit?: string
   isToner?: boolean
 }): void {
   if (input.equipmentId) {
@@ -939,6 +946,7 @@ function addDraftProduct(input: {
       productId: input.productId,
       equipmentId: input.equipmentId,
       quantity,
+      unit: input.unit || 'шт',
       isToner: input.isToner,
     })
   }
@@ -964,6 +972,7 @@ async function addCompanyEquipmentToDraft(code: string): Promise<void> {
     name: equipment.name,
     price: equipment.sale_price,
     equipmentId: equipment.id,
+    unit: 'шт',
   })
 }
 
@@ -1612,7 +1621,7 @@ async function submit(): Promise<void> {
                   <div class="min-w-0">
                     <p class="truncate text-sm text-slate-900">{{ item.name }}</p>
                     <p class="text-xs text-slate-400">
-                      {{ item.quantity }} шт.
+                      {{ item.quantity }} {{ item.unit || 'шт' }}
                       <template v-if="!item.isToner">
                         · {{ formatPrice(item.price) }}
                       </template>

@@ -71,6 +71,7 @@ interface SketchProductRow {
   key: string
   name: string
   quantity: number
+  unit: string
   unitPrice?: number
   totalPrice?: number
   source: 'order' | 'task'
@@ -178,6 +179,7 @@ const productRows = computed<SketchProductRow[]>(() => {
     key: `order-${product.id}`,
     name: product.product_name,
     quantity: product.quantity,
+    unit: product.unit || product.product?.unit || 'шт',
     unitPrice: product.unit_price,
     totalPrice: product.total_price,
     source: 'order',
@@ -191,6 +193,7 @@ const productRows = computed<SketchProductRow[]>(() => {
         key: `task-${item.id}`,
         name: item.product_name,
         quantity: item.quantity,
+        unit: item.unit || 'шт',
         unitPrice: item.unit_price,
         totalPrice: item.total_price,
         source: 'task',
@@ -461,7 +464,7 @@ const labelClass =
               <div class="min-w-0">
                 <p class="truncate text-sm text-slate-900">{{ product.name }}</p>
                 <p class="text-xs text-slate-400">
-                  {{ product.quantity }} шт.
+                  {{ product.quantity }} {{ product.unit }}
                   <span v-if="product.source === 'task'"> · из задачи</span>
                 </p>
               </div>

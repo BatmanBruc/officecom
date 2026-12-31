@@ -565,6 +565,7 @@ func (s *OrderService) AddProduct(
 			EquipmentID: equipmentID,
 			ProductName: equipmentItem.Name,
 			Quantity:    1,
+			Unit:        "шт",
 			UnitPrice:   equipmentItem.SalePrice,
 			TotalPrice:  equipmentItem.SalePrice,
 			CreatedBy:   &actorID,
@@ -578,6 +579,7 @@ func (s *OrderService) AddProduct(
 			OrderID:     orderID,
 			ProductID:   &product.ID,
 			ProductName: product.Name,
+			Unit:        product.Unit,
 			Quantity:    quantity,
 			UnitPrice:   product.Price,
 			TotalPrice:  product.Price * float64(quantity),
@@ -1142,6 +1144,71 @@ func (s *OrderService) RecordRefund(
 	return s.findOrder(ctx, order.ID)
 }
 
+// AddExtraCharge добавляет дополнительную сумму к итогу заказа.
+func (s *OrderService) AddExtraCharge(
+	ctx context.Context,
+	actorID uuid.UUID,
+	role domain.Role,
+	orderID uuid.UUID,
+	amount float64,
+	comment string,
+) (*domain.Order, error) {
+	if role != domain.RoleManager && role != domain.RoleAdmin {
+		return nil, fmt.Errorf("%w: добавлять сумму может менеджер", ErrForbidden)
+	}
+	amount = roundMoney(amount)
+	if amount <= 0 {
+		return nil, invalid("дополнительная сумма должна быть больше нуля")
+	}
+	comment = strings.TrimSpace(comment)
+	if comment == "" {
+		return nil, invalid("укажите комментарий к дополнительной сумме")
+	}
+	if len(comment) > maxCommentLength {
+		return nil, invalid("комментарий к дополнительной сумме слишком длинный")
+	}
+	order, err := s.findOrder(ctx, orderID)
+	if err != nil {
+		return nil, err
+	}
+	if order.Status == domain.OrderStatusCompleted {
+		return nil, conflict("нельзя добавлять суммы в завершённый заказ")
+	}
+	extra := &domain.OrderExtraCharge{
+		OrderID:     order.ID,
+		Amount:      amount,
+		Comment:     comment,
+		CreatedByID: &actorID,
+	}
+	if err := s.orders.AddExtraCharge(ctx, extra); err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	return s.findOrder(ctx, order.ID)
+}
+
+// RemoveExtraCharge удаляет дополнительную сумму из заказа.
+func (s *OrderService) RemoveExtraCharge(
+	ctx context.Context,
+	actorID uuid.UUID,
+	role domain.Role,
+	orderID, extraID uuid.UUID,
+) (*domain.Order, error) {
+	if role != domain.RoleManager && role != domain.RoleAdmin {
+		return nil, fmt.Errorf("%w: удалять сумму может менеджер", ErrForbidden)
+	}
+	order, err := s.findOrder(ctx, orderID)
+	if err != nil {
+		return nil, err
+	}
+	if order.Status == domain.OrderStatusCompleted {
+		return nil, conflict("нельзя изменять суммы завершённого заказа")
+	}
+	if err := s.orders.DeleteExtraCharge(ctx, orderID, extraID); err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	return s.findOrder(ctx, order.ID)
+}
+
 // IssueEquipment оформляет выбранные позиции заказа как оборудование клиента.
 func (s *OrderService) IssueEquipment(
 	ctx context.Context,
@@ -1440,6 +1507,7 @@ func (s *OrderService) buildOrderProducts(
 				EquipmentID: input.EquipmentID,
 				ProductName: equipment.Name,
 				Quantity:    1,
+				Unit:        "шт",
 				UnitPrice:   equipment.SalePrice,
 				TotalPrice:  equipment.SalePrice,
 				CreatedBy:   &actorID,
@@ -1473,6 +1541,7 @@ func (s *OrderService) buildOrderProducts(
 			OrderID:     orderID,
 			ProductID:   &productID,
 			ProductName: product.Name,
+			Unit:        product.Unit,
 			Quantity:    input.Quantity,
 			UnitPrice:   product.Price,
 			TotalPrice:  product.Price * float64(input.Quantity),

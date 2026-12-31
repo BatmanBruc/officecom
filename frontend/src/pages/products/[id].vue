@@ -134,7 +134,13 @@ async function onProductSaved(saved: Product): Promise<void> {
           <div>
             <dt class="text-sm text-slate-500">Цена</dt>
             <dd class="mt-0.5 text-sm font-semibold text-brand-700">
-              {{ formatPrice(product.price) }}
+              {{ formatPrice(product.price) }} / {{ product.unit || 'шт' }}
+            </dd>
+          </div>
+          <div>
+            <dt class="text-sm text-slate-500">Единица измерения</dt>
+            <dd class="mt-0.5 text-sm font-medium text-slate-900">
+              {{ product.unit || 'шт' }}
             </dd>
           </div>
           <div>

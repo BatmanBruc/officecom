@@ -167,6 +167,17 @@ export const ordersApi = {
     return orderRequest(http.post<Order>(`/orders/${id}/refunds`, payload))
   },
 
+  async addExtraCharge(
+    id: string,
+    payload: { amount: number; comment: string },
+  ): Promise<Order> {
+    return orderRequest(http.post<Order>(`/orders/${id}/extra-charges`, payload))
+  },
+
+  async removeExtraCharge(id: string, extraId: string): Promise<Order> {
+    return orderRequest(http.delete<Order>(`/orders/${id}/extra-charges/${extraId}`))
+  },
+
   async issueEquipment(id: string, productIds: string[]): Promise<Order> {
     return orderRequest(
       http.post<Order>(`/orders/${id}/equipment/issue`, { product_ids: productIds }),

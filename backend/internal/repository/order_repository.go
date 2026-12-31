@@ -240,6 +240,38 @@ func (r *orderRepository) AddPaymentOperation(
 	}))
 }
 
+func (r *orderRepository) AddExtraCharge(
+	ctx context.Context,
+	extra *domain.OrderExtraCharge,
+) error {
+	return wrapError("add order extra charge", r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if extra.ID == uuid.Nil {
+			extra.ID = uuid.New()
+		}
+		if err := tx.Create(extra).Error; err != nil {
+			return err
+		}
+		return recalculateOrderTotal(tx, extra.OrderID)
+	}))
+}
+
+func (r *orderRepository) DeleteExtraCharge(
+	ctx context.Context,
+	orderID, extraID uuid.UUID,
+) error {
+	return wrapError("delete order extra charge", r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		result := tx.Where("order_id = ? AND id = ?", orderID, extraID).
+			Delete(&domain.OrderExtraCharge{})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return ErrNotFound
+		}
+		return recalculateOrderTotal(tx, orderID)
+	}))
+}
+
 func (r *orderRepository) UpdateProduct(
 	ctx context.Context,
 	product *domain.OrderProduct,
@@ -503,6 +535,9 @@ func (r *orderRepository) orderWithDetails(db *gorm.DB) *gorm.DB {
 		}).
 		Preload("Payments", func(query *gorm.DB) *gorm.DB {
 			return query.Preload("CreatedBy").Order("created_at DESC")
+		}).
+		Preload("ExtraCharges", func(query *gorm.DB) *gorm.DB {
+			return query.Preload("CreatedBy").Order("created_at ASC")
 		}).
 		Preload("StatusHistory", func(query *gorm.DB) *gorm.DB {
 			return query.Order("created_at DESC")

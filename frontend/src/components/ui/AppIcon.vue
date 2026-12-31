@@ -12,6 +12,7 @@ const paths: Record<IconName, string[]> = {
     'M9 12h6M9 16h4',
   ],
   plus: ['M12 5v14M5 12h14'],
+  minus: ['M5 12h14'],
   catalog: ['M4 5h16M4 12h16M4 19h10'],
   team: [
     'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2',

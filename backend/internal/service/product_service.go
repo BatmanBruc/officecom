@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 
@@ -35,6 +36,7 @@ type CreateProductInput struct {
 	Barcode         string
 	Name            string
 	Price           float64
+	Unit            string
 	Manufacturer    string
 	ExternalID      string
 	ExternalBarcode string
@@ -50,6 +52,7 @@ type UpdateProductInput struct {
 	Barcode         *string
 	Name            *string
 	Price           *float64
+	Unit            *string
 	Manufacturer    *string
 	ExternalID      *string
 	ExternalBarcode *string
@@ -98,6 +101,13 @@ func (s *ProductService) CreateProduct(
 	}
 	barcode := strings.TrimSpace(input.Barcode)
 	name := strings.TrimSpace(input.Name)
+	unit := strings.TrimSpace(input.Unit)
+	if unit == "" {
+		unit = "шт"
+	}
+	if utf8.RuneCountInString(unit) > 30 {
+		return nil, invalid("единица измерения слишком длинная")
+	}
 	manufacturer := strings.TrimSpace(input.Manufacturer)
 	externalID := strings.TrimSpace(input.ExternalID)
 	externalBarcode := strings.TrimSpace(input.ExternalBarcode)
@@ -126,6 +136,7 @@ func (s *ProductService) CreateProduct(
 		Barcode:         barcode,
 		Name:            name,
 		Price:           input.Price,
+		Unit:            unit,
 		Manufacturer:    manufacturer,
 		ExternalID:      externalID,
 		ExternalBarcode: externalBarcode,
@@ -164,6 +175,16 @@ func (s *ProductService) UpdateProduct(
 	}
 	if input.Price != nil {
 		product.Price = *input.Price
+	}
+	if input.Unit != nil {
+		unit := strings.TrimSpace(*input.Unit)
+		if unit == "" {
+			unit = "шт"
+		}
+		if utf8.RuneCountInString(unit) > 30 {
+			return nil, invalid("единица измерения слишком длинная")
+		}
+		product.Unit = unit
 	}
 	if input.Manufacturer != nil {
 		product.Manufacturer = strings.TrimSpace(*input.Manufacturer)

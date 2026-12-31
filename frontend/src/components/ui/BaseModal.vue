@@ -12,12 +12,14 @@ const props = withDefaults(
     priority?: number
     maskClosable?: boolean
     keyboard?: boolean
+    mobileFullscreen?: boolean
   }>(),
   {
     wide: false,
     priority: 0,
     maskClosable: true,
     keyboard: true,
+    mobileFullscreen: false,
   },
 )
 
@@ -46,18 +48,20 @@ onUnmounted(() => {
 <template>
   <Teleport to="body">
     <div
-      class="fixed inset-0 flex items-start justify-center overflow-y-auto p-4 sm:p-6"
+      class="modal-overlay fixed inset-0 flex items-start justify-center overflow-y-auto p-4 sm:p-6"
+      :class="{ 'modal-overlay--fullscreen': props.mobileFullscreen }"
       :style="{ zIndex }"
     >
       <div class="fixed inset-0 bg-slate-950/50 backdrop-blur-sm" @click="closeOnBackdrop" />
 
       <div
-        class="relative my-4 w-full rounded-2xl bg-white shadow-2xl"
+        class="modal-panel relative my-4 w-full rounded-2xl bg-white shadow-2xl"
+        :class="{ 'modal-panel--fullscreen': props.mobileFullscreen }"
         :style="{ maxWidth: props.width || (wide ? '56rem' : '36rem') }"
         role="dialog"
         aria-modal="true"
       >
-        <div class="flex items-start justify-between gap-4 border-b border-slate-100 px-5 py-4">
+        <div class="modal-header flex items-start justify-between gap-4 border-b border-slate-100 px-5 py-4">
           <div class="min-w-0">
             <h2 class="text-base font-semibold text-slate-900">{{ title }}</h2>
           </div>
@@ -73,14 +77,48 @@ onUnmounted(() => {
           </a-button>
         </div>
 
-        <div class="max-h-[calc(100dvh-12rem)] overflow-y-auto px-5 py-5">
+        <div class="modal-body max-h-[calc(100dvh-12rem)] overflow-y-auto px-5 py-5">
           <slot />
         </div>
 
-        <div v-if="$slots.footer" class="flex justify-end gap-2 border-t border-slate-100 px-5 py-4">
+        <div v-if="$slots.footer" class="modal-footer flex justify-end gap-2 border-t border-slate-100 px-5 py-4">
           <slot name="footer" />
         </div>
       </div>
     </div>
   </Teleport>
 </template>
+
+<style scoped>
+@media (max-width: 639px) {
+  .modal-overlay--fullscreen {
+    align-items: stretch;
+    padding: 0;
+  }
+
+  .modal-panel--fullscreen {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    max-width: none !important;
+    height: 100vh;
+    height: 100dvh;
+    max-height: 100vh;
+    max-height: 100dvh;
+    margin: 0;
+    border-radius: 0;
+  }
+
+  .modal-panel--fullscreen .modal-header,
+  .modal-panel--fullscreen .modal-footer {
+    flex: 0 0 auto;
+  }
+
+  .modal-panel--fullscreen .modal-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    max-height: none;
+    overflow-y: auto;
+  }
+}
+</style>

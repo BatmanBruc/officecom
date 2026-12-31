@@ -26,6 +26,7 @@ type TaskServiceSelection struct {
 type TaskProductSelection struct {
 	TaskTypeProductID uuid.UUID
 	ProductID         uuid.UUID
+	Quantity          int
 }
 
 // CreateTaskInput — создание задачи по типу.
@@ -115,6 +116,31 @@ type AddTaskProductInput struct {
 	TaskID    uuid.UUID
 	ProductID uuid.UUID
 	Quantity  int
+}
+
+// RemoveTaskServiceInput — удаление услуги из задачи.
+type RemoveTaskServiceInput struct {
+	ActorID       uuid.UUID
+	ActorRole     domain.Role
+	TaskID        uuid.UUID
+	TaskServiceID uint64
+}
+
+// UpdateTaskProductQuantityInput — изменение количества товара задачи.
+type UpdateTaskProductQuantityInput struct {
+	ActorID       uuid.UUID
+	ActorRole     domain.Role
+	TaskID        uuid.UUID
+	TaskProductID uint64
+	Quantity      int
+}
+
+// RemoveTaskProductInput — удаление товара из задачи.
+type RemoveTaskProductInput struct {
+	ActorID       uuid.UUID
+	ActorRole     domain.Role
+	TaskID        uuid.UUID
+	TaskProductID uint64
 }
 
 // TaskManagement — бизнес-логика задач.
@@ -1194,8 +1220,8 @@ func (s *TaskManagement) UpdateTaskServiceQuantity(
 	if index < 0 {
 		return nil, invalid("услуга задачи не найдена")
 	}
-	if input.Quantity < 1 || input.Quantity > maxTaskServiceQuantity {
-		return nil, invalid("количество услуги должно быть от 1 до %d", maxTaskServiceQuantity)
+	if input.Quantity < 0 || input.Quantity > maxTaskServiceQuantity {
+		return nil, invalid("количество услуги должно быть от 0 до %d", maxTaskServiceQuantity)
 	}
 	if s.services == nil {
 		return nil, fmt.Errorf("service repository is not configured")
@@ -1326,6 +1352,7 @@ func (s *TaskManagement) AddProduct(
 		item.TaskTypeProductID = &template.ID
 		item.ProductTypeID = product.ProductTypeID
 		item.ProductName = product.Name
+		item.Unit = product.Unit
 		item.UnitPrice = product.Price
 		item.RecalculateTotal()
 	} else {
@@ -1335,6 +1362,7 @@ func (s *TaskManagement) AddProduct(
 			TaskTypeProductID: &template.ID,
 			ProductTypeID:     product.ProductTypeID,
 			ProductName:       product.Name,
+			Unit:              product.Unit,
 			Quantity:          input.Quantity,
 			UnitPrice:         product.Price,
 		}
@@ -1355,6 +1383,168 @@ func (s *TaskManagement) AddProduct(
 		}
 	}
 	return s.tasks.FindByID(ctx, task.ID)
+}
+
+// RemoveService убирает услугу из задачи.
+func (s *TaskManagement) RemoveService(
+	ctx context.Context,
+	input RemoveTaskServiceInput,
+) (*domain.Task, error) {
+	if input.ActorRole != domain.RoleManager && input.ActorRole != domain.RoleAdmin &&
+		input.ActorRole != domain.RoleEngineer {
+		return nil, fmt.Errorf("%w: доступ к задаче запрещён", ErrForbidden)
+	}
+	task, err := s.tasks.FindByID(ctx, input.TaskID)
+	if err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	if err := ensureTaskAccess(task, input.ActorID, input.ActorRole); err != nil {
+		return nil, err
+	}
+	if err := s.checkTaskCompositionMutable(ctx, task); err != nil {
+		return nil, err
+	}
+	var service *domain.TaskServiceItem
+	for index := range task.Services {
+		if task.Services[index].ID == input.TaskServiceID {
+			service = &task.Services[index]
+			break
+		}
+	}
+	if service == nil {
+		return nil, invalid("услуга задачи не найдена")
+	}
+	if err := s.tasks.DeleteServiceItem(ctx, task.ID, service.ID); err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	if task.OrderID != nil {
+		if err := s.recordTaskEvent(
+			ctx,
+			*task.OrderID,
+			input.ActorID,
+			"task_updated",
+			fmt.Sprintf("Из задачи удалена услуга «%s»", service.ServiceName),
+		); err != nil {
+			return nil, err
+		}
+	}
+	return s.tasks.FindByID(ctx, task.ID)
+}
+
+// UpdateProductQuantity меняет количество товара в задаче.
+func (s *TaskManagement) UpdateProductQuantity(
+	ctx context.Context,
+	input UpdateTaskProductQuantityInput,
+) (*domain.Task, error) {
+	if input.ActorRole != domain.RoleManager && input.ActorRole != domain.RoleAdmin &&
+		input.ActorRole != domain.RoleEngineer {
+		return nil, fmt.Errorf("%w: доступ к задаче запрещён", ErrForbidden)
+	}
+	if input.Quantity < 0 || input.Quantity > maxTaskServiceQuantity {
+		return nil, invalid("количество товара должно быть от 0 до %d", maxTaskServiceQuantity)
+	}
+	task, err := s.tasks.FindByID(ctx, input.TaskID)
+	if err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	if err := ensureTaskAccess(task, input.ActorID, input.ActorRole); err != nil {
+		return nil, err
+	}
+	if err := s.checkTaskCompositionMutable(ctx, task); err != nil {
+		return nil, err
+	}
+	var product *domain.TaskProductItem
+	for index := range task.Products {
+		if task.Products[index].ID == input.TaskProductID {
+			product = &task.Products[index]
+			break
+		}
+	}
+	if product == nil {
+		return nil, invalid("товар задачи не найден")
+	}
+	product.Quantity = input.Quantity
+	product.RecalculateTotal()
+	if err := s.tasks.SaveProductItem(ctx, product); err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	if task.OrderID != nil {
+		if err := s.recordTaskEvent(
+			ctx,
+			*task.OrderID,
+			input.ActorID,
+			"task_updated",
+			fmt.Sprintf("Изменено количество товара «%s»", product.ProductName),
+		); err != nil {
+			return nil, err
+		}
+	}
+	return s.tasks.FindByID(ctx, task.ID)
+}
+
+// RemoveProduct убирает товар из задачи.
+func (s *TaskManagement) RemoveProduct(
+	ctx context.Context,
+	input RemoveTaskProductInput,
+) (*domain.Task, error) {
+	if input.ActorRole != domain.RoleManager && input.ActorRole != domain.RoleAdmin &&
+		input.ActorRole != domain.RoleEngineer {
+		return nil, fmt.Errorf("%w: доступ к задаче запрещён", ErrForbidden)
+	}
+	task, err := s.tasks.FindByID(ctx, input.TaskID)
+	if err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	if err := ensureTaskAccess(task, input.ActorID, input.ActorRole); err != nil {
+		return nil, err
+	}
+	if err := s.checkTaskCompositionMutable(ctx, task); err != nil {
+		return nil, err
+	}
+	var product *domain.TaskProductItem
+	for index := range task.Products {
+		if task.Products[index].ID == input.TaskProductID {
+			product = &task.Products[index]
+			break
+		}
+	}
+	if product == nil {
+		return nil, invalid("товар задачи не найден")
+	}
+	if err := s.tasks.DeleteProductItem(ctx, task.ID, product.ID); err != nil {
+		return nil, mapRepositoryError(err)
+	}
+	if task.OrderID != nil {
+		if err := s.recordTaskEvent(
+			ctx,
+			*task.OrderID,
+			input.ActorID,
+			"task_updated",
+			fmt.Sprintf("Из задачи удалён товар «%s»", product.ProductName),
+		); err != nil {
+			return nil, err
+		}
+	}
+	return s.tasks.FindByID(ctx, task.ID)
+}
+
+func (s *TaskManagement) checkTaskCompositionMutable(
+	ctx context.Context,
+	task *domain.Task,
+) error {
+	if task.OrderID != nil {
+		order, err := s.orders.FindByID(ctx, *task.OrderID)
+		if err != nil {
+			return mapRepositoryError(err)
+		}
+		if order.Status == domain.OrderStatusCompleted && !hasOpenTaskReturn(task) {
+			return conflict("нельзя изменять задачу завершённого заказа")
+		}
+	}
+	if task.Status == domain.TaskStatusDone || task.Status == domain.TaskStatusReturned {
+		return conflict("нельзя изменять выполненную или возвращённую задачу")
+	}
+	return nil
 }
 
 func (s *TaskManagement) recordCompositionHistory(
@@ -1916,8 +2106,15 @@ func (s *TaskManagement) buildProducts(
 			ProductID:         &product.ID,
 			ProductTypeID:     product.ProductTypeID,
 			ProductName:       product.Name,
+			Unit:              product.Unit,
 			Quantity:          template.Quantity,
 			UnitPrice:         product.Price,
+		}
+		if selection.Quantity > 0 {
+			item.Quantity = selection.Quantity
+		}
+		if item.Quantity < 1 || item.Quantity > maxTaskServiceQuantity {
+			return nil, invalid("количество товара должно быть от 1 до %d", maxTaskServiceQuantity)
 		}
 		item.RecalculateTotal()
 		items = append(items, item)

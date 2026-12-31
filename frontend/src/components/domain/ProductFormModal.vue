@@ -31,6 +31,7 @@ const form = reactive({
   barcode: props.product?.barcode ?? '',
   name: props.product?.name ?? '',
   price: props.product?.price ?? 0,
+  unit: props.product?.unit ?? 'шт',
   manufacturer: props.product?.manufacturer ?? '',
   externalId: props.product?.external_id ?? '',
   externalBarcode: props.product?.external_barcode ?? '',
@@ -144,6 +145,7 @@ async function save(): Promise<void> {
       barcode: form.barcode.trim(),
       name: form.name.trim(),
       price,
+      unit: form.unit.trim() || 'шт',
       manufacturer: form.manufacturer.trim(),
       external_id: form.externalId.trim(),
       external_barcode: form.externalBarcode.trim(),
@@ -200,6 +202,7 @@ async function save(): Promise<void> {
         option-filter-prop="label"
         required
       />
+      <AppInput v-model="form.unit" label="Единица измерения" required />
       <div v-if="selectedType && fields.length" class="grid gap-4 sm:grid-cols-2">
         <div v-for="field in fields" :key="field.id">
           <label class="mb-1.5 block text-sm font-medium text-slate-700">{{ field.label }}</label>
