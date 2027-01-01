@@ -23,12 +23,6 @@ func newFakeOrderRepo() *fakeOrderRepo {
 }
 
 func (r *fakeOrderRepo) Create(_ context.Context, order *domain.Order) error {
-	for index := range order.Items {
-		if order.Items[index].ID == uuid.Nil {
-			order.Items[index].ID = uuid.New()
-		}
-		order.Items[index].OrderID = order.ID
-	}
 	for index := range order.Equipment {
 		if order.Equipment[index].ID == uuid.Nil {
 			order.Equipment[index].ID = uuid.New()
@@ -41,37 +35,6 @@ func (r *fakeOrderRepo) Create(_ context.Context, order *domain.Order) error {
 }
 
 func (r *fakeOrderRepo) Update(_ context.Context, order *domain.Order) error {
-	r.orders[order.ID] = cloneOrder(order)
-	return nil
-}
-
-func (r *fakeOrderRepo) UpdateItem(_ context.Context, item *domain.OrderItem) error {
-	order, exists := r.orders[item.OrderID]
-	if !exists {
-		return repository.ErrNotFound
-	}
-	for index := range order.Items {
-		if order.Items[index].ID == item.ID {
-			order.Items[index] = *item
-			r.orders[order.ID] = order
-			return nil
-		}
-	}
-	return repository.ErrNotFound
-}
-
-func (r *fakeOrderRepo) UpdateItemPrice(_ context.Context, item *domain.OrderItem) error {
-	return r.UpdateItem(context.Background(), item)
-}
-
-func (r *fakeOrderRepo) UpdateWithItems(_ context.Context, order *domain.Order) error {
-	for index := range order.Items {
-		if order.Items[index].ID == uuid.Nil {
-			order.Items[index].ID = uuid.New()
-		}
-		order.Items[index].OrderID = order.ID
-	}
-	order.TotalPrice = orderTotal(order)
 	r.orders[order.ID] = cloneOrder(order)
 	return nil
 }
@@ -238,9 +201,6 @@ func (r *fakeOrderRepo) RecalculateTotal(_ context.Context, orderID uuid.UUID) e
 
 func orderTotal(order *domain.Order) float64 {
 	var total float64
-	for _, item := range order.Items {
-		total += item.TotalPrice
-	}
 	for _, product := range order.Products {
 		total += product.TotalPrice
 	}
@@ -309,7 +269,6 @@ func (r *fakeOrderRepo) AddStatusHistory(_ context.Context, history *domain.Orde
 
 func cloneOrder(order *domain.Order) *domain.Order {
 	clone := *order
-	clone.Items = append([]domain.OrderItem(nil), order.Items...)
 	clone.Equipment = append([]domain.OrderEquipment(nil), order.Equipment...)
 	clone.Products = append([]domain.OrderProduct(nil), order.Products...)
 	clone.Tasks = append([]domain.Task(nil), order.Tasks...)
@@ -526,6 +485,7 @@ type testEnv struct {
 	users        *fakeUserRepo
 	services     *fakeServiceRepo
 	competencies *fakeCompetencyRepo
+	returns      *fakeReturnRepo
 
 	client   domain.User
 	manager  domain.User
@@ -544,6 +504,7 @@ func newTestEnv(t *testing.T) *testEnv {
 		users:        newFakeUserRepo(),
 		services:     newFakeServiceRepo(),
 		competencies: newFakeCompetencyRepo(),
+		returns:      newFakeReturnRepo(),
 		client: domain.User{
 			ID:       uuid.New(),
 			Role:     domain.RoleClient,
@@ -623,25 +584,17 @@ func newTestEnv(t *testing.T) *testEnv {
 		t.Fatalf("seed competencies: %v", err)
 	}
 
-	env.svc = service.NewOrderService(env.orders, env.users, env.services, env.competencies)
+	env.svc = service.NewOrderService(env.orders, env.users, env.competencies).
+		WithReturns(env.returns)
 	return env
 }
 
-func (e *testEnv) clientInput() service.CreateOrderInput {
+func (e *testEnv) managerDraftInput() service.CreateOrderInput {
 	return service.CreateOrderInput{
-		ActorID:   e.client.ID,
-		ActorRole: domain.RoleClient,
-		Items: []service.CreateOrderItemInput{
-			{
-				ServiceID: e.serviceA.ID,
-				Options:   map[string]string{"model": "premium"},
-				Quantity:  2,
-			},
-			{
-				ServiceID: e.serviceB.ID,
-				Quantity:  1,
-			},
-		},
+		ActorID:         e.manager.ID,
+		ActorRole:       domain.RoleManager,
+		Draft:           true,
+		ClientID:        &e.client.ID,
 		ContactName:     "Иван",
 		ContactPhone:    "+7 999 000-00-00",
 		FulfillmentType: domain.FulfillmentPickup,
@@ -649,52 +602,57 @@ func (e *testEnv) clientInput() service.CreateOrderInput {
 	}
 }
 
-func (e *testEnv) createClientOrder(t *testing.T) *domain.Order {
+func (e *testEnv) createOrder(t *testing.T) *domain.Order {
 	t.Helper()
-	order, err := e.svc.Create(context.Background(), e.clientInput())
-	if err != nil {
-		t.Fatalf("create order: %v", err)
+	order := &domain.Order{
+		ID:              uuid.New(),
+		ClientID:        &e.client.ID,
+		FulfillmentType: domain.FulfillmentPickup,
+		ContactName:     "Клиент Иван Петрович",
+		ContactPhone:    "+7 999 111-11-11",
+		Status:          domain.OrderStatusFormed,
+		PaymentMethod:   domain.PaymentMethodCash,
+		PaymentStatus:   domain.PaymentStatusUnpaid,
+		Currency:        "RUB",
+		PublicToken:     uuid.NewString(),
+		StatusHistory: []domain.OrderStatusHistory{{
+			Status:  domain.OrderStatusFormed,
+			Comment: "Заказ создан и оформлен",
+		}},
 	}
-	return order
+	if err := e.orders.Create(context.Background(), order); err != nil {
+		t.Fatalf("seed order: %v", err)
+	}
+	created, err := e.orders.FindByID(context.Background(), order.ID)
+	if err != nil {
+		t.Fatalf("read seeded order: %v", err)
+	}
+	return created
 }
 
 func (e *testEnv) prepareReadyOrder(t *testing.T) *domain.Order {
 	t.Helper()
-	order := e.createClientOrder(t)
-	if _, err := e.svc.Assign(
+	order := e.createOrder(t)
+	if _, err := e.svc.AddExtraCharge(
 		context.Background(),
 		e.manager.ID,
 		domain.RoleManager,
 		order.ID,
-		e.engineer.ID,
+		100000,
+		"Тестовая сумма",
 	); err != nil {
-		t.Fatalf("assign: %v", err)
+		t.Fatalf("add extra charge: %v", err)
 	}
-	if _, err := e.svc.SetStatus(
+	ready, err := e.svc.SetStatus(
 		context.Background(),
 		e.manager.ID,
 		domain.RoleManager,
 		order.ID,
-		domain.OrderStatusFormed,
+		domain.OrderStatusReady,
 		"",
-	); err != nil {
-		t.Fatalf("form order: %v", err)
-	}
-	for _, item := range order.Items {
-		if _, err := e.svc.CompleteItem(
-			context.Background(),
-			e.manager.ID,
-			domain.RoleManager,
-			order.ID,
-			item.ID,
-			"Работа выполнена",
-		); err != nil {
-			t.Fatalf("complete item: %v", err)
-		}
-	}
-	ready, err := e.svc.Get(context.Background(), e.manager.ID, domain.RoleManager, order.ID)
+	)
 	if err != nil {
-		t.Fatalf("get ready order: %v", err)
+		t.Fatalf("ready order: %v", err)
 	}
 	if ready.Status != domain.OrderStatusReady {
 		t.Fatalf("status = %q, want ready", ready.Status)
@@ -702,51 +660,11 @@ func (e *testEnv) prepareReadyOrder(t *testing.T) *domain.Order {
 	return ready
 }
 
-func TestCreateOrderCart(t *testing.T) {
-	env := newTestEnv(t)
-	order := env.createClientOrder(t)
 
-	if len(order.Items) != 2 {
-		t.Fatalf("items = %d, want 2", len(order.Items))
-	}
-	if order.Items[0].UnitPrice != 115000 {
-		t.Fatalf("first unit price = %v, want 115000", order.Items[0].UnitPrice)
-	}
-	if order.Items[0].TotalPrice != 230000 {
-		t.Fatalf("first total = %v, want 230000", order.Items[0].TotalPrice)
-	}
-	if order.TotalPrice != 430000 {
-		t.Fatalf("order total = %v, want 430000", order.TotalPrice)
-	}
-	if order.Status != domain.OrderStatusFormed {
-		t.Fatalf("status = %q, want formed", order.Status)
-	}
-	if order.PublicToken == "" {
-		t.Fatal("public token must be generated")
-	}
-	if len(order.StatusHistory) != 1 {
-		t.Fatalf("history entries = %d, want 1", len(order.StatusHistory))
-	}
-	if order.Items[0].Options[0].ValueLabel != "Премиум" {
-		t.Fatalf("option snapshot = %+v", order.Items[0].Options)
-	}
-}
-
-func TestCreateOrderRequiresRequiredOption(t *testing.T) {
-	env := newTestEnv(t)
-	input := env.clientInput()
-	input.Items = input.Items[:1]
-	input.Items[0].Options = nil
-
-	_, err := env.svc.Create(context.Background(), input)
-	if !errors.Is(err, service.ErrValidation) {
-		t.Fatalf("error = %v, want ErrValidation", err)
-	}
-}
 
 func TestCreateOrderFillsContactFromClientProfile(t *testing.T) {
 	env := newTestEnv(t)
-	input := env.clientInput()
+	input := env.managerDraftInput()
 	input.ContactName = ""
 	input.ContactPhone = ""
 
@@ -764,7 +682,7 @@ func TestCreateOrderFillsContactFromClientProfile(t *testing.T) {
 
 func TestCreateOrderKeepsExplicitContact(t *testing.T) {
 	env := newTestEnv(t)
-	input := env.clientInput()
+	input := env.managerDraftInput()
 
 	order, err := env.svc.Create(context.Background(), input)
 	if err != nil {
@@ -775,50 +693,48 @@ func TestCreateOrderKeepsExplicitContact(t *testing.T) {
 	}
 }
 
-func TestCreateOrderManagerDraftWithoutClient(t *testing.T) {
+
+
+func TestCreateManagerDraft(t *testing.T) {
 	env := newTestEnv(t)
-	input := env.clientInput()
-	input.ActorID = env.manager.ID
-	input.ActorRole = domain.RoleManager
+	input := env.managerDraftInput()
 
 	order, err := env.svc.Create(context.Background(), input)
 	if err != nil {
-		t.Fatalf("create draft order: %v", err)
+		t.Fatalf("create draft: %v", err)
 	}
-	if order.ClientID != nil {
-		t.Fatalf("client = %v, want nil", order.ClientID)
+	if order.Status != domain.OrderStatusNew {
+		t.Fatalf("status = %q, want new", order.Status)
+	}
+	if order.ClientID == nil || *order.ClientID != env.client.ID {
+		t.Fatalf("client = %v, want %s", order.ClientID, env.client.ID)
 	}
 }
 
-func TestOrderCreatedAsFormed(t *testing.T) {
+func TestCreateOrderRequiresTaskOrProduct(t *testing.T) {
 	env := newTestEnv(t)
-	order := env.createClientOrder(t)
+	input := env.managerDraftInput()
+	input.Draft = false
 
-	if order.Status != domain.OrderStatusFormed {
-		t.Fatalf("status = %q, want formed", order.Status)
+	if _, err := env.svc.Create(context.Background(), input); !errors.Is(err, service.ErrValidation) {
+		t.Fatalf("error = %v, want ErrValidation", err)
 	}
-	if len(order.StatusHistory) != 1 {
-		t.Fatalf("history entries = %d, want 1", len(order.StatusHistory))
-	}
-	if order.StatusHistory[0].Status != domain.OrderStatusFormed {
-		t.Fatalf("history status = %q, want formed", order.StatusHistory[0].Status)
-	}
+}
 
-	if _, err := env.svc.SetStatus(
-		context.Background(),
-		env.engineer.ID,
-		domain.RoleEngineer,
-		order.ID,
-		domain.OrderStatusReady,
-		"",
-	); !errors.Is(err, service.ErrForbidden) {
-		t.Fatalf("engineer status change error = %v, want ErrForbidden", err)
+func TestClientCannotCreateOrder(t *testing.T) {
+	env := newTestEnv(t)
+	input := env.managerDraftInput()
+	input.ActorID = env.client.ID
+	input.ActorRole = domain.RoleClient
+
+	if _, err := env.svc.Create(context.Background(), input); !errors.Is(err, service.ErrForbidden) {
+		t.Fatalf("error = %v, want ErrForbidden", err)
 	}
 }
 
 func TestAssignAndCompleteOrder(t *testing.T) {
 	env := newTestEnv(t)
-	order := env.createClientOrder(t)
+	order := env.createOrder(t)
 
 	assigned, err := env.svc.Assign(
 		context.Background(),
@@ -849,25 +765,19 @@ func TestAssignAndCompleteOrder(t *testing.T) {
 		t.Fatalf("status = %q, want formed", formed.Status)
 	}
 
-	for _, item := range formed.Items {
-		if _, err := env.svc.CompleteItem(
-			context.Background(),
-			env.manager.ID,
-			domain.RoleManager,
-			order.ID,
-			item.ID,
-			"Работа выполнена",
-		); err != nil {
-			t.Fatalf("complete item: %v", err)
-		}
-	}
-
-	ready, err := env.svc.Get(context.Background(), env.manager.ID, domain.RoleManager, order.ID)
+	ready, err := env.svc.SetStatus(
+		context.Background(),
+		env.manager.ID,
+		domain.RoleManager,
+		order.ID,
+		domain.OrderStatusReady,
+		"",
+	)
 	if err != nil {
-		t.Fatalf("get order: %v", err)
+		t.Fatalf("complete order: %v", err)
 	}
 	if ready.Status != domain.OrderStatusReady {
-		t.Fatalf("status = %q, want ready after all items", ready.Status)
+		t.Fatalf("status = %q, want ready", ready.Status)
 	}
 
 	completed, err := env.svc.ConfirmPayment(
@@ -884,83 +794,10 @@ func TestAssignAndCompleteOrder(t *testing.T) {
 	}
 }
 
-func TestCompleteOrderItemRequiresWorkDone(t *testing.T) {
-	env := newTestEnv(t)
-	order := env.createClientOrder(t)
-
-	if _, err := env.svc.Assign(
-		context.Background(),
-		env.manager.ID,
-		domain.RoleManager,
-		order.ID,
-		env.engineer.ID,
-	); err != nil {
-		t.Fatalf("assign: %v", err)
-	}
-	if _, err := env.svc.SetStatus(
-		context.Background(),
-		env.manager.ID,
-		domain.RoleManager,
-		order.ID,
-		domain.OrderStatusFormed,
-		"",
-	); err != nil {
-		t.Fatalf("form order: %v", err)
-	}
-
-	item := order.Items[0]
-	completed, err := env.svc.CompleteItem(
-		context.Background(),
-		env.manager.ID,
-		domain.RoleManager,
-		order.ID,
-		item.ID,
-		"Заменил картридж и проверил печать",
-	)
-	if err != nil {
-		t.Fatalf("complete item: %v", err)
-	}
-	if completed.Items[0].CompletedAt == nil || completed.Items[0].WorkDone == "" {
-		t.Fatalf("item was not marked completed: %+v", completed.Items[0])
-	}
-
-	if _, err := env.svc.CompleteItem(
-		context.Background(),
-		env.manager.ID,
-		domain.RoleManager,
-		order.ID,
-		order.Items[1].ID,
-		"   ",
-	); !errors.Is(err, service.ErrValidation) {
-		t.Fatalf("empty work error = %v, want ErrValidation", err)
-	}
-
-	if _, err := env.svc.CompleteItem(
-		context.Background(),
-		env.manager.ID,
-		domain.RoleManager,
-		order.ID,
-		item.ID,
-		"Повторно",
-	); !errors.Is(err, service.ErrConflict) {
-		t.Fatalf("repeat complete error = %v, want ErrConflict", err)
-	}
-
-	if _, err := env.svc.CompleteItem(
-		context.Background(),
-		env.client.ID,
-		domain.RoleClient,
-		order.ID,
-		order.Items[1].ID,
-		"Клиент сделал",
-	); !errors.Is(err, service.ErrForbidden) {
-		t.Fatalf("client complete error = %v, want ErrForbidden", err)
-	}
-}
 
 func TestConfirmPaymentRequiresReadyOrder(t *testing.T) {
 	env := newTestEnv(t)
-	order := env.createClientOrder(t)
+	order := env.createOrder(t)
 	if _, err := env.svc.ConfirmPayment(
 		context.Background(),
 		env.manager.ID,
@@ -1005,9 +842,127 @@ func TestConfirmPaymentIsIdempotent(t *testing.T) {
 	}
 }
 
+func TestConfirmPaymentCompletesSettledPartialRefund(t *testing.T) {
+	env := newTestEnv(t)
+	order := env.createOrder(t)
+	stored := env.orders.orders[order.ID]
+	stored.Status = domain.OrderStatusReady
+	stored.TotalPrice = 1000
+	stored.PaidAmount = 1500
+	stored.RefundedAmount = 500
+	stored.PaymentStatus = domain.PaymentStatusPartialRefunded
+
+	completed, err := env.svc.ConfirmPayment(
+		context.Background(),
+		env.manager.ID,
+		domain.RoleManager,
+		order.ID,
+	)
+	if err != nil {
+		t.Fatalf("confirm payment: %v", err)
+	}
+	if completed.Status != domain.OrderStatusCompleted {
+		t.Fatalf("status = %q, want completed", completed.Status)
+	}
+	if completed.PaymentStatus != domain.PaymentStatusPartialRefunded {
+		t.Fatalf("payment status = %q, want partial_refunded", completed.PaymentStatus)
+	}
+	if completed.PaidAt == nil {
+		t.Fatal("paid_at must be set")
+	}
+}
+
+func TestConfirmPaymentRejectsPartialRefundWithDebt(t *testing.T) {
+	env := newTestEnv(t)
+	order := env.createOrder(t)
+	stored := env.orders.orders[order.ID]
+	stored.Status = domain.OrderStatusReady
+	stored.TotalPrice = 1000
+	stored.PaidAmount = 1000
+	stored.RefundedAmount = 100
+	stored.PaymentStatus = domain.PaymentStatusPartialRefunded
+
+	if _, err := env.svc.ConfirmPayment(
+		context.Background(),
+		env.manager.ID,
+		domain.RoleManager,
+		order.ID,
+	); !errors.Is(err, service.ErrConflict) {
+		t.Fatalf("error = %v, want ErrConflict", err)
+	}
+}
+
+func TestConfirmPaymentRejectsFullyRefundedOrder(t *testing.T) {
+	env := newTestEnv(t)
+	order := env.createOrder(t)
+	stored := env.orders.orders[order.ID]
+	stored.Status = domain.OrderStatusReady
+	stored.TotalPrice = 1000
+	stored.PaidAmount = 1000
+	stored.RefundedAmount = 1000
+	stored.PaymentStatus = domain.PaymentStatusRefunded
+
+	if _, err := env.svc.ConfirmPayment(
+		context.Background(),
+		env.manager.ID,
+		domain.RoleManager,
+		order.ID,
+	); !errors.Is(err, service.ErrConflict) {
+		t.Fatalf("error = %v, want ErrConflict", err)
+	}
+}
+
+func TestCreateProductReturnRejectsToner(t *testing.T) {
+	env := newTestEnv(t)
+	order := env.createOrder(t)
+	typeID := uint64(77)
+	productID := uuid.New()
+	orderProductID := uuid.New()
+	stored := env.orders.orders[order.ID]
+	stored.Status = domain.OrderStatusCompleted
+	stored.PaymentStatus = domain.PaymentStatusPaid
+	stored.PaidAmount = 1000
+	stored.TotalPrice = 1000
+	stored.Products = []domain.OrderProduct{{
+		ID:            orderProductID,
+		OrderID:       order.ID,
+		ProductID:     &productID,
+		Product: &domain.Product{
+			ID:            productID,
+			Name:          "Тонер",
+			ProductTypeID: &typeID,
+			ProductType:   &domain.EquipmentType{ID: typeID, Code: "toner"},
+		},
+		ProductName: "Тонер",
+		Quantity:    1,
+		Unit:        "шт",
+		UnitPrice:   500,
+		TotalPrice:  500,
+	}}
+
+	_, err := env.svc.CreateProductReturn(
+		context.Background(),
+		env.manager.ID,
+		domain.RoleManager,
+		order.ID,
+		service.CreateProductReturnInput{
+			OrderProductID: orderProductID,
+			Reason:         "Тестовый возврат тонера",
+			Final:          true,
+			Amount:         500,
+		},
+	)
+	if !errors.Is(err, service.ErrConflict) {
+		t.Fatalf("error = %v, want ErrConflict", err)
+	}
+	if len(env.returns.items) != 0 {
+		t.Fatalf("return was created: %+v", env.returns.items)
+	}
+}
+
 func TestGetOrderAccess(t *testing.T) {
 	env := newTestEnv(t)
-	order := env.createClientOrder(t)
+	order := env.createOrder(t)
 
 	if _, err := env.svc.Get(context.Background(), env.client.ID, domain.RoleClient, order.ID); err != nil {
 		t.Fatalf("owner must see order: %v", err)
@@ -1038,7 +993,7 @@ func TestGetOrderAccess(t *testing.T) {
 
 func TestManagerClaimsOrder(t *testing.T) {
 	env := newTestEnv(t)
-	order := env.createClientOrder(t)
+	order := env.createOrder(t)
 
 	claimed, err := env.svc.ClaimForProcessing(
 		context.Background(),
@@ -1095,7 +1050,7 @@ func TestManagerClaimsOrder(t *testing.T) {
 
 func TestClientCannotClaimOrder(t *testing.T) {
 	env := newTestEnv(t)
-	order := env.createClientOrder(t)
+	order := env.createOrder(t)
 
 	if _, err := env.svc.ClaimForProcessing(
 		context.Background(),
@@ -1109,7 +1064,7 @@ func TestClientCannotClaimOrder(t *testing.T) {
 
 func TestManagerCanUpdateOrderEngineerCannot(t *testing.T) {
 	env := newTestEnv(t)
-	order := env.createClientOrder(t)
+	order := env.createOrder(t)
 
 	contactName := "Новый контакт"
 	comment := "Уточнили детали"
@@ -1149,6 +1104,30 @@ func TestManagerCanUpdateOrderEngineerCannot(t *testing.T) {
 	}
 }
 
+func TestOrderClientCannotBeChanged(t *testing.T) {
+	env := newTestEnv(t)
+	order := env.createOrder(t)
+	otherClient := domain.User{
+		ID:       uuid.New(),
+		Role:     domain.RoleClient,
+		LastName: "Другой клиент", FirstName: "Другой клиент",
+		Email:    "other-client@example.com",
+		IsActive: true,
+	}
+	if err := env.users.Create(context.Background(), &otherClient); err != nil {
+		t.Fatalf("seed other client: %v", err)
+	}
+
+	if _, err := env.svc.Update(context.Background(), service.UpdateOrderInput{
+		ActorID:   env.manager.ID,
+		ActorRole: domain.RoleManager,
+		OrderID:   order.ID,
+		ClientID:  &otherClient.ID,
+	}); !errors.Is(err, service.ErrConflict) {
+		t.Fatalf("error = %v, want ErrConflict", err)
+	}
+}
+
 func TestCannotUpdateCompletedOrder(t *testing.T) {
 	env := newTestEnv(t)
 	order := env.prepareReadyOrder(t)
@@ -1174,7 +1153,7 @@ func TestCannotUpdateCompletedOrder(t *testing.T) {
 
 func TestDeleteOrder(t *testing.T) {
 	env := newTestEnv(t)
-	order := env.createClientOrder(t)
+	order := env.createOrder(t)
 
 	// Менеджер удалять не может — только администратор.
 	if err := env.svc.Delete(
@@ -1211,7 +1190,7 @@ func TestDeleteOrder(t *testing.T) {
 
 func TestGetPublicOrder(t *testing.T) {
 	env := newTestEnv(t)
-	order := env.createClientOrder(t)
+	order := env.createOrder(t)
 
 	public, err := env.svc.GetPublic(context.Background(), order.PublicToken)
 	if err != nil {
@@ -1219,9 +1198,6 @@ func TestGetPublicOrder(t *testing.T) {
 	}
 	if public.ID != order.ID {
 		t.Fatalf("id = %s, want %s", public.ID, order.ID)
-	}
-	if len(public.Items) != 2 {
-		t.Fatalf("items = %d, want 2", len(public.Items))
 	}
 	if len(public.StatusHistory) != 1 {
 		t.Fatalf("history = %d, want 1", len(public.StatusHistory))
@@ -1235,68 +1211,10 @@ func TestGetPublicOrder(t *testing.T) {
 	}
 }
 
-func TestManagerCanReplaceOrderItems(t *testing.T) {
-	env := newTestEnv(t)
-	order := env.createClientOrder(t)
-
-	newItems := []service.CreateOrderItemInput{{
-		ServiceID: env.serviceB.ID,
-		Quantity:  3,
-	}}
-	updated, err := env.svc.Update(context.Background(), service.UpdateOrderInput{
-		ActorID:   env.manager.ID,
-		ActorRole: domain.RoleManager,
-		OrderID:   order.ID,
-		Items:     &newItems,
-	})
-	if err != nil {
-		t.Fatalf("replace items: %v", err)
-	}
-	if len(updated.Items) != 1 {
-		t.Fatalf("items = %d, want 1", len(updated.Items))
-	}
-	if updated.Items[0].ServiceID != env.serviceB.ID || updated.Items[0].Quantity != 3 {
-		t.Fatalf("item = %+v", updated.Items[0])
-	}
-	if updated.TotalPrice != 600000 {
-		t.Fatalf("total = %v, want 600000", updated.TotalPrice)
-	}
-	if updated.Status != domain.OrderStatusFormed {
-		t.Fatalf("status = %q, want formed", updated.Status)
-	}
-
-	empty := []service.CreateOrderItemInput{}
-	if _, err := env.svc.Update(context.Background(), service.UpdateOrderInput{
-		ActorID:   env.manager.ID,
-		ActorRole: domain.RoleManager,
-		OrderID:   order.ID,
-		Items:     &empty,
-	}); !errors.Is(err, service.ErrValidation) {
-		t.Fatalf("empty items error = %v, want ErrValidation", err)
-	}
-
-	if _, err := env.svc.Update(context.Background(), service.UpdateOrderInput{
-		ActorID:   env.client.ID,
-		ActorRole: domain.RoleClient,
-		OrderID:   order.ID,
-		Items:     &newItems,
-	}); !errors.Is(err, service.ErrForbidden) {
-		t.Fatalf("client items error = %v, want ErrForbidden", err)
-	}
-
-	if _, err := env.svc.Update(context.Background(), service.UpdateOrderInput{
-		ActorID:   env.engineer.ID,
-		ActorRole: domain.RoleEngineer,
-		OrderID:   order.ID,
-		Items:     &newItems,
-	}); !errors.Is(err, service.ErrForbidden) {
-		t.Fatalf("engineer items error = %v, want ErrForbidden", err)
-	}
-}
 
 func TestDueDateValidation(t *testing.T) {
 	env := newTestEnv(t)
-	input := env.clientInput()
+	input := env.managerDraftInput()
 	past := time.Now().UTC().Add(-time.Hour)
 	input.DueDate = &past
 

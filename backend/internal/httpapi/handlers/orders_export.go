@@ -83,10 +83,6 @@ func (h *OrderManagementHandler) ExportOrders(c *gin.Context) {
 	if !ok {
 		return
 	}
-	serviceID, ok := optionalUUIDQuery(c, "service_id")
-	if !ok {
-		return
-	}
 	var isAsap *bool
 	if raw := strings.TrimSpace(c.Query("is_asap")); raw != "" {
 		parsed, err := strconv.ParseBool(raw)
@@ -115,7 +111,6 @@ func (h *OrderManagementHandler) ExportOrders(c *gin.Context) {
 		Status:     status,
 		ClientID:   clientID,
 		EngineerID: engineerID,
-		ServiceID:  serviceID,
 		IsAsap:     isAsap,
 		Search:     c.Query("search"),
 		DateFrom:   dateFrom,
@@ -163,21 +158,6 @@ func buildOrderExport(order *domain.Order) orderExport {
 	}
 	if order.Client != nil {
 		result.ClientName = order.Client.DisplayName()
-	}
-	for _, item := range order.Items {
-		externalID := ""
-		if item.Service != nil {
-			externalID = item.Service.ExternalID
-		}
-		result.Services = append(result.Services, orderExportLine{
-			ID:         item.ID.String(),
-			ExternalID: externalID,
-			Source:     "order",
-			Name:       item.ServiceName,
-			Quantity:   item.Quantity,
-			UnitPrice:  item.UnitPrice,
-			TotalPrice: item.TotalPrice,
-		})
 	}
 	for _, product := range order.Products {
 		unit := product.Unit

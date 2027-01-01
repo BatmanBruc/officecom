@@ -11,25 +11,16 @@ import (
 
 // allWorkResolved сообщает, что по заказу не осталось незавершённой работы.
 //
-// Для заказов на задачах учитываются все задачи: выполненная, возвращённая и
-// окончательно отказанная задача считаются закрытыми, отложенная/в работе — нет.
-// Для старых заказов без задач проверяются позиции order_items.
+// Учитываются все задачи: выполненная, возвращённая и окончательно отказанная
+// задача считаются закрытыми, отложенная/в работе — нет.
 func allWorkResolved(order *domain.Order) bool {
 	if order == nil {
 		return false
 	}
-	if len(order.Tasks) > 0 {
-		for _, task := range order.Tasks {
-			if task.Status != domain.TaskStatusDone &&
-				task.Status != domain.TaskStatusReturned &&
-				task.Status != domain.TaskStatusRefused {
-				return false
-			}
-		}
-		return true
-	}
-	for _, item := range order.Items {
-		if item.CompletedAt == nil {
+	for _, task := range order.Tasks {
+		if task.Status != domain.TaskStatusDone &&
+			task.Status != domain.TaskStatusReturned &&
+			task.Status != domain.TaskStatusRefused {
 			return false
 		}
 	}

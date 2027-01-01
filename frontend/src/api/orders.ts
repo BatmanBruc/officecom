@@ -84,28 +84,6 @@ export const ordersApi = {
     return orderRequest(http.post<Order>(`/orders/${id}/assign`, payload))
   },
 
-  async completeItem(orderId: string, itemId: string, workDone: string): Promise<Order> {
-    return orderRequest(
-      http.post<Order>(`/orders/${orderId}/items/${itemId}/complete`, {
-        work_done: workDone,
-      }),
-    )
-  },
-
-  async updateItemPrice(
-    orderId: string,
-    itemId: string,
-    price: number,
-    comment = '',
-  ): Promise<Order> {
-    return orderRequest(
-      http.patch<Order>(`/orders/${orderId}/items/${itemId}/price`, {
-        price,
-        comment,
-      }),
-    )
-  },
-
   async addProduct(
     orderId: string,
     productId: string,

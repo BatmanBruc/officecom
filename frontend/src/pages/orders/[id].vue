@@ -13,7 +13,6 @@ import { ordersApi } from '@/api/orders'
 import { clientEquipmentApi } from '@/api/clientEquipment'
 import { equipmentApi } from '@/api/equipment'
 import { productsApi } from '@/api/products'
-import { servicesApi } from '@/api/services'
 import { tasksApi } from '@/api/tasks'
 import { taskTypesApi } from '@/api/taskTypes'
 import { usersApi } from '@/api/users'
@@ -25,7 +24,6 @@ import DetailRow from '@/components/domain/DetailRow.vue'
 import NewCompanyEquipmentModal from '@/components/domain/NewCompanyEquipmentModal.vue'
 import AppCheckbox from '@/components/ui/AppCheckbox.vue'
 import OrderSketchCard from '@/components/domain/OrderSketchCard.vue'
-import ServiceOptionsFields from '@/components/domain/ServiceOptionsFields.vue'
 import AppBadge from '@/components/ui/AppBadge.vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
@@ -46,7 +44,7 @@ import {
   PAYMENT_METHOD_LABELS,
   TASK_STATUS_META,
 } from '@/constants/orders'
-import { CASH_REGISTER_TASK_TYPE_ID } from '@/constants/taskTypes'
+import { CASH_REGISTER_TASK_TYPE_CODE } from '@/constants/taskTypes'
 import { useAuthStore } from '@/stores/auth'
 import type {
   ClientEquipment,
@@ -55,13 +53,11 @@ import type {
   OrderPaymentOperation,
   EquipmentItem,
   EquipmentType,
-  OrderItem,
   OrderReturn,
   OrderStatus,
   OrderTask,
   OrderTaskPayload,
   Product,
-  Service,
   FulfillmentType,
   TaskStatus,
   TaskType,
@@ -78,8 +74,6 @@ const route = useRoute()
 const router = useRouter()
 
 const order = ref<Order | null>(null)
-const clients = ref<User[]>([])
-const services = ref<Service[]>([])
 const products = ref<Product[]>([])
 const engineers = ref<User[]>([])
 const loading = ref(true)
@@ -166,6 +160,13 @@ const returnReason = ref('')
 const returnFinal = ref(false)
 const returnSaving = ref(false)
 
+const showEditReturnModal = ref(false)
+const editingReturn = ref<OrderReturn | null>(null)
+const editReturnReason = ref('')
+const editReturnAmount = ref<number | null>(null)
+const editReturnSaving = ref(false)
+const finalizingReturnId = ref('')
+
 const showTaskDetailsModal = ref(false)
 const detailsTask = ref<OrderTask | null>(null)
 const showTaskReturnModal = ref(false)
@@ -199,34 +200,10 @@ const editingTask = ref<OrderTask | null>(null)
 const editTaskPayload = ref<OrderTaskPayload | null>(null)
 const editTaskSaving = ref(false)
 
-const showItemsEditor = ref(false)
-const editorItems = ref<EditableItem[]>([])
-const editorServiceId = ref('')
-const editorOptions = ref<Record<string, string>>({})
-const editorQuantity = ref(1)
-const editorSaving = ref(false)
-
-const completingItem = ref<OrderItem | null>(null)
-const workDone = ref('')
-const itemSaving = ref(false)
-
-const priceItem = ref<OrderItem | null>(null)
-const newItemPrice = ref('')
-const priceComment = ref('')
-const priceSaving = ref(false)
-
 const showStatusModal = ref(false)
 const statusValue = ref<OrderStatus>('new')
 const statusComment = ref('')
 const statusSaving = ref(false)
-
-interface EditableItem {
-  key: string
-  service: Service
-  options: Record<string, string>
-  quantity: number
-  unitPrice: number
-}
 
 interface DisplayEquipment {
   key: string
@@ -295,31 +272,20 @@ const editFulfillmentHint = computed(
   () => FULFILLMENT_HINTS[editOrderForm.value.fulfillment] ?? '',
 )
 const editClientOptions = computed(() => {
-  const options = clients.value.map((client) => ({
-    value: client.id,
-    label: formatPersonName(client),
-  }))
   const current = order.value?.client
-  if (current && !options.some((option) => option.value === current.id)) {
-    options.unshift({ value: current.id, label: formatPersonName(current) })
-  }
-  return options
+  return current
+    ? [{ value: current.id, label: formatPersonName(current) }]
+    : []
 })
-const canMarkItems = computed(
-  () => order.value?.status === 'formed' && canManage.value,
-)
 const progressTasks = computed(() => order.value?.tasks ?? [])
 const allTasksDone = computed(() => {
   if (!order.value) return false
-  if (progressTasks.value.length > 0) {
-    return progressTasks.value.every(
-      (task) =>
-        task.status === 'done' ||
-        task.status === 'returned' ||
-        task.status === 'refused',
-    )
-  }
-  return order.value.items.every((item) => Boolean(item.completed_at))
+  return progressTasks.value.every(
+    (task) =>
+      task.status === 'done' ||
+      task.status === 'returned' ||
+      task.status === 'refused',
+  )
 })
 const visibleStatusOptions = computed(() => {
   if (!order.value) return []
@@ -466,6 +432,7 @@ interface DisplayProduct {
   unitPrice?: number
   totalPrice?: number
   source: 'order' | 'task'
+  hidePrice?: boolean
 }
 
 interface EditOrderForm {
@@ -534,15 +501,6 @@ async function loadEngineers(): Promise<void> {
   }
 }
 
-async function loadServices(): Promise<void> {
-  if (!canManage.value) return
-  try {
-    services.value = await servicesApi.list({ includeInactive: true, limit: 100 })
-  } catch {
-    services.value = []
-  }
-}
-
 const productOptions = computed(() =>
   products.value.map((product) => ({
     value: product.id,
@@ -582,15 +540,6 @@ async function loadTaskTypes(): Promise<void> {
   }
 }
 
-async function loadClients(): Promise<void> {
-  try {
-    const data = await usersApi.list({ role: 'client', limit: 100 })
-    clients.value = data.items
-  } catch {
-    clients.value = []
-  }
-}
-
 function toDateTimeLocal(value?: string | null): string {
   if (!value) return ''
   const date = new Date(value)
@@ -622,7 +571,6 @@ function openEditOrder(): void {
     dueDate: toDateTimeLocal(order.value.due_date),
   }
   showEditOrderModal.value = true
-  void loadClients()
 }
 
 async function saveOrderEdit(): Promise<void> {
@@ -649,7 +597,6 @@ async function saveOrderEdit(): Promise<void> {
   try {
     const previousEngineerId = order.value.engineer_id ?? ''
     let updated = await ordersApi.update(order.value.id, {
-      ...(form.clientId ? { client_id: form.clientId } : {}),
       contact_name: form.contactName.trim(),
       contact_phone: form.contactPhone.trim(),
       fulfillment_type: form.fulfillment,
@@ -941,6 +888,7 @@ useBarcodeContext({
     Boolean(order.value) &&
     !showTaskDetailsModal.value &&
     !showTaskReturnModal.value &&
+    !showEditReturnModal.value &&
     !showReturnModal.value,
   handle: (code) => {
     if (!code.startsWith('24')) return false
@@ -961,7 +909,7 @@ function hasProductReturn(productId: string): boolean {
 }
 
 function openProductReturn(product: DisplayProduct): void {
-  if (!order.value || product.source !== 'order') return
+  if (!order.value || product.source !== 'order' || product.hidePrice) return
   returnProductId.value = product.id
   returnProductName.value = product.name
   returnAmount.value = product.totalPrice ?? 0
@@ -1010,6 +958,60 @@ function returnTargetName(item: OrderReturn): string {
   }
   const product = order.value?.products?.find((entry) => entry.id === item.order_product_id)
   return product?.product_name || 'Товар'
+}
+
+function openEditReturn(item: OrderReturn): void {
+  if (!order.value || !canManage.value || !orderPaidAndCompleted.value || item.final) return
+  editingReturn.value = item
+  editReturnReason.value = item.reason
+  editReturnAmount.value = item.amount
+  showEditReturnModal.value = true
+}
+
+async function saveEditReturn(): Promise<void> {
+  const current = order.value
+  const item = editingReturn.value
+  if (!current || !item || editReturnSaving.value) return
+
+  const reason = editReturnReason.value.trim()
+  const amount = editReturnAmount.value ?? 0
+  const errors: string[] = []
+  if (!reason) errors.push('Укажите причину возврата')
+  if (amount <= 0) errors.push('Укажите сумму возврата')
+  if (errors.length) {
+    showErrors(errors)
+    return
+  }
+
+  editReturnSaving.value = true
+  try {
+    order.value = await ordersApi.updateReturn(current.id, item.id, { reason, amount })
+    showEditReturnModal.value = false
+    editingReturn.value = null
+    await load()
+    message.success('Возврат изменён')
+  } catch (caught) {
+    message.error(errorText(caught, 'Не удалось изменить возврат'))
+  } finally {
+    editReturnSaving.value = false
+  }
+}
+
+async function finalizeReturn(item: OrderReturn): Promise<void> {
+  const current = order.value
+  if (!current || !orderPaidAndCompleted.value || item.final || finalizingReturnId.value) return
+  if (!window.confirm(`Сделать возврат «${returnTargetName(item)}» окончательным?`)) return
+
+  finalizingReturnId.value = item.id
+  try {
+    order.value = await ordersApi.updateReturn(current.id, item.id, { final: true })
+    await load()
+    message.success('Возврат оформлен окончательно')
+  } catch (caught) {
+    message.error(errorText(caught, 'Не удалось сделать возврат окончательным'))
+  } finally {
+    finalizingReturnId.value = ''
+  }
 }
 
 function taskValue(task: OrderTask): number {
@@ -1155,7 +1157,7 @@ async function saveTaskStatus(): Promise<void> {
   const workDone = taskStatusWorkDone.value.trim()
   const registrationNumber = taskStatusRegistrationNumber.value.trim()
   const needsRegistration =
-    target === 'done' && task.task_type_id === CASH_REGISTER_TASK_TYPE_ID
+    target === 'done' && task.task_type_code === CASH_REGISTER_TASK_TYPE_CODE
   const errors: string[] = []
   if (target === 'postponed' && !reason) {
     errors.push('Укажите причину откладывания')
@@ -1252,7 +1254,6 @@ onMounted(async () => {
   await load()
   openTaskFromQuery()
   void loadEngineers()
-  void loadServices()
   void loadProducts()
   void loadTaskTypes()
 })
@@ -1268,15 +1269,13 @@ const hasOpenOrderDialog = computed(() =>
       showManualEquipmentModal.value ||
       manualEquipmentSaving.value ||
       showReturnModal.value ||
+      showEditReturnModal.value ||
       showTaskDetailsModal.value ||
       showTaskReturnModal.value ||
       showTaskStatusModal.value ||
       showTaskModal.value ||
       showEditTaskModal.value ||
-      showItemsEditor.value ||
-      showStatusModal.value ||
-      completingItem.value ||
-      priceItem.value,
+      showStatusModal.value,
   ),
 )
 
@@ -1336,64 +1335,6 @@ async function saveStatus(): Promise<void> {
     message.error(errorText(e, 'Не удалось изменить статус'))
   } finally {
     statusSaving.value = false
-  }
-}
-
-function openPriceItem(item: OrderItem): void {
-  priceItem.value = item
-  newItemPrice.value = item.unit_price.toString()
-  priceComment.value = ''
-}
-
-async function saveItemPrice(): Promise<void> {
-  if (!order.value || !priceItem.value) return
-  const price = Number(newItemPrice.value.replace(',', '.'))
-  if (!Number.isFinite(price) || price <= priceItem.value.unit_price) {
-    message.error('Новая цена должна быть выше текущей')
-    return
-  }
-
-  priceSaving.value = true
-  try {
-    order.value = await ordersApi.updateItemPrice(
-      order.value.id,
-      priceItem.value.id,
-      price,
-      priceComment.value.trim(),
-    )
-    priceItem.value = null
-  } catch (e) {
-    message.error(errorText(e, 'Не удалось изменить цену'))
-  } finally {
-    priceSaving.value = false
-  }
-}
-
-function openCompleteItem(item: OrderItem): void {
-  completingItem.value = item
-  workDone.value = ''
-}
-
-async function saveItemCompletion(): Promise<void> {
-  if (!order.value || !completingItem.value) return
-  const value = workDone.value.trim()
-  if (!value) {
-    message.error('Заполните, что сделано по услуге')
-    return
-  }
-  itemSaving.value = true
-  try {
-    order.value = await ordersApi.completeItem(
-      order.value.id,
-      completingItem.value.id,
-      value,
-    )
-    completingItem.value = null
-    workDone.value = ''
-  } catch (e) {
-    message.error(errorText(e, 'Не удалось отметить услугу'))
-  } finally {
-    itemSaving.value = false
   }
 }
 
@@ -1606,151 +1547,6 @@ async function deleteTask(task: OrderTask): Promise<void> {
   }
 }
 
-const editorService = computed(
-  () => services.value.find((service) => service.id === editorServiceId.value) ?? null,
-)
-
-const editorTotal = computed(() =>
-  editorItems.value.reduce((total, item) => total + item.unitPrice * item.quantity, 0),
-)
-
-watch(editorServiceId, () => {
-  editorOptions.value = {}
-})
-
-function serviceFallback(item: Order['items'][number]): Service {
-  return {
-    id: item.service_id,
-    slug: '',
-    name: item.service_name,
-    description: '',
-    technical_doc_url: item.technical_doc_url,
-    external_id: '',
-    base_price: item.unit_price,
-    without_price: false,
-    currency: order.value?.currency ?? 'RUB',
-    is_active: true,
-    sort_order: 0,
-    options: [],
-  }
-}
-
-function choiceDelta(service: Service, key: string, value: string): number {
-  const option = service.options.find((item) => item.key === key)
-  if (!option || option.type !== 'select') return 0
-  return option.choices?.find((choice) => choice.value === value)?.price_delta ?? 0
-}
-
-function calcUnitPrice(service: Service, values: Record<string, string>): number {
-  let price = service.base_price
-  for (const option of service.options) {
-    const value = values[option.key] ?? ''
-    price += choiceDelta(service, option.key, value)
-    if (option.type === 'quantity' && value) {
-      const amount = Number(value.replace(',', '.'))
-      if (Number.isFinite(amount)) price += amount * (option.price_per_unit ?? 0)
-    }
-  }
-  return Math.round(price * 100) / 100
-}
-
-function optionsSummary(service: Service, values: Record<string, string>): string {
-  return service.options
-    .map((option) => {
-      const value = values[option.key]
-      if (!value) return ''
-      const choice = option.choices?.find((item) => item.value === value)
-      if (option.type === 'quantity') {
-        return `${option.label}: ${value}${option.unit ? ` ${option.unit}` : ''}`
-      }
-      return `${option.label}: ${choice?.label ?? (value === 'true' ? 'Да' : value === 'false' ? 'Нет' : value)}`
-    })
-    .filter(Boolean)
-    .join(' · ')
-}
-
-async function openItemsEditor(): Promise<void> {
-  if (!order.value) return
-  if (!services.value.length) await loadServices()
-
-  editorItems.value = order.value.items.map((item) => {
-    const service = services.value.find((entry) => entry.id === item.service_id) ?? serviceFallback(item)
-    const options = Object.fromEntries(item.options.map((option) => [option.key, option.value]))
-    return {
-      key: `${item.id}-${Math.random()}`,
-      service,
-      options,
-      quantity: item.quantity,
-      unitPrice: calcUnitPrice(service, options),
-    }
-  })
-  editorServiceId.value = services.value[0]?.id ?? ''
-  editorOptions.value = {}
-  editorQuantity.value = 1
-  showItemsEditor.value = true
-}
-
-function addEditorItem(): void {
-  const service = editorService.value
-  const errors: string[] = []
-  if (!service) {
-    errors.push('Выберите услугу')
-  }
-  const quantity = Number(editorQuantity.value)
-  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 1000) {
-    errors.push('Количество должно быть от 1 до 1000')
-  }
-  if (service) {
-    for (const option of service.options) {
-      const value = editorOptions.value[option.key]?.trim() ?? ''
-      if (option.required && !value) {
-        errors.push(`Заполните опцию «${option.label}»`)
-      }
-    }
-  }
-  if (errors.length) {
-    showErrors(errors)
-    return
-  }
-  if (!service) return
-  editorItems.value.push({
-    key: `${service.id}-${Date.now()}`,
-    service,
-    options: { ...editorOptions.value },
-    quantity,
-    unitPrice: calcUnitPrice(service, editorOptions.value),
-  })
-  editorOptions.value = {}
-  editorQuantity.value = 1
-}
-
-function removeEditorItem(key: string): void {
-  editorItems.value = editorItems.value.filter((item) => item.key !== key)
-}
-
-async function saveItems(): Promise<void> {
-  if (!order.value) return
-  if (editorItems.value.length === 0) {
-    message.error('В заказе должна остаться хотя бы одна услуга')
-    return
-  }
-  editorSaving.value = true
-  try {
-    order.value = await ordersApi.update(order.value.id, {
-      items: editorItems.value.map((item) => ({
-        service_id: item.service.id,
-        options: item.options,
-        quantity: item.quantity,
-      })),
-    })
-    showItemsEditor.value = false
-  } catch (e) {
-    message.error(errorText(e, 'Не удалось изменить состав заказа'))
-  } finally {
-    editorSaving.value = false
-  }
-}
-
 </script>
 
 <template>
@@ -1761,14 +1557,6 @@ async function saveItems(): Promise<void> {
     >
       <template #actions>
         <AppBadge v-if="order?.is_asap" tone="danger">Срочно</AppBadge>
-        <AppButton
-          v-if="canManage && order && order.status !== 'completed' && order.items.length > 0"
-          size="sm"
-          variant="secondary"
-          @click="openItemsEditor"
-        >
-          Состав
-        </AppButton>
         <AppButton
           v-if="canManage && order && order.status !== 'completed'"
           size="sm"
@@ -1907,22 +1695,6 @@ async function saveItems(): Promise<void> {
           </a-button>
         </template>
 
-        <template #items-actions="{ item }">
-          <template v-if="canMarkItems">
-            <AppButton
-              v-if="!item.completed_at"
-              size="sm"
-              variant="secondary"
-              @click="openCompleteItem(item)"
-            >
-              Отметить выполненной
-            </AppButton>
-            <AppButton size="sm" variant="ghost" @click="openPriceItem(item)">
-              Изменить цену
-            </AppButton>
-          </template>
-        </template>
-
         <template #products-actions>
           <AppButton
             v-if="canManage && eligibleOrderProducts.length"
@@ -1963,6 +1735,7 @@ async function saveItems(): Promise<void> {
               canManage &&
               orderPaidAndCompleted &&
               product.source === 'order' &&
+              !product.hidePrice &&
               !hasProductReturn(product.id)
             "
             size="sm"
@@ -2058,6 +1831,22 @@ async function saveItems(): Promise<void> {
                   <p class="mt-1 text-xs text-slate-500">
                     Сумма: {{ formatPrice(item.amount, order.currency) }}
                   </p>
+                  <div
+                    v-if="canManage && orderPaidAndCompleted && !item.final"
+                    class="mt-2 flex flex-wrap justify-end gap-2"
+                  >
+                    <AppButton size="sm" variant="secondary" @click="openEditReturn(item)">
+                      Изменить
+                    </AppButton>
+                    <AppButton
+                      size="sm"
+                      variant="secondary"
+                      :loading="finalizingReturnId === item.id"
+                      @click="finalizeReturn(item)"
+                    >
+                      Сделать окончательным
+                    </AppButton>
+                  </div>
                 </div>
               </div>
             </section>
@@ -2183,8 +1972,8 @@ async function saveItems(): Promise<void> {
                 v-if="
                   canManage &&
                   order.status === 'ready' &&
-                  order.payment_status !== 'partial_refunded' &&
-                  order.payment_status !== 'refunded'
+                  order.payment_status !== 'refunded' &&
+                  (order.payment_status !== 'partial_refunded' || paymentBalance <= 0)
                 "
                 block
                 variant="success"
@@ -2241,6 +2030,7 @@ async function saveItems(): Promise<void> {
           <a-select
             v-model:value="editOrderForm.clientId"
             :options="editClientOptions"
+            disabled
             show-search
             option-filter-prop="label"
             class="w-full"
@@ -2369,178 +2159,6 @@ async function saveItems(): Promise<void> {
       </template>
     </AppModal>
 
-    <AppModal
-      v-if="showItemsEditor && order"
-      wide
-      title="Состав заказа"
-      @close="showItemsEditor = false"
-    >
-      <div class="space-y-4">
-        <div v-if="editorItems.length === 0" class="rounded-xl border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500">
-          Услуг нет.
-        </div>
-
-        <div v-else class="space-y-2">
-          <div
-            v-for="item in editorItems"
-            :key="item.key"
-            class="flex items-start justify-between gap-3 rounded-xl border border-slate-200 p-3"
-          >
-            <div class="min-w-0 flex-1">
-              <p class="text-sm font-medium text-slate-900">{{ item.service.name }}</p>
-              <p v-if="optionsSummary(item.service, item.options)" class="mt-0.5 text-xs text-slate-500">
-                {{ optionsSummary(item.service, item.options) }}
-              </p>
-              <p class="mt-1 text-xs text-slate-500">
-                {{ formatPrice(item.unitPrice, order.currency) }} за единицу
-              </p>
-            </div>
-            <div class="flex items-center gap-2">
-              <a-input-number
-                v-model:value="item.quantity"
-                :min="1"
-                :max="1000"
-                class="w-24"
-              />
-              <a-button
-                type="text"
-                danger
-                shape="circle"
-                size="small"
-                aria-label="Удалить позицию"
-                @click="removeEditorItem(item.key)"
-              >
-        <template #icon><AppIcon name="close" class="size-4" /></template>
-              </a-button>
-            </div>
-          </div>
-        </div>
-
-        <div class="rounded-xl border border-slate-200 bg-slate-50/50 p-4">
-          <h3 class="text-sm font-semibold text-slate-900">Добавить услугу</h3>
-          <div class="mt-3 space-y-3">
-            <AppSelect
-              v-model="editorServiceId"
-              label="Услуга"
-              :options="services.map((service) => ({ value: service.id, label: service.name }))"
-            />
-            <div v-if="editorService" class="rounded-xl border border-slate-200 bg-white p-3">
-              <div class="flex items-center justify-between gap-3">
-                <p class="text-sm font-medium text-slate-900">{{ editorService.name }}</p>
-                <span class="text-sm font-semibold text-slate-900">
-                  {{ formatPrice(calcUnitPrice(editorService, editorOptions), editorService.currency) }}
-                </span>
-              </div>
-              <div class="mt-3">
-                <ServiceOptionsFields v-model="editorOptions" :options="editorService.options" />
-              </div>
-            </div>
-            <div class="flex items-end gap-2">
-              <div class="w-28">
-                <label class="mb-1.5 block text-sm font-medium text-slate-700">Количество</label>
-                <a-input-number
-                  v-model:value="editorQuantity"
-                  :min="1"
-                  :max="1000"
-                  class="w-full"
-                  size="large"
-                />
-              </div>
-              <AppButton variant="secondary" :disabled="!editorService" @click="addEditorItem">
-        <template #icon><AppIcon name="plus" class="size-4" /></template>
-                Добавить
-              </AppButton>
-            </div>
-          </div>
-        </div>
-
-        <div class="flex items-center justify-between border-t border-slate-100 pt-3">
-          <span class="text-sm text-slate-500">Итого</span>
-          <span class="text-lg font-semibold text-slate-900">
-            {{ formatPrice(editorTotal, order.currency) }}
-          </span>
-        </div>
-
-      </div>
-
-      <template #footer>
-        <AppButton variant="secondary" @click="showItemsEditor = false">Отмена</AppButton>
-        <AppButton :loading="editorSaving" :disabled="editorItems.length === 0" @click="saveItems">
-          Сохранить состав
-        </AppButton>
-      </template>
-    </AppModal>
-
-    <AppModal
-      v-if="completingItem && order"
-      title="Завершение услуги"
-      @close="completingItem = null"
-    >
-      <div class="space-y-4">
-        <div class="rounded-xl border border-slate-200 bg-slate-50/60 p-3">
-          <p class="text-sm font-medium text-slate-900">{{ completingItem.service_name }}</p>
-          <p v-if="completingItem.options.length" class="mt-1 text-xs text-slate-500">
-            {{ completingItem.options.map((option) => `${option.label}: ${option.value_label ?? option.value}`).join(' · ') }}
-          </p>
-        </div>
-
-        <AppTextarea
-          v-model="workDone"
-          label="Что сделано"
-          :rows="5"
-          :maxlength="2000"
-        />
-      </div>
-
-      <template #footer>
-        <AppButton variant="secondary" @click="completingItem = null">Отмена</AppButton>
-        <AppButton
-          variant="success"
-          :loading="itemSaving"
-          :disabled="!workDone.trim()"
-          @click="saveItemCompletion"
-        >
-          Отметить выполненной
-        </AppButton>
-      </template>
-    </AppModal>
-
-    <AppModal
-      v-if="priceItem && order"
-      title="Изменение стоимости услуги"
-      @close="priceItem = null"
-    >
-      <div class="space-y-4">
-        <div class="rounded-xl border border-slate-200 bg-slate-50/60 p-3">
-          <p class="text-sm font-medium text-slate-900">{{ priceItem.service_name }}</p>
-          <p class="mt-1 text-xs text-slate-500">
-            Текущая цена: {{ formatPrice(priceItem.unit_price, order.currency) }}
-          </p>
-          <p v-if="priceItem.initial_unit_price" class="mt-0.5 text-xs text-slate-500">
-            Начальная цена: {{ formatPrice(priceItem.initial_unit_price, order.currency) }}
-          </p>
-        </div>
-
-        <AppInput
-          v-model="newItemPrice"
-          label="Новая цена, ₽"
-          type="number"
-        />
-
-        <AppTextarea
-          v-model="priceComment"
-          label="Причина изменения"
-          :rows="3"
-        />
-      </div>
-
-      <template #footer>
-        <AppButton variant="secondary" @click="priceItem = null">Отмена</AppButton>
-        <AppButton :loading="priceSaving" @click="saveItemPrice">
-          Повысить цену
-        </AppButton>
-      </template>
-    </AppModal>
     <BaseModal
       v-if="showTaskModal"
       title="Новая задача"
@@ -2760,6 +2378,40 @@ async function saveItems(): Promise<void> {
           <a-button @click="showReturnModal = false">Отмена</a-button>
           <a-button type="primary" :loading="returnSaving" @click="saveProductReturn">
             Оформить возврат
+          </a-button>
+        </a-space>
+      </div>
+    </a-modal>
+
+    <a-modal
+      :open="showEditReturnModal"
+      title="Изменить возврат"
+      :footer="null"
+      @cancel="showEditReturnModal = false"
+    >
+      <div v-if="editingReturn" class="space-y-3">
+        <p class="text-sm font-medium text-slate-900">
+          {{ returnTargetName(editingReturn) }}
+        </p>
+        <AppTextarea
+          v-model="editReturnReason"
+          label="Причина"
+          :rows="3"
+          :maxlength="2000"
+        />
+        <div>
+          <label class="mb-1.5 block text-sm font-medium text-slate-700">Сумма, ₽</label>
+          <a-input-number
+            v-model:value="editReturnAmount"
+            :min="0"
+            :precision="2"
+            class="w-full"
+          />
+        </div>
+        <a-space class="flex justify-end">
+          <a-button @click="showEditReturnModal = false">Отмена</a-button>
+          <a-button type="primary" :loading="editReturnSaving" @click="saveEditReturn">
+            Сохранить
           </a-button>
         </a-space>
       </div>
@@ -3057,7 +2709,7 @@ async function saveItems(): Promise<void> {
         <AppInput
           v-if="
             taskStatusTarget === 'done' &&
-            taskStatusTask?.task_type_id === CASH_REGISTER_TASK_TYPE_ID
+            taskStatusTask?.task_type_code === CASH_REGISTER_TASK_TYPE_CODE
           "
           v-model="taskStatusRegistrationNumber"
           label="Регистрационный номер"

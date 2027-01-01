@@ -9,10 +9,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// Order — заказ-корзина, содержащий одну или несколько услуг.
-//
-// Позиции заказа (OrderItem) хранят снимок названия услуги, выбранных опций и
-// цены: изменение каталога не должно менять уже созданные заказы.
+// Order — заказ, содержащий задачи, товары и оборудование.
 type Order struct {
 	ID uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
 
@@ -38,8 +35,6 @@ type Order struct {
 	EngineerID *uuid.UUID `gorm:"type:uuid;index" json:"engineer_id,omitempty"`
 	Engineer   *User      `gorm:"foreignKey:EngineerID;constraint:OnUpdate:CASCADE,OnDelete:SET NULL;" json:"engineer,omitempty"`
 
-	// Items — позиции корзины.
-	Items []OrderItem `gorm:"foreignKey:OrderID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;" json:"items"`
 
 	// Tasks — рабочие задачи по заказу.
 	Tasks []Task `gorm:"foreignKey:OrderID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;" json:"tasks,omitempty"`
@@ -106,9 +101,6 @@ func (o *Order) BeforeCreate(*gorm.DB) error {
 // AfterFind заполняет числовой код статуса.
 func (o *Order) AfterFind(*gorm.DB) error {
 	o.StatusCode = o.Status.Code()
-	if o.Items == nil {
-		o.Items = []OrderItem{}
-	}
 	if o.Tasks == nil {
 		o.Tasks = []Task{}
 	}
@@ -175,69 +167,6 @@ func (e *OrderEquipment) BeforeCreate(*gorm.DB) error {
 		e.ID = uuid.New()
 	}
 	return nil
-}
-
-// OrderItem — одна услуга в заказе-корзине.
-type OrderItem struct {
-	ID      uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
-	OrderID uuid.UUID `gorm:"type:uuid;not null;index" json:"order_id"`
-
-	ServiceID uuid.UUID `gorm:"type:uuid;not null;index" json:"service_id"`
-	Service   *Service  `gorm:"constraint:OnUpdate:CASCADE,OnDelete:RESTRICT;" json:"service,omitempty"`
-
-	// Снимок каталожных данных на момент оформления.
-	ServiceName     string `gorm:"size:200;not null" json:"service_name"`
-	TechnicalDocURL string `gorm:"size:500" json:"technical_doc_url"`
-
-	// Options — выбранные опции услуги (снимок, JSONB).
-	Options SelectedOptions `gorm:"type:jsonb;not null;default:'[]'" json:"options"`
-
-	Quantity int `gorm:"not null;default:1;check:quantity > 0" json:"quantity"`
-
-	// Comment — комментарий клиента к услуге.
-	Comment string `gorm:"type:text" json:"comment"`
-
-	// UnitPrice — цена за единицу с учётом опций, TotalPrice — за всю позицию.
-	UnitPrice  float64 `gorm:"type:numeric(12,2);not null;default:0" json:"unit_price"`
-	TotalPrice float64 `gorm:"type:numeric(12,2);not null;default:0" json:"total_price"`
-
-	// InitialUnitPrice — цена на момент оформления заказа.
-	InitialUnitPrice float64 `gorm:"type:numeric(12,2);not null;default:0" json:"initial_unit_price"`
-	// PriceAdjustmentComment — причина повышения цены инженером.
-	PriceAdjustmentComment string     `gorm:"type:text" json:"price_adjustment_comment"`
-	PriceAdjustedAt        *time.Time `json:"price_adjusted_at,omitempty"`
-
-	// WorkDone и CompletedAt заполняются, когда услуга по позиции выполнена.
-	WorkDone    string     `gorm:"type:text" json:"work_done"`
-	CompletedAt *time.Time `json:"completed_at"`
-
-	Position int `gorm:"not null;default:0" json:"position"`
-
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
-}
-
-// BeforeCreate назначает UUID, если он не задан явно.
-func (i *OrderItem) BeforeCreate(*gorm.DB) error {
-	if i.ID == uuid.Nil {
-		i.ID = uuid.New()
-	}
-	return nil
-}
-
-// RecalculateTotal пересчитывает стоимость позиции.
-func (i *OrderItem) RecalculateTotal() {
-	i.TotalPrice = i.UnitPrice * float64(i.Quantity)
-}
-
-// RecalculateTotal пересчитывает стоимость всех позиций и заказа.
-func (o *Order) RecalculateTotal() {
-	var total float64
-	for index := range o.Items {
-		o.Items[index].RecalculateTotal()
-		total += o.Items[index].TotalPrice
-	}
-	o.TotalPrice = total
 }
 
 // NewPublicToken возвращает криптостойкий токен публичной ссылки (32 байта).

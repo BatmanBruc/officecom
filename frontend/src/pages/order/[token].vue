@@ -96,27 +96,6 @@ onMounted(load)
             </div>
           </div>
 
-          <div class="divide-y divide-slate-100 px-5">
-            <div
-              v-for="item in order.items"
-              :key="item.id"
-              class="flex items-start justify-between gap-4 py-3.5"
-            >
-              <div class="min-w-0">
-                <p class="text-sm font-medium text-slate-900">{{ item.service_name }}</p>
-                <p v-if="item.options.length" class="mt-0.5 text-xs text-slate-500">
-                  {{ item.options.map((option) => option.value_label ?? option.value).join(' · ') }}
-                </p>
-                <p class="mt-1 text-xs text-slate-500">
-                  {{ item.quantity }} × {{ formatPrice(item.unit_price, order.currency) }}
-                </p>
-              </div>
-              <span class="text-sm font-semibold tabular-nums text-slate-900">
-                {{ formatPrice(item.total_price, order.currency) }}
-              </span>
-            </div>
-          </div>
-
           <div v-if="order.tasks?.length" class="border-t border-slate-100 px-5 py-3">
             <h2 class="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400">Задачи</h2>
             <div class="divide-y divide-slate-100">

@@ -12,12 +12,6 @@ func recalculateOrderTotal(tx *gorm.DB, orderID uuid.UUID) error {
 	if err := tx.Raw(`
 		SELECT COALESCE(SUM(amount), 0)
 		FROM (
-			SELECT total_price AS amount
-			FROM order_items
-			WHERE order_id = ?
-
-			UNION ALL
-
 			SELECT ts.total_price AS amount
 			FROM task_services ts
 			JOIN tasks t ON t.id = ts.task_id
@@ -50,7 +44,7 @@ func recalculateOrderTotal(tx *gorm.DB, orderID uuid.UUID) error {
 			FROM order_extra_charges oec
 			WHERE oec.order_id = ?
 		) parts
-	`, orderID, orderID, orderID, orderID, orderID).Scan(&base).Error; err != nil {
+	`, orderID, orderID, orderID, orderID).Scan(&base).Error; err != nil {
 		return err
 	}
 

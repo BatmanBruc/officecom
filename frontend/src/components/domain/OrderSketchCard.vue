@@ -13,7 +13,6 @@ import {
 } from '@/constants/orders'
 import type {
   Order,
-  OrderItem,
   OrderProduct,
   OrderTask,
   TaskProductItem,
@@ -56,16 +55,6 @@ interface SketchTaskRow {
   task: OrderTask
 }
 
-interface SketchItemRow {
-  id: string
-  serviceName: string
-  optionText: string
-  engineerName: string
-  price: number
-  completed: boolean
-  item: OrderItem
-}
-
 interface SketchProductRow {
   id: string
   key: string
@@ -80,25 +69,17 @@ interface SketchProductRow {
 }
 
 const tasks = computed(() => props.order.tasks ?? [])
-const items = computed(() => props.order.items ?? [])
 const products = computed(() => props.order.products ?? [])
 
-const progressTotal = computed(() =>
-  tasks.value.length > 0 ? tasks.value.length : items.value.length,
-)
+const progressTotal = computed(() => tasks.value.length)
 const progressDone = computed(() => {
-  if (tasks.value.length > 0) {
-    // Возвращённая задача больше не считается выполненной: прогресс уменьшается.
-    return tasks.value.filter((task) => task.status === 'done').length
-  }
-  return items.value.filter((item) => Boolean(item.completed_at)).length
+  // Возвращённая задача больше не считается выполненной: прогресс уменьшается.
+  return tasks.value.filter((task) => task.status === 'done').length
 })
 const progressRefused = computed(() => {
-  if (tasks.value.length === 0) return 0
   return tasks.value.filter((task) => task.status === 'refused').length
 })
 const progressReturned = computed(() => {
-  if (tasks.value.length === 0) return 0
   return tasks.value.filter((task) => task.status === 'returned').length
 })
 const progressDonePercent = computed(() => {
@@ -153,26 +134,6 @@ const taskRows = computed<SketchTaskRow[]>(() =>
   }),
 )
 
-const itemRows = computed<SketchItemRow[]>(() =>
-  items.value.map((item) => {
-    const optionText = (item.options ?? [])
-      .map((option) => `${option.label}: ${option.value_label ?? option.value}`)
-      .join(' · ')
-    const engineerName = props.order.engineer
-      ? formatPersonName(props.order.engineer)
-      : 'Не назначен'
-    return {
-      id: item.id,
-      serviceName: item.service_name,
-      optionText,
-      engineerName,
-      price: item.total_price,
-      completed: Boolean(item.completed_at),
-      item,
-    }
-  }),
-)
-
 const productRows = computed<SketchProductRow[]>(() => {
   const rows: SketchProductRow[] = products.value.map((product: OrderProduct) => ({
     id: product.id,
@@ -215,11 +176,7 @@ const priceLabel = computed(() =>
 const orderNumber = computed(
   () => props.order.number || props.order.external_id || props.order.id.slice(0, 8),
 )
-const listTitle = computed(() => {
-  if (tasks.value.length > 0) return 'Задачи'
-  if (itemRows.value.length > 0) return 'Услуги'
-  return 'Задачи'
-})
+const listTitle = computed(() => 'Задачи')
 const pad = computed(() => (props.compact ? 'p-4' : 'p-5'))
 const labelClass =
   'text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400'
@@ -404,48 +361,12 @@ const labelClass =
             </div>
           </div>
           <p
-            v-if="!taskRows.length && !itemRows.length"
+            v-if="!taskRows.length"
             class="mt-2 text-sm text-slate-400"
           >
             Задач пока нет
           </p>
 
-          <div v-if="itemRows.length" class="mt-4 space-y-2">
-            <p v-if="taskRows.length" :class="labelClass">Услуги</p>
-            <div
-              v-for="row in itemRows"
-              :key="row.id"
-              class="rounded-xl border border-slate-200 bg-slate-50/40 p-3"
-            >
-              <div class="flex items-start justify-between gap-3">
-                <div class="min-w-0">
-                  <div class="flex min-w-0 items-center gap-2">
-                    <p class="min-w-0 truncate text-sm font-medium text-slate-900">{{ row.serviceName }}</p>
-                    <AppIcon
-                      v-if="row.completed"
-                      name="check"
-                      class="size-4 shrink-0 text-emerald-600"
-                    />
-                  </div>
-                  <p v-if="row.optionText" class="mt-1 text-xs text-slate-500">
-                    {{ row.optionText }}
-                  </p>
-                  <p class="mt-1 text-xs text-slate-400">Инженер: {{ row.engineerName }}</p>
-                </div>
-                <div class="shrink-0 text-right">
-                  <p class="text-sm font-semibold tabular-nums text-slate-900">
-                    {{ formatPrice(row.price, order.currency) }}
-                  </p>
-                  <AppBadge v-if="row.completed" class="mt-1" tone="success">
-                    Выполнено
-                  </AppBadge>
-                </div>
-              </div>
-              <div v-if="$slots['items-actions']" class="mt-2 flex flex-wrap justify-end gap-2">
-                <slot name="items-actions" :item="row.item" />
-              </div>
-            </div>
-          </div>
         </section>
 
         <section>

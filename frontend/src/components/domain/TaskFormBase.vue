@@ -8,6 +8,7 @@ import { listAllActiveServices } from '@/api/services'
 import { taskTypesApi } from '@/api/taskTypes'
 import { useBarcodeContext } from '@/composables/barcodeContext'
 import ClientEquipmentField from '@/components/domain/ClientEquipmentField.vue'
+import ServiceOptionsFields from '@/components/domain/ServiceOptionsFields.vue'
 import TaskFreeServicesField from '@/components/domain/TaskFreeServicesField.vue'
 import TaskFieldInputs from '@/components/domain/TaskFieldInputs.vue'
 import AppButton from '@/components/ui/AppButton.vue'
@@ -16,9 +17,7 @@ import AppModal from '@/components/ui/AppModal.vue'
 import AppSelect from '@/components/ui/AppSelect.vue'
 import {
   ORDINARY_TASK_TYPE_CODE,
-  ORDINARY_TASK_TYPE_ID,
   VIDEO_SURVEILLANCE_TASK_TYPE_CODE,
-  VIDEO_SURVEILLANCE_TASK_TYPE_ID,
 } from '@/constants/taskTypes'
 import { useAuthStore } from '@/stores/auth'
 import type {
@@ -33,6 +32,10 @@ import type {
 } from '@/types'
 import { apiErrorText, showErrors } from '@/utils/errors'
 import { formatPersonName, formatPrice } from '@/utils/format'
+import {
+  serviceOptionErrors,
+  servicePriceWithOptions,
+} from '@/utils/serviceOptions'
 import { initTaskFieldValues, validateTaskFieldValuesAll } from '@/utils/taskFields'
 
 const props = defineProps<{
@@ -74,9 +77,7 @@ const useRowTaskForm = computed(
     if (!type) return false
     return (
       type.code === ORDINARY_TASK_TYPE_CODE ||
-      type.code === VIDEO_SURVEILLANCE_TASK_TYPE_CODE ||
-      type.id === ORDINARY_TASK_TYPE_ID ||
-      type.id === VIDEO_SURVEILLANCE_TASK_TYPE_ID
+      type.code === VIDEO_SURVEILLANCE_TASK_TYPE_CODE
     )
   },
 )
@@ -95,6 +96,7 @@ const selectedServices = reactive<Record<string, string[]>>({})
 const selectedFreeServiceIds = ref<string[]>([])
 const excludedAutomaticServiceIds = ref<string[]>([])
 const serviceQuantities = reactive<Record<string, number>>({})
+const serviceOptionValues = reactive<Record<string, Record<string, string>>>({})
 const catalogServices = ref<Service[]>([])
 const catalogServicesLoading = ref(false)
 const selectedProducts = reactive<Record<string, string>>({})
@@ -321,7 +323,9 @@ const totalPerTask = computed(() => {
   const serviceTotal = selectedServiceRows.value.reduce(
     (sum, row) =>
       sum +
-      (row.item.service?.base_price ?? 0) * (serviceQuantities[row.key] ?? row.item.quantity),
+      (row.item.service
+        ? servicePriceWithOptions(row.item.service, serviceOptionValues[row.key] ?? {})
+        : 0) * (serviceQuantities[row.key] ?? row.item.quantity),
     0,
   )
   if (!taskType.value) return serviceTotal
@@ -597,10 +601,12 @@ async function load(): Promise<void> {
           const key = templateOptionKey(selection.task_type_service_id)
           ensureServiceQuantity(key, selection.quantity || 1)
           serviceQuantities[key] = selection.quantity || 1
+          serviceOptionValues[key] = { ...(selection.options ?? {}) }
         } else if (selection.service_id) {
           const key = freeOptionKey(selection.service_id)
           ensureServiceQuantity(key, selection.quantity || 1)
           serviceQuantities[key] = selection.quantity || 1
+          serviceOptionValues[key] = { ...(selection.options ?? {}) }
         }
       }
       for (const group of availableServiceGroups.value) {
@@ -830,6 +836,17 @@ function save(): void {
     if (!Number.isInteger(quantity) || quantity < 1) {
       errors.push(`Укажите количество услуги: ${row.item.service?.name ?? 'Услуга'}`)
     }
+    const service = row.item.service
+    if (service?.options?.length) {
+      errors.push(
+        ...serviceOptionErrors(
+          service,
+          serviceOptionValues[row.key] ?? {},
+        ).map(
+          (error) => `${service.name}: ${error}`,
+        ),
+      )
+    }
   }
   if (isOrdinary.value && !comment.value.trim()) {
     errors.push('Укажите описание задачи')
@@ -844,15 +861,18 @@ function save(): void {
       task_type_service_id: item.id,
       service_id: item.service_id,
       quantity: serviceQuantities[templateOptionKey(item.id)] ?? item.quantity,
+      options: serviceOptionValues[templateOptionKey(item.id)] ?? {},
     })),
     ...groupServiceItems.value.map((item) => ({
       task_type_service_id: item.id,
       service_id: item.service_id,
       quantity: serviceQuantities[templateOptionKey(item.id)] ?? item.quantity,
+      options: serviceOptionValues[templateOptionKey(item.id)] ?? {},
     })),
     ...selectedFreeServiceIds.value.map((serviceId) => ({
       service_id: serviceId,
       quantity: serviceQuantities[freeOptionKey(serviceId)] ?? 1,
+      options: serviceOptionValues[freeOptionKey(serviceId)] ?? {},
     })),
   ]
   const productSelections = productTemplatesInUse.value
@@ -1021,6 +1041,12 @@ function save(): void {
                 Удалить
               </button>
             </div>
+            <ServiceOptionsFields
+              v-if="row.item.service?.options?.length"
+              :model-value="serviceOptionValues[row.key] ?? {}"
+              :options="row.item.service?.options ?? []"
+              @update:model-value="serviceOptionValues[row.key] = $event"
+            />
           </div>
         </div>
         <div v-if="canAddServices">
@@ -1149,6 +1175,12 @@ function save(): void {
             :precision="0"
             size="large"
             class="w-full"
+          />
+          <ServiceOptionsFields
+            v-if="row.item.service?.options?.length"
+            :model-value="serviceOptionValues[row.key] ?? {}"
+            :options="row.item.service?.options ?? []"
+            @update:model-value="serviceOptionValues[row.key] = $event"
           />
         </a-form-item>
 

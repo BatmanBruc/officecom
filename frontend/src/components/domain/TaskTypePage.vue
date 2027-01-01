@@ -7,9 +7,8 @@ import CashRegisterTaskPage from '@/components/domain/CashRegisterTaskPage.vue'
 import OrdinaryTaskPage from '@/components/domain/OrdinaryTaskPage.vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import {
-  CARTRIDGE_TASK_TYPE_ID,
-  CASH_REGISTER_TASK_TYPE_ID,
-  ORDINARY_TASK_TYPE_ID,
+  CARTRIDGE_TASK_TYPE_CODE,
+  CASH_REGISTER_TASK_TYPE_CODE,
 } from '@/constants/taskTypes'
 import type { OrderTask } from '@/types'
 import { errorText } from '@/utils/errors'
@@ -17,9 +16,8 @@ import { errorText } from '@/utils/errors'
 const props = defineProps<{ taskId: string }>()
 
 const taskPageComponents: Record<string, Component> = {
-  [CARTRIDGE_TASK_TYPE_ID]: CartridgeTaskPage,
-  [ORDINARY_TASK_TYPE_ID]: OrdinaryTaskPage,
-  [CASH_REGISTER_TASK_TYPE_ID]: CashRegisterTaskPage,
+  [CARTRIDGE_TASK_TYPE_CODE]: CartridgeTaskPage,
+  [CASH_REGISTER_TASK_TYPE_CODE]: CashRegisterTaskPage,
 }
 
 const loading = ref(true)
@@ -27,7 +25,7 @@ const error = ref('')
 const task = ref<OrderTask | null>(null)
 
 const pageComponent = computed<Component>(
-  () => taskPageComponents[task.value?.task_type_id ?? ''] ?? OrdinaryTaskPage,
+  () => taskPageComponents[task.value?.task_type_code ?? ''] ?? OrdinaryTaskPage,
 )
 
 async function load(): Promise<void> {

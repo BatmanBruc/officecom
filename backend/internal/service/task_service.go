@@ -1934,18 +1934,24 @@ func (s *TaskManagement) buildServices(
 				return nil, invalid("услуга шаблона не найдена")
 			}
 			quantity := template.Quantity
+			var options map[string]string
 			if selection, ok := selected[template.ID]; ok {
 				quantity = selection.Quantity
+				options = selection.Options
 			}
 			quantity, err := normalizeTaskServiceQuantity(quantity, template.Quantity)
 			if err != nil {
 				return nil, err
 			}
-			unitPrice := template.Service.BasePrice
+			selectedOptions, unitPrice, err := buildSelectedOptions(template.Service, options)
+			if err != nil {
+				return nil, err
+			}
 			item := domain.TaskServiceItem{
 				TaskTypeServiceID: &template.ID,
 				ServiceID:         template.ServiceID,
 				ServiceName:       template.Service.Name,
+				Options:           selectedOptions,
 				Quantity:          quantity,
 				UnitPrice:         unitPrice,
 				InitialUnitPrice:  unitPrice,
@@ -1969,7 +1975,10 @@ func (s *TaskManagement) buildServices(
 		if err != nil {
 			return nil, err
 		}
-		unitPrice := template.Service.BasePrice
+		selectedOptions, unitPrice, err := buildSelectedOptions(template.Service, selection.Options)
+		if err != nil {
+			return nil, err
+		}
 		code := ""
 		for _, group := range taskType.ServiceGroups {
 			if group.ID == *template.GroupID {
@@ -1983,6 +1992,7 @@ func (s *TaskManagement) buildServices(
 			ServiceGroupID:    template.GroupID,
 			ServiceGroupCode:  code,
 			ServiceName:       template.Service.Name,
+			Options:           selectedOptions,
 			Quantity:          quantity,
 			UnitPrice:         unitPrice,
 			InitialUnitPrice:  unitPrice,
@@ -2018,10 +2028,17 @@ func (s *TaskManagement) buildServices(
 		if err != nil {
 			return nil, err
 		}
-		unitPrice := service.BasePrice
+		selectedOptions, unitPrice, err := buildSelectedOptions(
+			service,
+			freeSelections[serviceID].Options,
+		)
+		if err != nil {
+			return nil, err
+		}
 		item := domain.TaskServiceItem{
 			ServiceID:        service.ID,
 			ServiceName:      service.Name,
+			Options:          selectedOptions,
 			Quantity:         quantity,
 			UnitPrice:        unitPrice,
 			InitialUnitPrice: unitPrice,

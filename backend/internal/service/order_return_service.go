@@ -17,6 +17,13 @@ func returnablePaymentStatus(status domain.PaymentStatus) bool {
 		status == domain.PaymentStatusPartialRefunded
 }
 
+func isTonerOrderProduct(product *domain.OrderProduct) bool {
+	return product != nil &&
+		product.Product != nil &&
+		product.Product.ProductType != nil &&
+		product.Product.ProductType.Code == tonerProductTypeCode
+}
+
 // CreateProductReturnInput — оформление возврата товара заказа.
 type CreateProductReturnInput struct {
 	OrderProductID uuid.UUID
@@ -61,6 +68,9 @@ func (s *OrderService) CreateProductReturn(
 	product, err := s.orders.FindProduct(ctx, orderID, input.OrderProductID)
 	if err != nil {
 		return nil, mapRepositoryError(err)
+	}
+	if isTonerOrderProduct(product) {
+		return nil, conflict("возврат тонера не поддерживается: тонер не входит в стоимость заказа")
 	}
 	if _, err := s.returns.FindByOrderProduct(ctx, input.OrderProductID); err == nil {
 		return nil, conflict("возврат по этому товару уже оформлен")
@@ -141,6 +151,15 @@ func (s *OrderService) UpdateReturn(
 	}
 	if item.OrderID != orderID {
 		return nil, fmt.Errorf("%w: возврат не найден в заказе", ErrNotFound)
+	}
+	if item.TargetType == domain.ReturnTargetProduct && item.OrderProductID != nil {
+		product, err := s.orders.FindProduct(ctx, orderID, *item.OrderProductID)
+		if err != nil {
+			return nil, mapRepositoryError(err)
+		}
+		if isTonerOrderProduct(product) {
+			return nil, conflict("возврат тонера не поддерживается: тонер не входит в стоимость заказа")
+		}
 	}
 	if item.Final && input.Final != nil && !*input.Final {
 		return nil, conflict("нельзя отменить окончательный возврат")

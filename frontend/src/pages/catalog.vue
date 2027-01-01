@@ -8,6 +8,7 @@ import { onMounted, reactive, ref, watch } from 'vue'
 import { message } from 'antdv-next'
 
 import { servicesApi } from '@/api/services'
+import ServiceOptionsEditor from '@/components/domain/ServiceOptionsEditor.vue'
 import AppBadge from '@/components/ui/AppBadge.vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppCard from '@/components/ui/AppCard.vue'
@@ -21,6 +22,11 @@ import PageHeader from '@/components/ui/PageHeader.vue'
 import type { Service } from '@/types'
 import { errorText, showErrors } from '@/utils/errors'
 import { formatPrice } from '@/utils/format'
+import {
+  buildServiceOptions,
+  toServiceOptionDrafts,
+  type ServiceOptionDraft,
+} from '@/utils/serviceOptionSchema'
 import { transliterateToSlug } from '@/utils/transliterate'
 
 interface ServiceForm {
@@ -30,6 +36,7 @@ interface ServiceForm {
   external_id: string
   base_price: string
   without_price: boolean
+  options: ServiceOptionDraft[]
 }
 
 const services = ref<Service[]>([])
@@ -50,6 +57,7 @@ function blankForm(): ServiceForm {
     external_id: '',
     base_price: '',
     without_price: false,
+    options: [],
   }
 }
 
@@ -94,6 +102,7 @@ function openEdit(service: Service): void {
     external_id: service.external_id ?? '',
     base_price: service.base_price ? service.base_price.toString() : '',
     without_price: service.without_price,
+    options: toServiceOptionDrafts(service.options ?? []),
   })
   showForm.value = true
 }
@@ -113,6 +122,8 @@ watch(
 async function submit(): Promise<void> {
   const basePrice = form.without_price ? 0 : Number(form.base_price.replace(',', '.'))
   const errors: string[] = []
+  const optionResult = buildServiceOptions(form.options)
+  errors.push(...optionResult.errors)
   if (!form.name.trim()) errors.push('Заполните поле «Название»')
   if (!form.slug.trim()) errors.push('Заполните поле «Slug»')
   if (!form.without_price && (!Number.isFinite(basePrice) || basePrice < 0)) {
@@ -130,6 +141,7 @@ async function submit(): Promise<void> {
     external_id: form.external_id.trim(),
     base_price: basePrice,
     without_price: form.without_price,
+    options: optionResult.options,
   }
 
   saving.value = true
@@ -276,6 +288,8 @@ async function toggleActive(service: Service): Promise<void> {
             />
           </div>
         </div>
+
+        <ServiceOptionsEditor v-model="form.options" />
 
         <div class="flex justify-end gap-2">
           <AppButton variant="secondary" @click="showForm = false">Отмена</AppButton>

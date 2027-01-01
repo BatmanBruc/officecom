@@ -1,7 +1,7 @@
 <script setup lang="ts">
 definePage({
   name: 'order-new',
-  meta: { layout: 'app', requiresAuth: true, roles: ['client', 'manager', 'admin'], title: 'Новый заказ' },
+  meta: { layout: 'app', requiresAuth: true, roles: ['manager', 'admin'], title: 'Новый заказ' },
 })
 
 import { message } from 'antdv-next'
@@ -12,13 +12,11 @@ import { ordersApi } from '@/api/orders'
 import { clientEquipmentApi } from '@/api/clientEquipment'
 import { equipmentApi } from '@/api/equipment'
 import { productsApi } from '@/api/products'
-import { servicesApi } from '@/api/services'
 import { taskTypesApi } from '@/api/taskTypes'
 import { usersApi } from '@/api/users'
 import { useBarcodeContext } from '@/composables/barcodeContext'
 import TaskTypeForm from '@/components/domain/TaskTypeForm.vue'
 import NewCompanyEquipmentModal from '@/components/domain/NewCompanyEquipmentModal.vue'
-import ServiceOptionsFields from '@/components/domain/ServiceOptionsFields.vue'
 import AppBadge from '@/components/ui/AppBadge.vue'
 import AppButton from '@/components/ui/AppButton.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
@@ -36,7 +34,6 @@ import { useAuthStore } from '@/stores/auth'
 import type {
   ClientType,
   CreateOrderPayload,
-  CreateOrderItemPayload,
   EquipmentItem,
   EquipmentType,
   FulfillmentType,
@@ -44,7 +41,6 @@ import type {
   OrderTaskPayload,
   PaymentMethod,
   Product,
-  Service,
   TaskType,
   User,
 } from '@/types'
@@ -52,15 +48,6 @@ import { errorText, showErrors } from '@/utils/errors'
 import { isPhoneComplete } from '@/utils/phone'
 import { printQrLabel, qrCodePngDataUrl } from '@/utils/barcode'
 import { formatPersonName, formatPrice, shortId } from '@/utils/format'
-
-interface CartItem {
-  key: string
-  service: Service
-  options: Record<string, string>
-  comment: string
-  quantity: number
-  unitPrice: number
-}
 
 interface TaskDraft {
   key: string
@@ -104,10 +91,8 @@ const canManageOrders = computed(
 )
 const isDelivery = computed(() => form.fulfillment === 'delivery')
 
-const services = ref<Service[]>([])
 const clients = ref<User[]>([])
 const engineers = ref<User[]>([])
-const cartItems = ref<CartItem[]>([])
 const taskItems = ref<TaskDraft[]>([])
 const draftProducts = ref<SaleDraft[]>([])
 const manualEquipment = ref<ManualEquipmentDraft[]>([])
@@ -152,7 +137,6 @@ const manualEquipmentBarcodeType = computed<'cartridge' | 'equipment'>(() => {
   return type?.code === 'cartridge' ? 'cartridge' : 'equipment'
 })
 
-const showAddService = ref(false)
 const showTaskTypePicker = ref(false)
 const showTaskForm = ref(false)
 const showClientModal = ref(false)
@@ -182,12 +166,6 @@ const defaultTaskTypeId = computed(
     taskTypes.value[0]?.id ??
     '',
 )
-const selectedServiceId = ref('')
-const selectedOptions = ref<Record<string, string>>({})
-const quantity = ref(1)
-const addError = ref('')
-const serviceComment = ref('')
-
 const form = reactive({
   clientId: '',
   engineerId: '',
@@ -201,10 +179,6 @@ const form = reactive({
   dueDate: '',
   paymentMethod: 'cash' as PaymentMethod,
 })
-
-const selectedService = computed(
-  () => services.value.find((service) => service.id === selectedServiceId.value) ?? null,
-)
 
 const clientOptions = computed<EntitySelectOption[]>(() => {
   const options: EntitySelectOption[] = clients.value.map((client) => ({
@@ -240,14 +214,13 @@ const editingTask = computed(
 )
 
 const cartTotal = computed(() =>
-  cartItems.value.reduce((total, item) => total + item.quantity * item.unitPrice, 0) +
   taskItems.value.reduce((total, item) => total + item.total, 0) +
   draftProducts.value.reduce(
     (total, item) => total + (item.isToner ? 0 : item.quantity * item.price),
     0,
   ),
 )
-const cartCurrency = computed(() => cartItems.value[0]?.service.currency ?? 'RUB')
+const cartCurrency = computed(() => 'RUB')
 const productOptions = computed(() =>
   products.value.map((product) => ({
     value: product.id,
@@ -299,7 +272,6 @@ function taskTypeForEquipment(equipmentTypeId?: number): TaskType | undefined {
 async function load(): Promise<void> {
   loading.value = true
   try {
-    services.value = await servicesApi.list({ limit: 100 })
     if (canManageOrders.value) {
       const [engineerPage, types, clientPage] = await Promise.all([
         usersApi.list({ role: 'engineer', limit: 100 }),
@@ -354,37 +326,6 @@ async function loadDraft(orderId: string): Promise<void> {
     form.dueDate = toDateTimeLocal(order.due_date)
     form.paymentMethod = order.payment_method
     form.engineerId = order.engineer_id ?? ''
-
-    cartItems.value = order.items.map((item) => {
-      const catalogService = services.value.find((entry) => entry.id === item.service_id)
-      const service =
-        catalogService ??
-        item.service ??
-        ({
-          id: item.service_id,
-          slug: '',
-          name: item.service_name,
-          description: '',
-          technical_doc_url: item.technical_doc_url ?? '',
-          external_id: '',
-          base_price: item.unit_price ?? 0,
-          without_price: false,
-          currency: 'RUB',
-          is_active: true,
-          sort_order: 0,
-          options: [],
-        } satisfies Service)
-      return {
-        key: `loaded-item-${item.id}`,
-        service,
-        options: Object.fromEntries(
-          (item.options ?? []).map((option) => [option.key, option.value]),
-        ),
-        comment: item.comment ?? '',
-        quantity: item.quantity,
-        unitPrice: item.unit_price ?? 0,
-      }
-    })
 
     taskItems.value = (order.tasks ?? []).map((task) => {
       const equipmentIds = task.equipment
@@ -525,105 +466,6 @@ watch(
     }
   },
 )
-
-watch(addError, (value) => {
-  if (value) message.error(value)
-})
-
-watch(selectedServiceId, () => {
-  selectedOptions.value = {}
-  addError.value = ''
-  serviceComment.value = ''
-})
-
-
-function openAddService(): void {
-  selectedServiceId.value = services.value[0]?.id ?? ''
-  selectedOptions.value = {}
-  serviceComment.value = ''
-  quantity.value = 1
-  addError.value = ''
-  showAddService.value = true
-}
-
-function choiceDelta(service: Service, key: string, value: string): number {
-  const option = service.options.find((item) => item.key === key)
-  if (!option || option.type !== 'select') return 0
-  return option.choices?.find((choice) => choice.value === value)?.price_delta ?? 0
-}
-
-function unitPrice(service: Service, values: Record<string, string>): number {
-  let price = service.base_price
-  for (const option of service.options) {
-    const value = values[option.key] ?? ''
-    price += choiceDelta(service, option.key, value)
-    if (option.type === 'quantity' && value) {
-      const amount = Number(value.replace(',', '.'))
-      if (Number.isFinite(amount)) price += amount * (option.price_per_unit ?? 0)
-    }
-  }
-  return Math.round(price * 100) / 100
-}
-
-function optionSummary(service: Service, values: Record<string, string>): string {
-  return service.options
-    .map((option) => {
-      const value = values[option.key]
-      if (!value) return ''
-      const choice = option.choices?.find((item) => item.value === value)
-      if (option.type === 'quantity') {
-        return `${option.label}: ${value}${option.unit ? ` ${option.unit}` : ''}`
-      }
-      return `${option.label}: ${choice?.label ?? (value === 'true' ? 'Да' : value === 'false' ? 'Нет' : value)}`
-    })
-    .filter(Boolean)
-    .join(' · ')
-}
-
-function validateOptions(service: Service): boolean {
-  for (const option of service.options) {
-    const value = selectedOptions.value[option.key]?.trim() ?? ''
-    if (option.required && !value) {
-      addError.value = `Заполните опцию «${option.label}»`
-      return false
-    }
-    if (option.type === 'select' && value && !option.choices?.some((choice) => choice.value === value)) {
-      addError.value = `Недопустимое значение опции «${option.label}»`
-      return false
-    }
-  }
-  return true
-}
-
-async function addToCart(): Promise<void> {
-  addError.value = ''
-  const service = selectedService.value
-  if (!service) {
-    addError.value = 'Выберите услугу'
-    return
-  }
-  if (!validateOptions(service)) return
-
-  const count = Number(quantity.value)
-  if (!Number.isInteger(count) || count < 1 || count > 1000) {
-    addError.value = 'Количество должно быть от 1 до 1000'
-    return
-  }
-
-  cartItems.value.push({
-    key: `${service.id}-${Date.now()}-${cartItems.value.length}`,
-    service,
-    options: { ...selectedOptions.value },
-    comment: serviceComment.value.trim(),
-    quantity: count,
-    unitPrice: unitPrice(service, selectedOptions.value),
-  })
-  showAddService.value = false
-}
-
-function removeItem(key: string): void {
-  cartItems.value = cartItems.value.filter((item) => item.key !== key)
-}
 
 let clientSearchTimer: ReturnType<typeof setTimeout> | undefined
 
@@ -1174,10 +1016,6 @@ async function generateTicket(): Promise<void> {
     return
   }
   if (ticketOrderId.value || ticketSaving.value) return
-  if (cartItems.value.length > 0 && taskItems.value.length > 0) {
-    showError('Нельзя одновременно добавлять услуги и задачи')
-    return
-  }
   if (isDelivery.value && !form.address.trim()) {
     showError('Для выезда нужен адрес')
     return
@@ -1211,20 +1049,9 @@ function showError(text: string): void {
 }
 
 function buildOrderPayload(): CreateOrderPayload {
-  const items: CreateOrderItemPayload[] = cartItems.value.map((item) => ({
-    service_id: item.service.id,
-    ...(item.comment ? { comment: item.comment } : {}),
-    options: item.options,
-    quantity: item.quantity,
-  }))
   const tasks = taskItems.value.map((item) => item.payload)
-  const orderItems = tasks.length > 0
-    ? { tasks }
-    : cartItems.value.length > 0
-      ? { items }
-      : {}
   return {
-    ...orderItems,
+    ...(tasks.length > 0 ? { tasks } : {}),
     ...(draftProducts.value.length
       ? {
           products: draftProducts.value.map((item) => ({
@@ -1265,14 +1092,10 @@ function buildOrderPayload(): CreateOrderPayload {
 async function submit(): Promise<void> {
   const errors: string[] = []
   if (
-    cartItems.value.length === 0 &&
     taskItems.value.length === 0 &&
     draftProducts.value.length === 0
   ) {
-    errors.push('Добавьте услугу, задачу или товар')
-  }
-  if (cartItems.value.length > 0 && taskItems.value.length > 0) {
-    errors.push('Нельзя одновременно добавлять услуги и задачи')
+    errors.push('Добавьте задачу или товар')
   }
   if (isDelivery.value && !form.address.trim()) {
     errors.push('Для выезда нужен адрес')
@@ -1453,7 +1276,7 @@ async function submit(): Promise<void> {
             <div class="mt-6 border-t border-slate-100 pt-4">
               <h2 class="mb-2 text-sm font-semibold text-slate-900">Начальная цена</h2>
               <p class="mt-1 text-2xl font-semibold tracking-tight tabular-nums text-slate-900">
-                {{ cartItems.length || taskItems.length || draftProducts.length ? formatPrice(cartTotal, cartCurrency) : '—' }}
+                {{ taskItems.length || draftProducts.length ? formatPrice(cartTotal, cartCurrency) : '—' }}
               </p>
               <AppBadge class="mt-2" :tone="PAYMENT_STATUS_META.unpaid.tone">
                 {{ PAYMENT_STATUS_META.unpaid.label }}
@@ -1462,7 +1285,7 @@ async function submit(): Promise<void> {
                 <AppButton
                   block
                   :loading="saving"
-                  :disabled="cartItems.length === 0 && taskItems.length === 0 && draftProducts.length === 0"
+                  :disabled="taskItems.length === 0 && draftProducts.length === 0"
                   @click="submit"
                 >
                   Оформить заказ
@@ -1542,60 +1365,6 @@ async function submit(): Promise<void> {
                 </div>
               </div>
               <p v-else class="mt-2 text-sm text-slate-400">Задач пока нет</p>
-            </section>
-
-            <section v-if="!canManageOrders || cartItems.length">
-              <div class="flex items-center justify-between gap-3">
-                <h2 class="text-sm font-semibold text-slate-900">Услуги</h2>
-                <AppButton
-                  v-if="!canManageOrders"
-                  size="sm"
-                  variant="secondary"
-                  @click="openAddService"
-                >
-                  <template #icon><AppIcon name="plus" class="size-4" /></template>
-                  Услуга
-                </AppButton>
-              </div>
-
-              <div v-if="cartItems.length" class="mt-3 space-y-2">
-                <div
-                  v-for="item in cartItems"
-                  :key="item.key"
-                  class="rounded-xl border border-slate-200 bg-slate-50/40 p-3"
-                >
-                  <div class="flex items-start justify-between gap-3">
-                    <div class="min-w-0">
-                      <p class="truncate text-sm font-medium text-slate-900">{{ item.service.name }}</p>
-                      <p v-if="optionSummary(item.service, item.options)" class="mt-1 text-xs text-slate-500">
-                        {{ optionSummary(item.service, item.options) }}
-                      </p>
-                      <p v-if="item.comment" class="mt-1 whitespace-pre-line text-xs text-slate-500">
-                        Комментарий: {{ item.comment }}
-                      </p>
-                      <p class="mt-1 text-xs text-slate-400">
-                        {{ item.quantity }} × {{ formatPrice(item.unitPrice, item.service.currency) }}
-                      </p>
-                    </div>
-                    <div class="shrink-0 text-right">
-                      <p class="text-sm font-semibold tabular-nums text-slate-900">
-                        {{ formatPrice(item.quantity * item.unitPrice, item.service.currency) }}
-                      </p>
-                      <a-button
-                        type="text"
-                        danger
-                        shape="circle"
-                        size="small"
-                        aria-label="Удалить услугу"
-                        @click="removeItem(item.key)"
-                      >
-                        <template #icon><AppIcon name="close" class="size-4" /></template>
-                      </a-button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-              <p v-else class="mt-2 text-sm text-slate-400">Услуг пока нет</p>
             </section>
 
             <section v-if="canManageOrders || draftProducts.length">
@@ -1734,66 +1503,6 @@ async function submit(): Promise<void> {
           Отмена
         </AppButton>
         <AppButton @click="saveManualEquipment">Добавить</AppButton>
-      </template>
-    </AppModal>
-
-    <AppModal
-      v-if="showAddService"
-      title="Добавить услугу"
-      @close="showAddService = false"
-    >
-      <div v-if="loading" class="py-6 text-center text-sm text-slate-500">Загрузка…</div>
-      <div v-else-if="services.length === 0" class="rounded-xl border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500">
-        В каталоге пока нет активных услуг.
-      </div>
-      <div v-else class="space-y-4">
-        <AppSelect
-          v-model="selectedServiceId"
-          label="Услуга"
-          :options="services.map((service) => ({ value: service.id, label: service.name }))"
-        />
-
-        <div v-if="selectedService" class="rounded-xl border border-slate-200 p-3">
-          <div class="flex items-center justify-between gap-3">
-            <p class="text-sm font-medium text-slate-900">{{ selectedService.name }}</p>
-            <span class="text-sm font-semibold text-slate-900">
-              {{ formatPrice(unitPrice(selectedService, selectedOptions), selectedService.currency) }}
-            </span>
-          </div>
-          <p v-if="selectedService.description" class="mt-1 text-xs text-slate-500">
-            {{ selectedService.description }}
-          </p>
-
-          <div class="mt-3">
-            <ServiceOptionsFields
-              v-model="selectedOptions"
-              :options="selectedService.options"
-            />
-          </div>
-        </div>
-
-        <div>
-          <label class="mb-1.5 block text-sm font-medium text-slate-700">Количество</label>
-          <a-input-number
-            v-model:value="quantity"
-            :min="1"
-            :max="1000"
-            class="w-full"
-          />
-        </div>
-
-        <AppTextarea
-          v-model="serviceComment"
-          label="Комментарий к услуге"
-          :rows="2"
-        />
-
-        <p v-if="addError" class="hidden">{{ addError }}</p>
-      </div>
-
-      <template #footer>
-        <AppButton variant="secondary" @click="showAddService = false">Отмена</AppButton>
-        <AppButton :disabled="!selectedService" @click="addToCart">Добавить</AppButton>
       </template>
     </AppModal>
 

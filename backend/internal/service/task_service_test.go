@@ -70,6 +70,19 @@ func (r *fakeReturnRepo) FindLatestByTask(_ context.Context, taskID uuid.UUID) (
 	return nil, repository.ErrNotFound
 }
 
+func (r *fakeReturnRepo) FindByOrderProduct(
+	_ context.Context,
+	orderProductID uuid.UUID,
+) (*domain.OrderReturn, error) {
+	for _, item := range r.items {
+		if item.OrderProductID != nil && *item.OrderProductID == orderProductID {
+			clone := *item
+			return &clone, nil
+		}
+	}
+	return nil, repository.ErrNotFound
+}
+
 func (r *fakeReturnRepo) ListByOrder(_ context.Context, orderID uuid.UUID) ([]domain.OrderReturn, error) {
 	var result []domain.OrderReturn
 	for _, item := range r.items {

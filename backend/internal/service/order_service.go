@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -18,7 +17,7 @@ import (
 )
 
 const (
-	maxOrderItems     = 50
+	maxOrderProducts  = 50
 	maxItemQuantity   = 1000
 	maxCommentLength  = 2000
 	maxContactNameLen = 200
@@ -30,14 +29,6 @@ type orderNumberAllocator interface {
 
 type orderDraftReplacer interface {
 	ReplaceDraft(ctx context.Context, draftID uuid.UUID, order *domain.Order) error
-}
-
-// CreateOrderItemInput — одна позиция создаваемого заказа.
-type CreateOrderItemInput struct {
-	ServiceID uuid.UUID
-	Comment   string
-	Options   map[string]string
-	Quantity  int
 }
 
 // CreateOrderTaskInput — задача, создаваемая вместе с заказом.
@@ -61,7 +52,6 @@ type CreateOrderInput struct {
 
 	ClientID   *uuid.UUID
 	EngineerID *uuid.UUID
-	Items      []CreateOrderItemInput
 	Tasks      []CreateOrderTaskInput
 	Products   []CreateOrderProductInput
 	Equipment  []OrderEquipmentInput
@@ -150,7 +140,6 @@ type ListOrdersInput struct {
 	Status     *domain.OrderStatus
 	ClientID   *uuid.UUID
 	EngineerID *uuid.UUID
-	ServiceID  *uuid.UUID
 	IsAsap     *bool
 	Search     string
 	DateFrom   *time.Time
@@ -162,7 +151,6 @@ type ListOrdersInput struct {
 type OrderService struct {
 	orders         repository.OrderRepository
 	users          repository.UserRepository
-	services       repository.ServiceRepository
 	products       repository.ProductRepository
 	equipment      repository.EquipmentRepository
 	equipmentTypes repository.EquipmentTypeRepository
@@ -179,14 +167,12 @@ type OrderService struct {
 func NewOrderService(
 	orders repository.OrderRepository,
 	users repository.UserRepository,
-	services repository.ServiceRepository,
 	competencies repository.CompetencyRepository,
 	taskManager ...*TaskManagement,
 ) *OrderService {
 	result := &OrderService{
 		orders:       orders,
 		users:        users,
-		services:     services,
 		competencies: competencies,
 	}
 	if len(taskManager) > 0 {
@@ -245,8 +231,8 @@ func (s *OrderService) WithAttachments(attachments attachmentStorageCleanup) *Or
 
 // Create создаёт заказ-корзину, проверяет опции и считает цены.
 func (s *OrderService) Create(ctx context.Context, input CreateOrderInput) (*domain.Order, error) {
-	if !input.ActorRole.Valid() || input.ActorRole == domain.RoleEngineer {
-		return nil, fmt.Errorf("%w: создавать заказы может клиент или менеджер", ErrForbidden)
+	if input.ActorRole != domain.RoleManager && input.ActorRole != domain.RoleAdmin {
+		return nil, fmt.Errorf("%w: создавать заказы может менеджер или администратор", ErrForbidden)
 	}
 	if input.Draft && input.DraftID != nil {
 		return nil, invalid("нельзя одновременно создать черновик и заполнить существующий")
@@ -334,11 +320,6 @@ func (s *OrderService) Create(ctx context.Context, input CreateOrderInput) (*dom
 		order.DueDate = &due
 	}
 
-	if len(input.Tasks) > 0 && len(input.Items) > 0 {
-		return nil, invalid("в заказе нельзя одновременно передавать items и tasks")
-	}
-
-	var items []domain.OrderItem
 	currency := "RUB"
 	if len(input.Tasks) > 0 {
 		if input.ActorRole != domain.RoleManager && input.ActorRole != domain.RoleAdmin {
@@ -347,24 +328,13 @@ func (s *OrderService) Create(ctx context.Context, input CreateOrderInput) (*dom
 		if s.taskManager == nil {
 			return nil, fmt.Errorf("task manager is not configured")
 		}
-		order.Items = []domain.OrderItem{}
-		order.Currency = currency
-	} else if len(input.Items) > 0 {
-		var err error
-		items, _, currency, err = s.buildItems(ctx, order.ID, input.Items)
-		if err != nil {
-			return nil, err
-		}
-		order.Items = items
 		order.Currency = currency
 	} else if len(input.Products) > 0 {
-		order.Items = []domain.OrderItem{}
 		order.Currency = currency
 	} else if input.Draft {
-		order.Items = []domain.OrderItem{}
 		order.Currency = currency
 	} else {
-		return nil, invalid("заказ должен содержать услугу, задачу или товар")
+		return nil, invalid("заказ должен содержать задачу или товар")
 	}
 
 	equipment, err := buildEquipment(input.Equipment)
@@ -445,7 +415,7 @@ func (s *OrderService) Create(ctx context.Context, input CreateOrderInput) (*dom
 	if input.Draft {
 		initialStatus = domain.OrderStatusNew
 		initialComment = "Заказ создан"
-	} else if len(order.Tasks) == 0 && len(order.Items) == 0 && len(order.Products) > 0 {
+	} else if len(order.Tasks) == 0 && len(order.Products) > 0 {
 		initialStatus = domain.OrderStatusReady
 		initialComment = "Заказ создан и готов: только товары"
 	}
@@ -685,7 +655,6 @@ func (s *OrderService) List(ctx context.Context, input ListOrdersInput) ([]domai
 
 	filter := repository.OrderFilter{
 		Status:    input.Status,
-		ServiceID: input.ServiceID,
 		IsAsap:    input.IsAsap,
 		Search:    input.Search,
 		DateFrom:  input.DateFrom,
@@ -788,118 +757,6 @@ func hasClaimableTask(order *domain.Order) bool {
 		}
 	}
 	return false
-}
-
-// CompleteItem отмечает отдельную услугу в заказе выполненной.
-//
-// Перед отметкой обязательно заполняется WorkDone. Отметить услугу может
-// менеджер или администратор; заказ должен быть в работе.
-func (s *OrderService) CompleteItem(
-	ctx context.Context,
-	actorID uuid.UUID,
-	role domain.Role,
-	orderID, itemID uuid.UUID,
-	workDone string,
-) (*domain.Order, error) {
-	if role != domain.RoleManager && role != domain.RoleAdmin {
-		return nil, fmt.Errorf("%w: отметить услугу может менеджер", ErrForbidden)
-	}
-
-	order, err := s.findOrder(ctx, orderID)
-	if err != nil {
-		return nil, err
-	}
-	if order.Status != domain.OrderStatusFormed {
-		return nil, conflict("отметить услугу можно только в оформленном заказе")
-	}
-
-	var item *domain.OrderItem
-	for index := range order.Items {
-		if order.Items[index].ID == itemID {
-			item = &order.Items[index]
-			break
-		}
-	}
-	if item == nil {
-		return nil, fmt.Errorf("%w: услуга не найдена в заказе", ErrNotFound)
-	}
-	if item.CompletedAt != nil {
-		return nil, conflict("эта услуга уже отмечена как выполненная")
-	}
-
-	workDone = strings.TrimSpace(workDone)
-	if workDone == "" {
-		return nil, invalid("заполните, что сделано по услуге")
-	}
-	if len(workDone) > maxCommentLength {
-		return nil, invalid("описание выполненной работы слишком длинное")
-	}
-
-	now := time.Now().UTC()
-	item.WorkDone = workDone
-	item.CompletedAt = &now
-	if err := s.orders.UpdateItem(ctx, item); err != nil {
-		return nil, mapRepositoryError(err)
-	}
-	if err := syncOrderWorkStatus(ctx, s.orders, order.ID, actorID); err != nil {
-		return nil, err
-	}
-	return s.findOrder(ctx, order.ID)
-}
-
-// UpdateItemPrice повышает стоимость услуги в ходе работы.
-func (s *OrderService) UpdateItemPrice(
-	ctx context.Context,
-	actorID uuid.UUID,
-	role domain.Role,
-	orderID, itemID uuid.UUID,
-	newPrice float64,
-	comment string,
-) (*domain.Order, error) {
-	if role != domain.RoleManager && role != domain.RoleAdmin {
-		return nil, fmt.Errorf("%w: менять цену может менеджер", ErrForbidden)
-	}
-
-	order, err := s.findOrder(ctx, orderID)
-	if err != nil {
-		return nil, err
-	}
-	if order.Status == domain.OrderStatusCompleted {
-		return nil, conflict("нельзя менять цену в завершённом заказе")
-	}
-
-	var item *domain.OrderItem
-	for index := range order.Items {
-		if order.Items[index].ID == itemID {
-			item = &order.Items[index]
-			break
-		}
-	}
-	if item == nil {
-		return nil, fmt.Errorf("%w: услуга не найдена в заказе", ErrNotFound)
-	}
-	if newPrice <= item.UnitPrice {
-		return nil, invalid("новая цена должна быть выше текущей")
-	}
-	if item.InitialUnitPrice <= 0 {
-		item.InitialUnitPrice = item.UnitPrice
-	}
-
-	comment = strings.TrimSpace(comment)
-	if len(comment) > maxCommentLength {
-		return nil, invalid("комментарий к изменению цены слишком длинный")
-	}
-
-	now := time.Now().UTC()
-	item.UnitPrice = newPrice
-	item.PriceAdjustmentComment = comment
-	item.PriceAdjustedAt = &now
-	item.RecalculateTotal()
-
-	if err := s.orders.UpdateItemPrice(ctx, item); err != nil {
-		return nil, mapRepositoryError(err)
-	}
-	return s.findOrder(ctx, order.ID)
 }
 
 // SetStatus вручную меняет статус заказа (менеджер/администратор).
@@ -1024,8 +881,7 @@ func (s *OrderService) ConfirmPayment(
 	if order.Status == domain.OrderStatusCompleted {
 		return order, nil
 	}
-	if order.PaymentStatus == domain.PaymentStatusRefunded ||
-		order.PaymentStatus == domain.PaymentStatusPartialRefunded {
+	if order.PaymentStatus == domain.PaymentStatusRefunded {
 		return nil, conflict("нельзя подтвердить оплату заказа с возвратом")
 	}
 	if order.Status != domain.OrderStatusReady {
@@ -1035,6 +891,9 @@ func (s *OrderService) ConfirmPayment(
 		return nil, conflict("нельзя подтвердить оплату: не все задачи выполнены")
 	}
 	balance := roundMoney(order.TotalPrice - (order.PaidAmount - order.RefundedAmount))
+	if order.PaymentStatus == domain.PaymentStatusPartialRefunded && balance > 0 {
+		return nil, conflict("нельзя подтвердить оплату заказа с возвратом")
+	}
 	if balance > 0 {
 		operation := &domain.OrderPaymentOperation{
 			OrderID:     order.ID,
@@ -1507,7 +1366,7 @@ func (s *OrderService) buildOrderProducts(
 	if role != domain.RoleManager && role != domain.RoleAdmin {
 		return nil, fmt.Errorf("%w: товары в заказ может добавлять менеджер или администратор", ErrForbidden)
 	}
-	if len(inputs) > maxOrderItems {
+	if len(inputs) > maxOrderProducts {
 		return nil, invalid("слишком много товаров в заказе")
 	}
 
@@ -1740,196 +1599,6 @@ func (s *OrderService) assignProductAsEquipment(
 		createdLinks = append(createdLinks, *link)
 	}
 	return createdLinks, nil
-}
-
-func (s *OrderService) buildItems(
-	ctx context.Context,
-	orderID uuid.UUID,
-	inputs []CreateOrderItemInput,
-) ([]domain.OrderItem, float64, string, error) {
-	if len(inputs) == 0 {
-		return nil, 0, "", invalid("заказ должен содержать хотя бы одну услугу")
-	}
-	if len(inputs) > maxOrderItems {
-		return nil, 0, "", invalid("слишком много позиций в заказе")
-	}
-
-	items := make([]domain.OrderItem, 0, len(inputs))
-	serviceCache := make(map[uuid.UUID]*domain.Service, len(inputs))
-	var total float64
-	currency := ""
-
-	for index, input := range inputs {
-		if input.Quantity < 1 || input.Quantity > maxItemQuantity {
-			return nil, 0, "", invalid("количество должно быть от 1 до %d", maxItemQuantity)
-		}
-
-		service, exists := serviceCache[input.ServiceID]
-		if !exists {
-			loaded, err := s.services.FindByID(ctx, input.ServiceID)
-			if errors.Is(err, repository.ErrNotFound) {
-				return nil, 0, "", invalid("услуга не найдена")
-			}
-			if err != nil {
-				return nil, 0, "", err
-			}
-			if !loaded.IsActive {
-				return nil, 0, "", invalid("услуга %q недоступна", loaded.Name)
-			}
-			service = loaded
-			serviceCache[input.ServiceID] = service
-		}
-
-		selected, unitPrice, err := buildSelectedOptions(service, input.Options)
-		if err != nil {
-			return nil, 0, "", err
-		}
-		if unitPrice < 0 {
-			return nil, 0, "", invalid("цена услуги не может быть отрицательной")
-		}
-
-		itemCurrency := service.Currency
-		if itemCurrency == "" {
-			itemCurrency = "RUB"
-		}
-		if currency == "" {
-			currency = itemCurrency
-		} else if currency != itemCurrency {
-			return nil, 0, "", invalid("в заказе нельзя смешивать валюты")
-		}
-
-		item := domain.OrderItem{
-			OrderID:          orderID,
-			ServiceID:        service.ID,
-			ServiceName:      service.Name,
-			TechnicalDocURL:  service.TechnicalDocURL,
-			Options:          selected,
-			Quantity:         input.Quantity,
-			Comment:          strings.TrimSpace(input.Comment),
-			UnitPrice:        unitPrice,
-			TotalPrice:       unitPrice * float64(input.Quantity),
-			InitialUnitPrice: unitPrice,
-			Position:         index,
-		}
-		items = append(items, item)
-		total += item.TotalPrice
-	}
-
-	return items, total, currency, nil
-}
-
-func buildSelectedOptions(
-	service *domain.Service,
-	values map[string]string,
-) (domain.SelectedOptions, float64, error) {
-	definitions := make(map[string]domain.ServiceOption, len(service.Options))
-	for _, option := range service.Options {
-		definitions[option.Key] = option
-	}
-
-	for key := range values {
-		if _, exists := definitions[key]; !exists {
-			return nil, 0, invalid("неизвестная опция %q", key)
-		}
-	}
-
-	selected := make(domain.SelectedOptions, 0, len(service.Options))
-	unitPrice := service.BasePrice
-
-	for _, option := range service.Options {
-		raw := strings.TrimSpace(values[option.Key])
-		if raw == "" {
-			if option.Required {
-				return nil, 0, invalid("опция %q обязательна", option.Label)
-			}
-			continue
-		}
-
-		switch option.Type {
-		case domain.OptionTypeSelect:
-			var selectedChoice *domain.ServiceOptionChoice
-			for index := range option.Choices {
-				if option.Choices[index].Value == raw {
-					selectedChoice = &option.Choices[index]
-					break
-				}
-			}
-			if selectedChoice == nil {
-				return nil, 0, invalid("недопустимое значение опции %q", option.Label)
-			}
-			unitPrice += selectedChoice.PriceDelta
-			selected = append(selected, domain.SelectedOption{
-				Key:        option.Key,
-				Label:      option.Label,
-				Value:      selectedChoice.Value,
-				ValueLabel: selectedChoice.Label,
-				PriceDelta: selectedChoice.PriceDelta,
-			})
-
-		case domain.OptionTypeBoolean:
-			booleanValue, err := strconv.ParseBool(raw)
-			if err != nil {
-				return nil, 0, invalid("опция %q должна быть true или false", option.Label)
-			}
-			value, label := "false", "Нет"
-			if booleanValue {
-				value, label = "true", "Да"
-			}
-			selected = append(selected, domain.SelectedOption{
-				Key:        option.Key,
-				Label:      option.Label,
-				Value:      value,
-				ValueLabel: label,
-			})
-
-		case domain.OptionTypeNumber:
-			if _, err := strconv.ParseFloat(raw, 64); err != nil {
-				return nil, 0, invalid("опция %q должна быть числом", option.Label)
-			}
-			selected = append(selected, domain.SelectedOption{
-				Key:        option.Key,
-				Label:      option.Label,
-				Value:      raw,
-				ValueLabel: raw,
-			})
-
-		case domain.OptionTypeQuantity:
-			value, err := strconv.ParseFloat(raw, 64)
-			if err != nil || math.IsNaN(value) || math.IsInf(value, 0) {
-				return nil, 0, invalid("опция %q должна быть числом", option.Label)
-			}
-			if option.Min != nil && value < *option.Min {
-				return nil, 0, invalid("опция %q не может быть меньше %v", option.Label, *option.Min)
-			}
-			if option.Max != nil && value > *option.Max {
-				return nil, 0, invalid("опция %q не может быть больше %v", option.Label, *option.Max)
-			}
-			amount := math.Round(value*option.PricePerUnit*100) / 100
-			unitPrice = roundMoney(unitPrice + amount)
-			selected = append(selected, domain.SelectedOption{
-				Key:          option.Key,
-				Label:        option.Label,
-				Value:        raw,
-				ValueLabel:   fmt.Sprintf("%s %s", raw, option.Unit),
-				PriceDelta:   amount,
-				Unit:         option.Unit,
-				PricePerUnit: option.PricePerUnit,
-			})
-
-		case domain.OptionTypeText:
-			selected = append(selected, domain.SelectedOption{
-				Key:        option.Key,
-				Label:      option.Label,
-				Value:      raw,
-				ValueLabel: raw,
-			})
-
-		default:
-			return nil, 0, invalid("опция %q имеет неизвестный тип", option.Label)
-		}
-	}
-
-	return selected, unitPrice, nil
 }
 
 func roundMoney(value float64) float64 {

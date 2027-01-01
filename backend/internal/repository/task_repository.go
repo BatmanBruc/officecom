@@ -437,7 +437,7 @@ func (r *taskRepository) Delete(ctx context.Context, id uuid.UUID) error {
 func (r *taskRepository) taskWithDetails(db *gorm.DB) *gorm.DB {
 	return db.
 		Joins("LEFT JOIN orders ON orders.id = tasks.order_id").
-		Select("tasks.*, COALESCE(orders.status, '') AS order_status, COALESCE(orders.payment_status, '') AS order_payment_status, COALESCE(orders.is_asap, false) AS order_is_asap").
+		Select("tasks.*, COALESCE(orders.status, '') AS order_status, COALESCE(orders.payment_status, '') AS order_payment_status, COALESCE(orders.is_asap, false) AS order_is_asap, COALESCE((SELECT code FROM task_types WHERE task_types.id = tasks.task_type_id), '') AS task_type_code").
 		Preload("Engineer").
 		Preload("Equipment").
 		Preload("Services").

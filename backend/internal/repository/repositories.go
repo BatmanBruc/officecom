@@ -8,7 +8,6 @@ type Repositories struct {
 	Competencies        CompetencyRepository
 	Services            ServiceRepository
 	Orders              OrderRepository
-	OrderItems          OrderItemRepository
 	OrderStatusHistory  OrderStatusHistoryRepository
 	Returns             ReturnRepository
 	Notifications       NotificationRepository
@@ -35,7 +34,6 @@ func New(db *gorm.DB) *Repositories {
 		Competencies:        newCompetencyRepository(db),
 		Services:            newServiceRepository(db),
 		Orders:              newOrderRepository(db),
-		OrderItems:          newOrderItemRepository(db),
 		OrderStatusHistory:  newOrderStatusHistoryRepository(db),
 		Returns:             newReturnRepository(db),
 		Notifications:       newNotificationRepository(db),

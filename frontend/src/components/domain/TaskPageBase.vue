@@ -37,6 +37,7 @@ import type {
 } from '@/types'
 import { errorText, showErrors } from '@/utils/errors'
 import { formatDateTime, formatPersonName, shortId } from '@/utils/format'
+import { optionsToValues, serviceOptionSummary } from '@/utils/serviceOptions'
 import {
   activeTaskFields,
   cashRegisterWorkflowRows,
@@ -273,12 +274,20 @@ const freeServiceOptions = computed(() =>
 const serviceFieldLabel = computed(() =>
   serviceGroups.value.length === 1 ? serviceGroups.value[0].name : 'Услуги',
 )
-const showNonOrdinaryServices = computed(
+const serviceOptionRows = computed(() =>
+  (task.value?.services ?? [])
+    .filter((item) => (item.options ?? []).length > 0)
+    .map((item) => ({
+      id: item.id,
+      serviceName: item.service_name,
+      summary: serviceOptionSummary(item.options ?? []),
+    })),
+)
+const showTaskServices = computed(
   () =>
-    !isOrdinaryTask.value &&
-    (Boolean(task.value?.services.length) ||
-      serviceGroups.value.length > 0 ||
-      freeServiceMode.value),
+    Boolean(task.value?.services.length) ||
+    (!isOrdinaryTask.value &&
+      (serviceGroups.value.length > 0 || freeServiceMode.value)),
 )
 const canEditOrdinaryServices = computed(() => {
   const current = task.value
@@ -639,10 +648,12 @@ function openTaskEdit(): void {
               task_type_service_id: item.task_type_service_id,
               service_id: item.service_id,
               quantity: item.quantity,
+              options: optionsToValues(item.options),
             }
           : {
               service_id: item.service_id,
               quantity: item.quantity,
+              options: optionsToValues(item.options),
             },
       ),
     product_selections: current.products
@@ -895,12 +906,21 @@ async function saveServices(): Promise<void> {
   const existingByService = new Map(
     current.services.map((service) => [service.service_id, service.quantity]),
   )
+  const existingOptionsByTemplate = new Map(
+    current.services
+      .filter((service) => service.task_type_service_id)
+      .map((service) => [service.task_type_service_id, optionsToValues(service.options)]),
+  )
+  const existingOptionsByService = new Map(
+    current.services.map((service) => [service.service_id, optionsToValues(service.options)]),
+  )
   const services: OrderTaskPayload['service_selections'] = []
   if (freeServiceMode.value) {
     for (const serviceId of selectedFreeServiceIds.value) {
       services.push({
         service_id: serviceId,
         quantity: existingByService.get(serviceId) ?? 1,
+        options: existingOptionsByService.get(serviceId) ?? {},
       })
     }
   } else {
@@ -914,6 +934,7 @@ async function saveServices(): Promise<void> {
         task_type_service_id: template.id,
         service_id: template.service_id,
         quantity: existingByTemplate.get(template.id) ?? template.quantity ?? 1,
+        options: existingOptionsByTemplate.get(template.id) ?? {},
       })
     }
   }
@@ -1219,7 +1240,7 @@ onUnmounted(() => {
       </section>
 
       <section
-        v-if="showNonOrdinaryServices"
+        v-if="showTaskServices"
         class="rounded-2xl border border-slate-200 bg-white px-4 py-3"
       >
         <div class="flex items-start justify-between gap-2">
@@ -1239,7 +1260,20 @@ onUnmounted(() => {
             <template v-if="service.quantity > 1"> × {{ service.quantity }}</template>
           </AppBadge>
         </div>
-        <p v-else class="mt-1 text-sm text-slate-400">—</p>
+        <dl
+          v-if="serviceOptionRows.length"
+          class="mt-2 space-y-1 text-sm text-slate-700"
+        >
+          <div
+            v-for="row in serviceOptionRows"
+            :key="row.id"
+            class="flex flex-wrap gap-x-2"
+          >
+            <dt class="text-slate-400">{{ row.serviceName }}:</dt>
+            <dd>{{ row.summary }}</dd>
+          </div>
+        </dl>
+        <p v-if="!task.services.length" class="mt-1 text-sm text-slate-400">—</p>
       </section>
 
       <section
@@ -1781,15 +1815,30 @@ onUnmounted(() => {
           class="sm:col-span-2"
         >
           <dt class="text-xs text-slate-400">Услуги</dt>
-          <dd v-if="task.services.length" class="mt-0.5 flex flex-wrap gap-1.5">
-            <AppBadge
-              v-for="service in task.services"
-              :key="service.id"
-              tone="info"
+          <dd v-if="task.services.length" class="mt-0.5">
+            <div class="flex flex-wrap gap-1.5">
+              <AppBadge
+                v-for="service in task.services"
+                :key="service.id"
+                tone="info"
+              >
+                {{ service.service_name }}
+                <template v-if="service.quantity > 1"> × {{ service.quantity }}</template>
+              </AppBadge>
+            </div>
+            <dl
+              v-if="serviceOptionRows.length"
+              class="mt-2 space-y-1 text-sm text-slate-700"
             >
-              {{ service.service_name }}
-              <template v-if="service.quantity > 1"> × {{ service.quantity }}</template>
-            </AppBadge>
+              <div
+                v-for="row in serviceOptionRows"
+                :key="row.id"
+                class="flex flex-wrap gap-x-2"
+              >
+                <dt class="text-slate-400">{{ row.serviceName }}:</dt>
+                <dd>{{ row.summary }}</dd>
+              </div>
+            </dl>
           </dd>
           <dd v-else class="mt-0.5 text-slate-400">—</dd>
         </div>

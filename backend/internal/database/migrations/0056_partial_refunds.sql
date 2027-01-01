@@ -3,6 +3,13 @@ ALTER TABLE orders
     ADD COLUMN IF NOT EXISTS paid_amount numeric(12,2) NOT NULL DEFAULT 0,
     ADD COLUMN IF NOT EXISTS refunded_amount numeric(12,2) NOT NULL DEFAULT 0;
 
+ALTER TABLE orders DROP CONSTRAINT IF EXISTS chk_orders_payment_status;
+ALTER TABLE orders DROP CONSTRAINT IF EXISTS orders_payment_status_check;
+
+ALTER TABLE orders
+    ADD CONSTRAINT chk_orders_payment_status
+    CHECK (payment_status IN ('unpaid', 'paid', 'partial_refunded', 'refunded'));
+
 UPDATE orders o
 SET refunded_amount = COALESCE((
     SELECT SUM(r.amount)
@@ -28,10 +35,3 @@ SET payment_status = CASE
     ELSE payment_status
 END
 WHERE payment_status IN ('paid', 'refunded');
-
-ALTER TABLE orders DROP CONSTRAINT IF EXISTS chk_orders_payment_status;
-ALTER TABLE orders DROP CONSTRAINT IF EXISTS orders_payment_status_check;
-
-ALTER TABLE orders
-    ADD CONSTRAINT chk_orders_payment_status
-    CHECK (payment_status IN ('unpaid', 'paid', 'partial_refunded', 'refunded'));

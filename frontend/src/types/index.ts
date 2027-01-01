@@ -121,25 +121,6 @@ export interface OrderStatusHistory {
   created_at: string
 }
 
-export interface OrderItem {
-  id: string
-  service_id: string
-  service?: Service | null
-  service_name: string
-  technical_doc_url: string
-  options: SelectedOption[]
-  quantity: number
-  comment: string
-  unit_price: number
-  total_price: number
-  initial_unit_price: number
-  price_adjustment_comment: string
-  price_adjusted_at?: string | null
-  work_done: string
-  completed_at: string | null
-  position: number
-}
-
 export interface OrderEquipment {
   id: string
   name: string
@@ -241,6 +222,7 @@ export interface OrderTask {
   master?: string
   task_type_id?: string | null
   task_type_name: string
+  task_type_code?: string
   engineer_id?: string | null
   engineer?: OrderParticipant | null
   status: TaskStatus
@@ -312,7 +294,6 @@ export interface Order {
   status: OrderStatus
   status_code?: number
 
-  items: OrderItem[]
   tasks?: OrderTask[]
   products?: OrderProduct[]
   returns?: OrderReturn[]
@@ -349,17 +330,6 @@ export interface Order {
   updated_at: string
 }
 
-/** Позиция в публичном представлении заказа. */
-export interface PublicOrderItem {
-  id: string
-  service_name: string
-  technical_doc_url: string
-  options: SelectedOption[]
-  quantity: number
-  unit_price: number
-  total_price: number
-}
-
 export interface PublicOrderTask {
   id: string
   task_type_name: string
@@ -374,7 +344,6 @@ export interface PublicOrder {
   id: string
   status: OrderStatus
   status_code?: number
-  items: PublicOrderItem[]
   tasks: PublicOrderTask[]
   manager_phone: string | null
   fulfillment_type: FulfillmentType
@@ -388,17 +357,6 @@ export interface PublicOrder {
   payments: OrderPaymentOperation[]
   status_history: OrderStatusHistory[]
   created_at: string
-}
-
-/** Значения опций: ключ опции → выбранное значение. */
-export type OrderOptionValues = Record<string, string>
-
-export interface CreateOrderItemPayload {
-  service_id: string
-  cartridge_id?: string
-  comment?: string
-  options?: OrderOptionValues
-  quantity: number
 }
 
 export interface OrderEquipmentPayload {
@@ -419,7 +377,6 @@ export interface CreateOrderProductPayload {
 export interface CreateOrderPayload {
   draft?: boolean
   draft_id?: string
-  items?: CreateOrderItemPayload[]
   tasks?: OrderTaskPayload[]
   products?: CreateOrderProductPayload[]
   equipment?: OrderEquipmentPayload[]
@@ -453,7 +410,6 @@ export interface OrderListParams {
   status?: OrderStatus
   client_id?: string
   engineer_id?: string
-  service_id?: string
   is_asap?: boolean
   search?: string
   date_from?: string

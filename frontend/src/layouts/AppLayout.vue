@@ -65,7 +65,6 @@ const allNavItems = computed<NavItem[]>(() => {
     case 'client':
       return [
         { label: 'Мои заказы', to: '/orders', icon: 'orders', section: 'orders' },
-        { label: 'Новый заказ', to: '/orders/new', icon: 'plus', section: 'orders' },
       ]
     default:
       return []

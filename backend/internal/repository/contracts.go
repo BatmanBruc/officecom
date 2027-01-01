@@ -40,7 +40,6 @@ type OrderFilter struct {
 	ClientID       *uuid.UUID
 	EngineerID     *uuid.UUID
 	TaskEngineerID *uuid.UUID
-	ServiceID      *uuid.UUID
 	IsAsap         *bool
 	Search         string
 	DateFrom       *time.Time
@@ -259,8 +258,6 @@ type OrderRepository interface {
 	Create(ctx context.Context, order *domain.Order) error
 	Update(ctx context.Context, order *domain.Order) error
 	Delete(ctx context.Context, id uuid.UUID) error
-	UpdateItem(ctx context.Context, item *domain.OrderItem) error
-	UpdateItemPrice(ctx context.Context, item *domain.OrderItem) error
 	UpdateEquipment(ctx context.Context, order *domain.Order) error
 	AddEquipment(ctx context.Context, equipment *domain.OrderEquipment) error
 	AddProduct(ctx context.Context, product *domain.OrderProduct) error
@@ -271,7 +268,6 @@ type OrderRepository interface {
 	FindProduct(ctx context.Context, orderID, productID uuid.UUID) (*domain.OrderProduct, error)
 	DeleteProduct(ctx context.Context, product *domain.OrderProduct) error
 	RecalculateTotal(ctx context.Context, orderID uuid.UUID) error
-	UpdateWithItems(ctx context.Context, order *domain.Order) error
 	UpdateWithHistory(ctx context.Context, order *domain.Order, history *domain.OrderStatusHistory) error
 	FindByID(ctx context.Context, id uuid.UUID) (*domain.Order, error)
 	FindByPublicToken(ctx context.Context, token string) (*domain.Order, error)
@@ -287,15 +283,6 @@ type ReturnRepository interface {
 	FindLatestByTask(ctx context.Context, taskID uuid.UUID) (*domain.OrderReturn, error)
 	FindByOrderProduct(ctx context.Context, orderProductID uuid.UUID) (*domain.OrderReturn, error)
 	ListByOrder(ctx context.Context, orderID uuid.UUID) ([]domain.OrderReturn, error)
-}
-
-// OrderItemRepository — доступ к позициям заказов.
-type OrderItemRepository interface {
-	Create(ctx context.Context, item *domain.OrderItem) error
-	Update(ctx context.Context, item *domain.OrderItem) error
-	FindByID(ctx context.Context, id uuid.UUID) (*domain.OrderItem, error)
-	ListByOrderID(ctx context.Context, orderID uuid.UUID) ([]domain.OrderItem, error)
-	Delete(ctx context.Context, id uuid.UUID) error
 }
 
 // OrderStatusHistoryRepository — доступ к истории статусов заказов.

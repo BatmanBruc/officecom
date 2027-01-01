@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -10,12 +9,10 @@ import (
 	"github.com/google/uuid"
 
 	"officecom/backend/internal/domain"
-	"officecom/backend/internal/repository"
 )
 
 // UpdateOrderInput — частичное редактирование заказа.
 //
-// Состав корзины заменяется целиком через Items (только менеджер/администратор).
 // Статус меняется только отдельными действиями.
 type UpdateOrderInput struct {
 	ActorID   uuid.UUID
@@ -23,7 +20,6 @@ type UpdateOrderInput struct {
 	OrderID   uuid.UUID
 
 	ClientID           *uuid.UUID
-	Items              *[]CreateOrderItemInput
 	Equipment          *[]OrderEquipmentInput
 	ContactName        *string
 	ContactPhone       *string
@@ -50,7 +46,7 @@ func (s *OrderService) Update(ctx context.Context, input UpdateOrderInput) (*dom
 		return nil, fmt.Errorf("%w: редактировать заказ может менеджер", ErrForbidden)
 	}
 
-	if input.ClientID == nil && input.Items == nil && input.Equipment == nil &&
+	if input.ClientID == nil && input.Equipment == nil &&
 		input.ContactName == nil && input.ContactPhone == nil &&
 		input.FulfillmentType == nil && input.Address == nil &&
 		input.Comment == nil && input.IsAsap == nil &&
@@ -67,17 +63,9 @@ func (s *OrderService) Update(ctx context.Context, input UpdateOrderInput) (*dom
 		return nil, conflict("нельзя редактировать завершённый заказ")
 	}
 	if input.ClientID != nil {
-		client, err := s.users.FindByID(ctx, *input.ClientID)
-		if errors.Is(err, repository.ErrNotFound) {
-			return nil, invalid("клиент не найден")
+		if order.ClientID == nil || *order.ClientID != *input.ClientID {
+			return nil, conflict("нельзя изменить клиента заказа")
 		}
-		if err != nil {
-			return nil, mapRepositoryError(err)
-		}
-		if client.Role != domain.RoleClient || !client.IsActive {
-			return nil, invalid("client_id должен указывать на активного клиента")
-		}
-		order.ClientID = input.ClientID
 	}
 
 	if input.ContactName != nil {
@@ -162,22 +150,6 @@ func (s *OrderService) Update(ctx context.Context, input UpdateOrderInput) (*dom
 		order.WorkStartDate = normalizeOrderDate(input.WorkStartDate)
 	}
 
-	itemsChanged := false
-	if input.Items != nil {
-		items, _, currency, err := s.buildItems(ctx, order.ID, *input.Items)
-		if err != nil {
-			return nil, err
-		}
-		if order.EngineerID != nil {
-			if err := s.ensureCompetent(ctx, *order.EngineerID, order.Tasks); err != nil {
-				return nil, err
-			}
-		}
-		order.Items = items
-		order.Currency = currency
-		itemsChanged = true
-	}
-
 	equipmentChanged := false
 	if input.Equipment != nil {
 		equipment, err := buildEquipment(*input.Equipment)
@@ -188,19 +160,6 @@ func (s *OrderService) Update(ctx context.Context, input UpdateOrderInput) (*dom
 		equipmentChanged = true
 	}
 
-	if itemsChanged {
-		if err := s.orders.UpdateWithItems(ctx, order); err != nil {
-			return nil, mapRepositoryError(err)
-		}
-		if err := s.recordEvent(
-			ctx, order, input.ActorID, "items_updated", "Изменён состав услуг заказа",
-		); err != nil {
-			return nil, err
-		}
-		if err := syncOrderWorkStatus(ctx, s.orders, order.ID, input.ActorID); err != nil {
-			return nil, err
-		}
-	}
 	if equipmentChanged {
 		if err := s.orders.UpdateEquipment(ctx, order); err != nil {
 			return nil, mapRepositoryError(err)
@@ -211,7 +170,7 @@ func (s *OrderService) Update(ctx context.Context, input UpdateOrderInput) (*dom
 			return nil, err
 		}
 	}
-	if !itemsChanged && !equipmentChanged {
+	if !equipmentChanged {
 		if err := s.orders.Update(ctx, order); err != nil {
 			return nil, mapRepositoryError(err)
 		}
@@ -224,7 +183,6 @@ type PublicOrder struct {
 	ID              uuid.UUID                  `json:"id"`
 	Status          domain.OrderStatus         `json:"status"`
 	StatusCode      int                        `json:"status_code"`
-	Items           []PublicOrderItem          `json:"items"`
 	Tasks           []PublicOrderTask          `json:"tasks"`
 	ManagerPhone    *string                    `json:"manager_phone"`
 	FulfillmentType domain.FulfillmentType     `json:"fulfillment_type"`
@@ -248,17 +206,6 @@ type PublicOrderPayment struct {
 	Method    string                      `json:"method"`
 	Comment   string                      `json:"comment"`
 	CreatedAt time.Time                   `json:"created_at"`
-}
-
-// PublicOrderItem — позиция публичной карточки без служебных ID.
-type PublicOrderItem struct {
-	ID              uuid.UUID              `json:"id"`
-	ServiceName     string                 `json:"service_name"`
-	TechnicalDocURL string                 `json:"technical_doc_url"`
-	Options         domain.SelectedOptions `json:"options"`
-	Quantity        int                    `json:"quantity"`
-	UnitPrice       float64                `json:"unit_price"`
-	TotalPrice      float64                `json:"total_price"`
 }
 
 // PublicOrderTask — задача в публичной карточке без служебных данных.
@@ -290,19 +237,6 @@ func (s *OrderService) GetPublic(ctx context.Context, token string) (*PublicOrde
 	order, err := s.orders.FindByPublicToken(ctx, token)
 	if err != nil {
 		return nil, mapRepositoryError(err)
-	}
-
-	items := make([]PublicOrderItem, 0, len(order.Items))
-	for _, item := range order.Items {
-		items = append(items, PublicOrderItem{
-			ID:              item.ID,
-			ServiceName:     item.ServiceName,
-			TechnicalDocURL: item.TechnicalDocURL,
-			Options:         item.Options,
-			Quantity:        item.Quantity,
-			UnitPrice:       item.UnitPrice,
-			TotalPrice:      item.TotalPrice,
-		})
 	}
 
 	tasks := make([]PublicOrderTask, 0, len(order.Tasks))
@@ -376,7 +310,6 @@ func (s *OrderService) GetPublic(ctx context.Context, token string) (*PublicOrde
 		ID:              order.ID,
 		Status:          order.Status,
 		StatusCode:      order.Status.Code(),
-		Items:           items,
 		Tasks:           tasks,
 		ManagerPhone:    managerPhone,
 		FulfillmentType: order.FulfillmentType,

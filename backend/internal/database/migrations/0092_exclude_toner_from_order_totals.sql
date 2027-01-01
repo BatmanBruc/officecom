@@ -11,12 +11,6 @@ WITH order_totals AS (
         COALESCE((
             SELECT SUM(parts.amount)
             FROM (
-                SELECT oi.total_price AS amount
-                FROM order_items oi
-                WHERE oi.order_id = o.id
-
-                UNION ALL
-
                 SELECT ts.total_price AS amount
                 FROM task_services ts
                 JOIN tasks t ON t.id = ts.task_id

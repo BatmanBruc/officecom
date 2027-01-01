@@ -84,6 +84,7 @@ type Task struct {
 
 	TaskTypeID   *uuid.UUID `gorm:"type:uuid;index" json:"task_type_id,omitempty"`
 	TaskTypeName string     `gorm:"type:text;not null;default:''" json:"task_type_name"`
+	TaskTypeCode string     `gorm:"->;column:task_type_code" json:"task_type_code,omitempty"`
 
 	EngineerID *uuid.UUID `gorm:"type:uuid;index" json:"engineer_id,omitempty"`
 	Engineer   *User      `gorm:"foreignKey:EngineerID;constraint:OnUpdate:CASCADE,OnDelete:SET NULL;" json:"engineer,omitempty"`

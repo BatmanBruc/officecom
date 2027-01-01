@@ -175,8 +175,8 @@ type SelectedOption struct {
 	PricePerUnit float64 `json:"price_per_unit,omitempty"`
 }
 
-// SelectedOptions — выбранные опции позиции заказа. Хранится в
-// order_items.options (jsonb).
+// SelectedOptions — выбранные опции услуги задачи. Хранится в
+// task_services.options (jsonb).
 type SelectedOptions []SelectedOption
 
 // Value реализует driver.Valuer.

@@ -7,9 +7,8 @@ import CartridgeTaskForm from '@/components/domain/CartridgeTaskForm.vue'
 import CashRegisterTaskForm from '@/components/domain/CashRegisterTaskForm.vue'
 import OrdinaryTaskForm from '@/components/domain/OrdinaryTaskForm.vue'
 import {
-  CARTRIDGE_TASK_TYPE_ID,
-  CASH_REGISTER_TASK_TYPE_ID,
-  ORDINARY_TASK_TYPE_ID,
+  CARTRIDGE_TASK_TYPE_CODE,
+  CASH_REGISTER_TASK_TYPE_CODE,
 } from '@/constants/taskTypes'
 import type { OrderTaskPayload, TaskType, User } from '@/types'
 import { apiErrorText } from '@/utils/errors'
@@ -28,9 +27,8 @@ const props = defineProps<{
 }>()
 
 const taskFormComponents: Record<string, Component> = {
-  [CARTRIDGE_TASK_TYPE_ID]: CartridgeTaskForm,
-  [ORDINARY_TASK_TYPE_ID]: OrdinaryTaskForm,
-  [CASH_REGISTER_TASK_TYPE_ID]: CashRegisterTaskForm,
+  [CARTRIDGE_TASK_TYPE_CODE]: CartridgeTaskForm,
+  [CASH_REGISTER_TASK_TYPE_CODE]: CashRegisterTaskForm,
 }
 
 const loading = ref(false)
@@ -38,7 +36,7 @@ const error = ref('')
 const taskType = ref<TaskType | null>(null)
 
 const formComponent = computed<Component>(
-  () => taskFormComponents[props.taskTypeId] ?? OrdinaryTaskForm,
+  () => taskFormComponents[taskType.value?.code ?? ''] ?? OrdinaryTaskForm,
 )
 
 const formProps = computed(() => {

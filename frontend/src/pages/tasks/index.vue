@@ -30,7 +30,7 @@ import AppTextarea from '@/components/ui/AppTextarea.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import { useBarcodeContext } from '@/composables/barcodeContext'
 import { TASK_STATUS_META } from '@/constants/orders'
-import { CASH_REGISTER_TASK_TYPE_ID } from '@/constants/taskTypes'
+import { CASH_REGISTER_TASK_TYPE_CODE } from '@/constants/taskTypes'
 import { useAuthStore } from '@/stores/auth'
 import type {
   OrderReturn,
@@ -128,7 +128,7 @@ const actionCanSubmit = computed(() => {
   const workDone = actionWorkDone.value.trim()
   if (target === 'done') {
     if (workDone.length === 0) return false
-    if (actionTask.value?.task_type_id === CASH_REGISTER_TASK_TYPE_ID) {
+    if (actionTask.value?.task_type_code === CASH_REGISTER_TASK_TYPE_CODE) {
       return actionRegistrationNumber.value.trim().length > 0
     }
     return true
@@ -492,7 +492,7 @@ async function submitTaskAction(): Promise<void> {
   const workDone = actionWorkDone.value.trim()
   const registrationNumber = actionRegistrationNumber.value.trim()
   const needsRegistration =
-    target === 'done' && task.task_type_id === CASH_REGISTER_TASK_TYPE_ID
+    target === 'done' && task.task_type_code === CASH_REGISTER_TASK_TYPE_CODE
   const errors: string[] = []
 
   if (target === 'postponed' && !reason) {
@@ -793,7 +793,7 @@ useAutoRefresh(() => load(true), {
         <AppInput
           v-if="
             actionStatus === 'done' &&
-            actionTask?.task_type_id === CASH_REGISTER_TASK_TYPE_ID
+            actionTask?.task_type_code === CASH_REGISTER_TASK_TYPE_CODE
           "
           v-model="actionRegistrationNumber"
           label="Регистрационный номер"

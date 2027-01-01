@@ -86,8 +86,6 @@ func New(
 	deleteOrderHandler := gin.HandlerFunc(handlers.NotImplemented)
 	setOrderStatusHandler := gin.HandlerFunc(handlers.NotImplemented)
 	assignOrderHandler := gin.HandlerFunc(handlers.NotImplemented)
-	completeItemHandler := gin.HandlerFunc(handlers.NotImplemented)
-	updateItemPriceHandler := gin.HandlerFunc(handlers.NotImplemented)
 	addOrderProductHandler := gin.HandlerFunc(handlers.NotImplemented)
 	removeOrderProductHandler := gin.HandlerFunc(handlers.NotImplemented)
 	confirmPaymentHandler := gin.HandlerFunc(handlers.NotImplemented)
@@ -109,8 +107,6 @@ func New(
 		deleteOrderHandler = orderHandler.Delete
 		setOrderStatusHandler = orderHandler.SetStatus
 		assignOrderHandler = orderHandler.Assign
-		completeItemHandler = orderHandler.CompleteItem
-		updateItemPriceHandler = orderHandler.UpdateItemPrice
 		addOrderProductHandler = orderHandler.AddProduct
 		removeOrderProductHandler = orderHandler.RemoveProduct
 		confirmPaymentHandler = orderHandler.ConfirmPayment
@@ -814,16 +810,6 @@ func New(
 				"/orders/:orderID/assign",
 				middleware.RequireManager(),
 				assignOrderHandler,
-			)
-			protected.POST(
-				"/orders/:orderID/items/:itemID/complete",
-				middleware.RequireManager(),
-				completeItemHandler,
-			)
-			protected.PATCH(
-				"/orders/:orderID/items/:itemID/price",
-				middleware.RequireManager(),
-				updateItemPriceHandler,
 			)
 			protected.POST(
 				"/orders/:orderID/products",

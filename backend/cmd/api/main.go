@@ -81,7 +81,6 @@ func run() error {
 	orderService := service.NewOrderService(
 		repos.Orders,
 		repos.Users,
-		repos.Services,
 		repos.Competencies,
 		taskService,
 	).WithProducts(repos.Products).

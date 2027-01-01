@@ -253,6 +253,8 @@ func TestRemovedOrderActionsReturnNotFound(t *testing.T) {
 	for _, path := range []string{
 		"/api/v1/orders/123/complete",
 		"/api/v1/orders/123/cancel",
+		"/api/v1/orders/123/items/456/complete",
+		"/api/v1/orders/123/items/456/price",
 	} {
 		rec := performRequest(t, http.MethodPost, path, tokenFor(t, domain.RoleManager))
 		if rec.Code != http.StatusNotFound {
@@ -272,8 +274,6 @@ func TestEngineerCannotMutateOrder(t *testing.T) {
 		{"claim order", http.MethodPost, "/api/v1/orders/123/claim"},
 		{"set status", http.MethodPost, "/api/v1/orders/123/status"},
 		{"assign order", http.MethodPost, "/api/v1/orders/123/assign"},
-		{"complete item", http.MethodPost, "/api/v1/orders/123/items/456/complete"},
-		{"update item price", http.MethodPatch, "/api/v1/orders/123/items/456/price"},
 		{"add product", http.MethodPost, "/api/v1/orders/123/products"},
 		{"remove product", http.MethodDelete, "/api/v1/orders/123/products/456"},
 		{"confirm payment", http.MethodPost, "/api/v1/orders/123/confirm-payment"},

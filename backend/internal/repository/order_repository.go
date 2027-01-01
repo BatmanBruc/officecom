@@ -61,9 +61,6 @@ func (r *orderRepository) ReplaceDraft(
 	order *domain.Order,
 ) error {
 	return wrapError("replace draft order", r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("order_id = ?", draftID).Delete(&domain.OrderItem{}).Error; err != nil {
-			return err
-		}
 		if err := tx.Where("order_id = ?", draftID).Delete(&domain.OrderEquipment{}).Error; err != nil {
 			return err
 		}
@@ -85,9 +82,6 @@ func (r *orderRepository) createOrderTx(tx *gorm.DB, order *domain.Order) error 
 	if order.ID == uuid.Nil {
 		order.ID = uuid.New()
 	}
-	for index := range order.Items {
-		order.Items[index].OrderID = order.ID
-	}
 	for index := range order.Equipment {
 		order.Equipment[index].OrderID = order.ID
 	}
@@ -96,7 +90,7 @@ func (r *orderRepository) createOrderTx(tx *gorm.DB, order *domain.Order) error 
 	}
 
 	if err := tx.
-		Omit("Client", "Manager", "Engineer", "Items.Service", "Equipment", "Products", "Tasks", "Returns", "StatusHistory").
+		Omit("Client", "Manager", "Engineer", "Equipment", "Products", "Tasks", "Returns", "StatusHistory").
 		Create(order).
 		Error; err != nil {
 		return err
@@ -137,39 +131,15 @@ func (r *orderRepository) createOrderTx(tx *gorm.DB, order *domain.Order) error 
 
 func (r *orderRepository) Update(ctx context.Context, order *domain.Order) error {
 	return wrapError("update order", r.db.WithContext(ctx).
-		Omit("Client", "Manager", "Engineer", "Items", "Tasks", "Equipment", "Products", "Returns", "StatusHistory").
+		Omit("Client", "Manager", "Engineer", "Tasks", "Equipment", "Products", "Returns", "StatusHistory").
 		Save(order).
 		Error)
-}
-
-func (r *orderRepository) UpdateItem(ctx context.Context, item *domain.OrderItem) error {
-	return wrapError("update order item", r.db.WithContext(ctx).Save(item).Error)
-}
-
-func (r *orderRepository) UpdateItemPrice(
-	ctx context.Context,
-	item *domain.OrderItem,
-) error {
-	return wrapError("update order item price", r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Model(&domain.OrderItem{}).
-			Where("id = ?", item.ID).
-			Updates(map[string]any{
-				"unit_price":               item.UnitPrice,
-				"total_price":              item.TotalPrice,
-				"initial_unit_price":       item.InitialUnitPrice,
-				"price_adjustment_comment": item.PriceAdjustmentComment,
-				"price_adjusted_at":        item.PriceAdjustedAt,
-			}).Error; err != nil {
-			return err
-		}
-		return recalculateOrderTotal(tx, item.OrderID)
-	}))
 }
 
 func (r *orderRepository) UpdateEquipment(ctx context.Context, order *domain.Order) error {
 	return wrapError("update order equipment", r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.
-			Omit("Client", "Manager", "Engineer", "Items", "Tasks", "Equipment", "Products", "Returns", "StatusHistory").
+			Omit("Client", "Manager", "Engineer", "Tasks", "Equipment", "Products", "Returns", "StatusHistory").
 			Save(order).
 			Error; err != nil {
 			return err
@@ -285,6 +255,7 @@ func (r *orderRepository) FindProduct(
 ) (*domain.OrderProduct, error) {
 	var item domain.OrderProduct
 	if err := r.db.WithContext(ctx).
+		Preload("Product.ProductType").
 		Where("id = ? AND order_id = ?", productID, orderID).
 		First(&item).
 		Error; err != nil {
@@ -320,30 +291,6 @@ func (r *orderRepository) RecalculateTotal(ctx context.Context, orderID uuid.UUI
 	}))
 }
 
-func (r *orderRepository) UpdateWithItems(ctx context.Context, order *domain.Order) error {
-	return wrapError("update order with items", r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.
-			Omit("Client", "Manager", "Engineer", "Items", "Tasks", "Equipment", "Products", "Returns", "StatusHistory").
-			Save(order).
-			Error; err != nil {
-			return err
-		}
-
-		if err := tx.Where("order_id = ?", order.ID).Delete(&domain.OrderItem{}).Error; err != nil {
-			return err
-		}
-
-		for index := range order.Items {
-			order.Items[index].ID = uuid.New()
-			order.Items[index].OrderID = order.ID
-			if err := tx.Omit("Service").Create(&order.Items[index]).Error; err != nil {
-				return err
-			}
-		}
-		return recalculateOrderTotal(tx, order.ID)
-	}))
-}
-
 func (r *orderRepository) UpdateWithHistory(
 	ctx context.Context,
 	order *domain.Order,
@@ -355,7 +302,7 @@ func (r *orderRepository) UpdateWithHistory(
 
 	return wrapError("update order with history", r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.
-			Omit("Client", "Manager", "Engineer", "Items", "Tasks", "Equipment", "Products", "Returns", "StatusHistory").
+			Omit("Client", "Manager", "Engineer", "Tasks", "Equipment", "Products", "Returns", "StatusHistory").
 			Save(order).
 			Error; err != nil {
 			return err
@@ -414,12 +361,6 @@ func (r *orderRepository) List(ctx context.Context, filter OrderFilter) ([]domai
 		}
 		if filter.DateTo != nil {
 			query = query.Where("orders.created_at < ?", filter.DateTo.AddDate(0, 0, 1))
-		}
-		if filter.ServiceID != nil {
-			query = query.Where(
-				"EXISTS (SELECT 1 FROM order_items WHERE order_items.order_id = orders.id AND order_items.service_id = ?)",
-				*filter.ServiceID,
-			)
 		}
 		if search := strings.TrimSpace(filter.Search); search != "" {
 			pattern := "%" + search + "%"
@@ -486,9 +427,6 @@ func (r *orderRepository) List(ctx context.Context, filter OrderFilter) ([]domai
 	err := base().
 		Preload("Client").
 		Preload("Engineer").
-		Preload("Items", func(db *gorm.DB) *gorm.DB {
-			return db.Order("position ASC")
-		}).
 		Preload("Equipment").
 		Preload("Equipment.Type").
 		Order("created_at DESC").
@@ -511,12 +449,10 @@ func (r *orderRepository) orderWithDetails(db *gorm.DB) *gorm.DB {
 		Preload("Client").
 		Preload("Manager").
 		Preload("Engineer").
-		Preload("Items", func(query *gorm.DB) *gorm.DB {
-			return query.Order("position ASC")
-		}).
-		Preload("Items.Service").
 		Preload("Tasks", func(query *gorm.DB) *gorm.DB {
-			return query.Order("position ASC, created_at ASC")
+			return query.
+				Select("tasks.*, COALESCE((SELECT code FROM task_types WHERE task_types.id = tasks.task_type_id), '') AS task_type_code").
+				Order("position ASC, created_at ASC")
 		}).
 		Preload("Tasks.Engineer").
 		Preload("Tasks.Equipment").

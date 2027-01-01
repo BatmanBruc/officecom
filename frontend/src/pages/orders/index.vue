@@ -310,7 +310,7 @@ useBarcodeContext({
         >
           Выгрузить JSON
         </AppButton>
-        <a-button v-if="!isEngineer" type="primary" @click="router.push('/orders/new')">
+        <a-button v-if="canManageOrders" type="primary" @click="router.push('/orders/new')">
           <template #icon><AppIcon name="plus" class="size-4" /></template>
           Новый заказ
         </a-button>

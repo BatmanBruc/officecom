@@ -12,6 +12,7 @@ import AppButton from '@/components/ui/AppButton.vue'
 import AppCheckbox from '@/components/ui/AppCheckbox.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import AppSelect from '@/components/ui/AppSelect.vue'
+import ServiceOptionsFields from '@/components/domain/ServiceOptionsFields.vue'
 import TaskFreeServicesField from '@/components/domain/TaskFreeServicesField.vue'
 import TaskFieldInputs from '@/components/domain/TaskFieldInputs.vue'
 import TaskServiceFields from '@/components/domain/TaskServiceFields.vue'
@@ -23,6 +24,10 @@ import type {
   TaskType,
 } from '@/types'
 import { apiErrorText, showErrors } from '@/utils/errors'
+import {
+  serviceOptionErrors,
+  servicePriceWithOptions,
+} from '@/utils/serviceOptions'
 import {
   activeTaskFields,
   initTaskFieldValues,
@@ -94,6 +99,7 @@ const automaticServiceItems = computed(() =>
 const selectedServices = ref<Record<string, string[]>>({})
 const selectedFreeServiceIds = ref<string[]>([])
 const serviceQuantities = reactive<Record<string, number>>({})
+const serviceOptionValues = reactive<Record<string, Record<string, string>>>({})
 const catalogServices = ref<Service[]>([])
 const catalogServicesLoading = ref(false)
 const availableServiceGroups = computed(() =>
@@ -187,6 +193,7 @@ function initSelectedServices(): void {
       : freeOptionKey(selection.service_id)
     ensureServiceQuantity(key, selection.quantity || 1)
     serviceQuantities[key] = selection.quantity || 1
+    serviceOptionValues[key] = { ...(selection.options ?? {}) }
   }
 }
 
@@ -721,6 +728,17 @@ function validationErrors(step: StepNumber): string[] {
         )
       }
     }
+    for (const row of selectedServiceRows.value) {
+      const service = row.item.service
+      if (service?.options?.length) {
+        errors.push(
+          ...serviceOptionErrors(
+            service,
+            serviceOptionValues[row.key] ?? {},
+          ).map((error) => `${service.name}: ${error}`),
+        )
+      }
+    }
     return errors
   }
   if (step === 2) {
@@ -934,7 +952,9 @@ function submitStep(): void {
   const serviceTotal = selectedServiceRows.value.reduce(
     (sum, row) =>
       sum +
-      (row.item.service?.base_price ?? 0) *
+      (row.item.service
+        ? servicePriceWithOptions(row.item.service, serviceOptionValues[row.key] ?? {})
+        : 0) *
         (serviceQuantities[row.key] ??
           (('quantity' in row.item ? row.item.quantity : 1) ?? 1)),
     0,
@@ -954,10 +974,12 @@ function submitStep(): void {
           task_type_service_id: item.id,
           service_id: item.service_id,
           quantity: serviceQuantities[templateOptionKey(item.id)] ?? item.quantity,
+          options: serviceOptionValues[templateOptionKey(item.id)] ?? {},
         })),
       ...selectedFreeServiceIds.value.map((serviceId) => ({
         service_id: serviceId,
         quantity: serviceQuantities[freeOptionKey(serviceId)] ?? 1,
+        options: serviceOptionValues[freeOptionKey(serviceId)] ?? {},
       })),
     ],
     product_selections: productSelections,
@@ -1026,6 +1048,12 @@ useBarcodeContext({
         :precision="0"
         size="large"
         class="w-full"
+      />
+      <ServiceOptionsFields
+        v-if="row.item.service?.options?.length"
+        :model-value="serviceOptionValues[row.key] ?? {}"
+        :options="row.item.service?.options ?? []"
+        @update:model-value="serviceOptionValues[row.key] = $event"
       />
     </div>
     <section
