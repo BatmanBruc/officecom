@@ -11,6 +11,7 @@ import { taskTypesApi } from '@/api/taskTypes'
 import AttachmentPanel from '@/components/domain/AttachmentPanel.vue'
 import TaskFreeServicesField from '@/components/domain/TaskFreeServicesField.vue'
 import TaskFieldInputs from '@/components/domain/TaskFieldInputs.vue'
+import TaskServiceDetails from '@/components/domain/TaskServiceDetails.vue'
 import TaskTypeForm from '@/components/domain/TaskTypeForm.vue'
 import AppBadge from '@/components/ui/AppBadge.vue'
 import AppButton from '@/components/ui/AppButton.vue'
@@ -19,7 +20,6 @@ import AppInput from '@/components/ui/AppInput.vue'
 import AppModal from '@/components/ui/AppModal.vue'
 import AppSelect from '@/components/ui/AppSelect.vue'
 import AppTextarea from '@/components/ui/AppTextarea.vue'
-import PageHeader from '@/components/ui/PageHeader.vue'
 import { useAutoRefresh } from '@/composables/autoRefresh'
 import { useBarcodeContext } from '@/composables/barcodeContext'
 import { TASK_STATUS_META } from '@/constants/orders'
@@ -37,7 +37,7 @@ import type {
 } from '@/types'
 import { errorText, showErrors } from '@/utils/errors'
 import { formatDateTime, formatPersonName, shortId } from '@/utils/format'
-import { optionsToValues, serviceOptionSummary } from '@/utils/serviceOptions'
+import { optionsToValues } from '@/utils/serviceOptions'
 import {
   activeTaskFields,
   cashRegisterWorkflowRows,
@@ -271,21 +271,15 @@ const freeServiceMode = computed(
 const freeServiceOptions = computed(() =>
   catalogServices.value.map((service) => ({ value: service.id, label: service.name })),
 )
-const serviceFieldLabel = computed(() =>
-  serviceGroups.value.length === 1 ? serviceGroups.value[0].name : 'Услуги',
-)
-const serviceOptionRows = computed(() =>
-  (task.value?.services ?? [])
-    .filter((item) => (item.options ?? []).length > 0)
-    .map((item) => ({
-      id: item.id,
-      serviceName: item.service_name,
-      summary: serviceOptionSummary(item.options ?? []),
-    })),
-)
-const showTaskServices = computed(
+const showTaskComposition = computed(
   () =>
-    Boolean(task.value?.services.length) ||
+    Boolean(
+      task.value?.services.length ||
+        task.value?.products.length ||
+        task.value?.client_comment,
+    ) ||
+    isOrdinaryTask.value ||
+    allowedTaskProducts.value.length > 0 ||
     (!isOrdinaryTask.value &&
       (serviceGroups.value.length > 0 || freeServiceMode.value)),
 )
@@ -393,9 +387,6 @@ const taskProductOptions = computed(() =>
     value: item.product_id as string,
     label: `${item.product?.name ?? 'Товар'}${item.product?.unit ? ` · ${item.product.unit}` : ''}`,
   })),
-)
-const showTaskProducts = computed(
-  () => (task.value?.products.length ?? 0) > 0 || allowedTaskProducts.value.length > 0,
 )
 function isTonerGroup(group: TaskTypeProduct): boolean {
   return group.product_type?.code === 'toner'
@@ -1162,31 +1153,66 @@ onUnmounted(() => {
 
 <template>
   <div>
-    <PageHeader
-      :title="task ? task.task_type_name : 'Задача'"
-    >
-      <template #actions>
-        <AppBadge v-if="task?.order_is_asap" tone="danger">Срочно</AppBadge>
-        <AppBadge v-if="statusMeta" :tone="statusMeta.tone">{{ statusMeta.label }}</AppBadge>
-        <a-button
-          v-if="isOrdinaryTask"
-          type="text"
-          shape="circle"
-          title="Сведения"
-          aria-label="Сведения"
-          @click="showDetailsModal = true"
+    <div class="mb-6">
+      <h1 class="text-2xl font-semibold tracking-tight text-slate-900 sm:text-3xl">
+        {{ task ? task.task_type_name : 'Задача' }}
+      </h1>
+      <template v-if="task">
+        <div class="mt-3 flex flex-wrap items-center justify-between gap-3">
+          <div class="flex flex-wrap items-center gap-2">
+            <AppBadge v-if="task.order_is_asap" tone="danger">Срочно</AppBadge>
+            <AppBadge v-if="statusMeta" :tone="statusMeta.tone">{{ statusMeta.label }}</AppBadge>
+          </div>
+          <div class="flex items-center gap-2 text-sm text-slate-500">
+            <AppIcon name="clock" class="size-4" />
+            <span>Таймер работы</span>
+            <span class="font-mono text-base font-semibold tabular-nums text-slate-900">
+              {{ formatDuration(workSeconds) }}
+            </span>
+            <span
+              class="text-xs font-medium"
+              :class="
+                workRunning
+                  ? 'text-emerald-600'
+                  : task.status === 'postponed' && task.work_started_at
+                    ? 'text-amber-600'
+                    : 'text-slate-400'
+              "
+            >
+              {{ workTimerLabel }}
+            </span>
+          </div>
+        </div>
+        <AppButton
+          v-if="!isOrdinaryTask && workAction"
+          class="mt-3"
+          size="lg"
+          variant="secondary"
+          block
+          :disabled="scanning || workAction.disabled"
+          @click="runWorkAction"
         >
-          <AppIcon name="info" class="size-4" />
-        </a-button>
-        <AppButton v-if="canEditTaskForm" variant="secondary" @click="openTaskEdit">
-          Редактировать
+          {{ workAction.label }}
         </AppButton>
-        <AppButton to="/tasks" variant="ghost">
-          <template #icon><AppIcon name="arrow-left" class="size-4" /></template>
-          К задачам
-        </AppButton>
+        <div
+          v-if="isOrdinaryTask && ordinaryStatusActions.length"
+          class="mt-3 flex flex-col gap-2"
+        >
+          <AppButton
+            v-for="action in ordinaryStatusActions"
+            :key="action.status"
+            size="lg"
+            :variant="action.status === 'postponed' ? 'secondary' : 'primary'"
+            block
+            :loading="ordinaryActionSaving && action.status === 'in_progress'"
+            :disabled="ordinaryActionSaving"
+            @click="handleOrdinaryStatusAction(action.status)"
+          >
+            {{ action.label }}
+          </AppButton>
+        </div>
       </template>
-    </PageHeader>
+    </div>
 
     <div v-if="loading" class="py-16 text-center text-sm text-slate-500">
       Загрузка задачи…
@@ -1201,16 +1227,6 @@ onUnmounted(() => {
     </div>
 
     <div v-else class="space-y-4">
-      <section
-        v-if="!isOrdinaryTask && task.client_comment"
-        class="rounded-2xl border border-slate-200 bg-white px-4 py-3"
-      >
-        <p class="text-xs text-slate-400">Комментарий</p>
-        <p class="mt-1 whitespace-pre-line text-base font-medium leading-relaxed text-slate-900 sm:text-lg">
-          {{ task.client_comment }}
-        </p>
-      </section>
-
       <section
         v-if="!isOrdinaryTask && task.equipment.length"
         class="rounded-2xl border border-slate-200 bg-white px-4 py-3"
@@ -1240,40 +1256,31 @@ onUnmounted(() => {
       </section>
 
       <section
-        v-if="showTaskServices"
+        v-if="showTaskComposition"
         class="rounded-2xl border border-slate-200 bg-white px-4 py-3"
       >
-        <div class="flex items-start justify-between gap-2">
-          <p class="text-xs text-slate-400">{{ serviceFieldLabel }}</p>
-          <AppButton
-            v-if="canEditTaskForm"
-            size="sm"
-            variant="secondary"
-            @click="openTaskEdit"
-          >
-            Изменить
-          </AppButton>
-        </div>
-        <div v-if="task.services.length" class="mt-1 flex flex-wrap gap-1.5">
-          <AppBadge v-for="service in task.services" :key="service.id" tone="info">
-            {{ service.service_name }}
-            <template v-if="service.quantity > 1"> × {{ service.quantity }}</template>
-          </AppBadge>
-        </div>
-        <dl
-          v-if="serviceOptionRows.length"
-          class="mt-2 space-y-1 text-sm text-slate-700"
-        >
-          <div
-            v-for="row in serviceOptionRows"
-            :key="row.id"
-            class="flex flex-wrap gap-x-2"
-          >
-            <dt class="text-slate-400">{{ row.serviceName }}:</dt>
-            <dd>{{ row.summary }}</dd>
+        <div class="space-y-4">
+          <div>
+            <p class="text-xs text-slate-400">Описание задачи</p>
+            <div class="mt-1 border-t border-slate-200" />
+            <p class="mt-2 whitespace-pre-line py-1 text-sm text-slate-800">
+              {{ task.client_comment || 'Описание не указано.' }}
+            </p>
           </div>
-        </dl>
-        <p v-if="!task.services.length" class="mt-1 text-sm text-slate-400">—</p>
+          <TaskServiceDetails
+            v-if="task.services.length || task.products.length"
+            :services="task.services"
+            :products="task.products"
+            :task-type="taskType"
+            :catalog-services="catalogServices"
+          />
+        </div>
+        <p
+          v-if="!task.services.length && !task.products.length"
+          class="mt-1 text-sm text-slate-400"
+        >
+          —
+        </p>
       </section>
 
       <section
@@ -1300,58 +1307,6 @@ onUnmounted(() => {
       </section>
 
       <div class="grid gap-3 sm:grid-cols-2">
-        <section class="rounded-2xl border border-slate-200 bg-white p-4">
-          <div class="flex items-center justify-between gap-2 text-sm">
-            <span class="flex items-center gap-2 text-slate-500">
-              <AppIcon name="clock" class="size-4" />
-              Таймер работы
-            </span>
-            <span
-              class="text-xs font-medium"
-              :class="
-                workRunning
-                  ? 'text-emerald-600'
-                  : task.status === 'postponed' && task.work_started_at
-                    ? 'text-amber-600'
-                    : 'text-slate-400'
-              "
-            >
-              {{ workTimerLabel }}
-            </span>
-          </div>
-          <p class="mt-2 font-mono text-3xl font-semibold tabular-nums text-slate-900">
-            {{ formatDuration(workSeconds) }}
-          </p>
-          <AppButton
-            v-if="!isOrdinaryTask && workAction"
-            class="mt-3"
-            size="lg"
-            variant="secondary"
-            block
-            :disabled="scanning || workAction.disabled"
-            @click="runWorkAction"
-          >
-            {{ workAction.label }}
-          </AppButton>
-          <div
-            v-if="isOrdinaryTask && ordinaryStatusActions.length"
-            class="mt-3 flex flex-col gap-2"
-          >
-            <AppButton
-              v-for="action in ordinaryStatusActions"
-              :key="action.status"
-              size="lg"
-              :variant="action.status === 'postponed' ? 'secondary' : 'primary'"
-              block
-              :loading="ordinaryActionSaving && action.status === 'in_progress'"
-              :disabled="ordinaryActionSaving"
-              @click="handleOrdinaryStatusAction(action.status)"
-            >
-              {{ action.label }}
-            </AppButton>
-          </div>
-        </section>
-
         <section
           v-if="showRefillTimer"
           class="rounded-2xl border border-slate-200 bg-white p-4"
@@ -1411,39 +1366,6 @@ onUnmounted(() => {
           >
             Импортированная задача доступна только для просмотра.
           </p>
-        </section>
-
-        <section
-          v-if="showTaskProducts"
-          class="rounded-2xl border border-slate-200 bg-white p-5"
-        >
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <h3 class="text-sm font-semibold text-slate-900">
-              {{ isOrdinaryTask ? 'Товары' : 'Комплектующие' }}
-            </h3>
-            <AppButton
-              v-if="canEditTaskForm && allowedTaskProducts.length"
-              size="sm"
-              variant="secondary"
-              @click="openTaskProductModal"
-            >
-              <template #icon><AppIcon name="plus" class="size-4" /></template>
-              Товар
-            </AppButton>
-          </div>
-          <div v-if="task.products.length" class="mt-3 grid gap-2 sm:grid-cols-2">
-            <div
-              v-for="product in task.products"
-              :key="product.id"
-              class="flex items-center justify-between gap-2 rounded-xl border border-slate-200 px-3 py-2 text-sm"
-            >
-              <span class="text-slate-700">{{ product.product_name }}</span>
-              <span class="text-xs text-slate-400">
-                × {{ product.quantity }} {{ product.unit || 'шт' }}
-              </span>
-            </div>
-          </div>
-          <p v-else class="mt-3 text-sm text-slate-500">Товаров нет.</p>
         </section>
 
         <section
@@ -1811,34 +1733,22 @@ onUnmounted(() => {
           <dd v-else class="mt-0.5 text-slate-400">—</dd>
         </div>
         <div
-          v-if="task.services.length || serviceGroups.length || freeServiceMode"
+          v-if="
+            task.services.length ||
+            task.products.length ||
+            serviceGroups.length ||
+            freeServiceMode
+          "
           class="sm:col-span-2"
         >
-          <dt class="text-xs text-slate-400">Услуги</dt>
-          <dd v-if="task.services.length" class="mt-0.5">
-            <div class="flex flex-wrap gap-1.5">
-              <AppBadge
-                v-for="service in task.services"
-                :key="service.id"
-                tone="info"
-              >
-                {{ service.service_name }}
-                <template v-if="service.quantity > 1"> × {{ service.quantity }}</template>
-              </AppBadge>
-            </div>
-            <dl
-              v-if="serviceOptionRows.length"
-              class="mt-2 space-y-1 text-sm text-slate-700"
-            >
-              <div
-                v-for="row in serviceOptionRows"
-                :key="row.id"
-                class="flex flex-wrap gap-x-2"
-              >
-                <dt class="text-slate-400">{{ row.serviceName }}:</dt>
-                <dd>{{ row.summary }}</dd>
-              </div>
-            </dl>
+          <dt class="text-xs text-slate-400">Состав задачи</dt>
+          <dd v-if="task.services.length || task.products.length" class="mt-0.5">
+            <TaskServiceDetails
+              :services="task.services"
+              :products="task.products"
+              :task-type="taskType"
+              :catalog-services="catalogServices"
+            />
           </dd>
           <dd v-else class="mt-0.5 text-slate-400">—</dd>
         </div>

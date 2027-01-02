@@ -1943,7 +1943,10 @@ func (s *TaskManagement) buildServices(
 			if err != nil {
 				return nil, err
 			}
-			selectedOptions, unitPrice, err := buildSelectedOptions(template.Service, options)
+			selectedOptions, unitPrice, err := buildSelectedOptions(
+				template.Service,
+				bindServiceQuantityOptions(template.Service, options, quantity),
+			)
 			if err != nil {
 				return nil, err
 			}
@@ -1975,7 +1978,10 @@ func (s *TaskManagement) buildServices(
 		if err != nil {
 			return nil, err
 		}
-		selectedOptions, unitPrice, err := buildSelectedOptions(template.Service, selection.Options)
+		selectedOptions, unitPrice, err := buildSelectedOptions(
+			template.Service,
+			bindServiceQuantityOptions(template.Service, selection.Options, quantity),
+		)
 		if err != nil {
 			return nil, err
 		}
@@ -2030,7 +2036,7 @@ func (s *TaskManagement) buildServices(
 		}
 		selectedOptions, unitPrice, err := buildSelectedOptions(
 			service,
-			freeSelections[serviceID].Options,
+			bindServiceQuantityOptions(service, freeSelections[serviceID].Options, quantity),
 		)
 		if err != nil {
 			return nil, err

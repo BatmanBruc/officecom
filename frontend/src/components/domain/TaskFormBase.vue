@@ -15,10 +15,6 @@ import AppButton from '@/components/ui/AppButton.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import AppModal from '@/components/ui/AppModal.vue'
 import AppSelect from '@/components/ui/AppSelect.vue'
-import {
-  ORDINARY_TASK_TYPE_CODE,
-  VIDEO_SURVEILLANCE_TASK_TYPE_CODE,
-} from '@/constants/taskTypes'
 import { useAuthStore } from '@/stores/auth'
 import type {
   ClientEquipment,
@@ -72,14 +68,7 @@ const loading = ref(false)
 const error = ref('')
 const taskType = ref<TaskType | null>(null)
 const useRowTaskForm = computed(
-  () => {
-    const type = taskType.value
-    if (!type) return false
-    return (
-      type.code === ORDINARY_TASK_TYPE_CODE ||
-      type.code === VIDEO_SURVEILLANCE_TASK_TYPE_CODE
-    )
-  },
+  () => props.kind === 'ordinary',
 )
 const requiresEquipment = computed(() => Boolean(taskType.value))
 const equipmentRequired = computed(() =>
@@ -198,6 +187,22 @@ function ensureServiceQuantity(key: string, initial = 1): void {
   if (serviceQuantities[key] === undefined) {
     serviceQuantities[key] = initial
   }
+}
+
+function visibleServiceOptions(service?: Service) {
+  return (service?.options ?? []).filter((option) => option.type !== 'quantity')
+}
+
+function boundServiceOptionValues(
+  service: Service | undefined,
+  key: string,
+  quantity: number,
+): Record<string, string> {
+  const values = { ...(serviceOptionValues[key] ?? {}) }
+  for (const option of service?.options ?? []) {
+    if (option.type === 'quantity') values[option.key] = String(quantity)
+  }
+  return values
 }
 
 const selectedServiceRows = computed(() => [
@@ -832,7 +837,7 @@ function save(): void {
     }
   }
   for (const row of selectedServiceRows.value) {
-    const quantity = serviceQuantities[row.key]
+    const quantity = serviceQuantities[row.key] ?? row.item.quantity ?? 1
     if (!Number.isInteger(quantity) || quantity < 1) {
       errors.push(`Укажите количество услуги: ${row.item.service?.name ?? 'Услуга'}`)
     }
@@ -841,7 +846,7 @@ function save(): void {
       errors.push(
         ...serviceOptionErrors(
           service,
-          serviceOptionValues[row.key] ?? {},
+          boundServiceOptionValues(service, row.key, quantity),
         ).map(
           (error) => `${service.name}: ${error}`,
         ),
@@ -857,23 +862,36 @@ function save(): void {
     return
   }
   const serviceSelections = [
-    ...automaticServiceItems.value.map((item) => ({
-      task_type_service_id: item.id,
-      service_id: item.service_id,
-      quantity: serviceQuantities[templateOptionKey(item.id)] ?? item.quantity,
-      options: serviceOptionValues[templateOptionKey(item.id)] ?? {},
-    })),
-    ...groupServiceItems.value.map((item) => ({
-      task_type_service_id: item.id,
-      service_id: item.service_id,
-      quantity: serviceQuantities[templateOptionKey(item.id)] ?? item.quantity,
-      options: serviceOptionValues[templateOptionKey(item.id)] ?? {},
-    })),
-    ...selectedFreeServiceIds.value.map((serviceId) => ({
-      service_id: serviceId,
-      quantity: serviceQuantities[freeOptionKey(serviceId)] ?? 1,
-      options: serviceOptionValues[freeOptionKey(serviceId)] ?? {},
-    })),
+    ...automaticServiceItems.value.map((item) => {
+      const key = templateOptionKey(item.id)
+      const quantity = serviceQuantities[key] ?? item.quantity
+      return {
+        task_type_service_id: item.id,
+        service_id: item.service_id,
+        quantity,
+        options: boundServiceOptionValues(item.service, key, quantity),
+      }
+    }),
+    ...groupServiceItems.value.map((item) => {
+      const key = templateOptionKey(item.id)
+      const quantity = serviceQuantities[key] ?? item.quantity
+      return {
+        task_type_service_id: item.id,
+        service_id: item.service_id,
+        quantity,
+        options: boundServiceOptionValues(item.service, key, quantity),
+      }
+    }),
+    ...selectedFreeServiceIds.value.map((serviceId) => {
+      const key = freeOptionKey(serviceId)
+      const quantity = serviceQuantities[key] ?? 1
+      const service = catalogServices.value.find((item) => item.id === serviceId)
+      return {
+        service_id: serviceId,
+        quantity,
+        options: boundServiceOptionValues(service, key, quantity),
+      }
+    }),
   ]
   const productSelections = productTemplatesInUse.value
     .filter((group) => selectedProducts[group.id])
@@ -1042,9 +1060,9 @@ function save(): void {
               </button>
             </div>
             <ServiceOptionsFields
-              v-if="row.item.service?.options?.length"
+              v-if="visibleServiceOptions(row.item.service).length"
               :model-value="serviceOptionValues[row.key] ?? {}"
-              :options="row.item.service?.options ?? []"
+              :options="visibleServiceOptions(row.item.service)"
               @update:model-value="serviceOptionValues[row.key] = $event"
             />
           </div>
@@ -1177,9 +1195,9 @@ function save(): void {
             class="w-full"
           />
           <ServiceOptionsFields
-            v-if="row.item.service?.options?.length"
+            v-if="visibleServiceOptions(row.item.service).length"
             :model-value="serviceOptionValues[row.key] ?? {}"
-            :options="row.item.service?.options ?? []"
+            :options="visibleServiceOptions(row.item.service)"
             @update:model-value="serviceOptionValues[row.key] = $event"
           />
         </a-form-item>

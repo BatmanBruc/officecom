@@ -142,6 +142,22 @@ function ensureServiceQuantity(key: string, initial = 1): void {
   }
 }
 
+function visibleServiceOptions(service?: Service) {
+  return (service?.options ?? []).filter((option) => option.type !== 'quantity')
+}
+
+function boundServiceOptionValues(
+  service: Service | undefined,
+  key: string,
+  quantity: number,
+): Record<string, string> {
+  const values = { ...(serviceOptionValues[key] ?? {}) }
+  for (const option of service?.options ?? []) {
+    if (option.type === 'quantity') values[option.key] = String(quantity)
+  }
+  return values
+}
+
 const selectedServiceRows = computed(() => [
   ...automaticServiceItems.value.map((item) => ({
     key: templateOptionKey(item.id),
@@ -730,11 +746,14 @@ function validationErrors(step: StepNumber): string[] {
     }
     for (const row of selectedServiceRows.value) {
       const service = row.item.service
+      const quantity =
+        serviceQuantities[row.key] ??
+        (('quantity' in row.item ? row.item.quantity : 1) ?? 1)
       if (service?.options?.length) {
         errors.push(
           ...serviceOptionErrors(
             service,
-            serviceOptionValues[row.key] ?? {},
+            boundServiceOptionValues(service, row.key, quantity),
           ).map((error) => `${service.name}: ${error}`),
         )
       }
@@ -970,17 +989,26 @@ function submitStep(): void {
     equipment_ids: [...new Set(clientEquipmentIDs)],
     service_selections: [
       ...selectedServiceItems.value
-        .map((item) => ({
-          task_type_service_id: item.id,
-          service_id: item.service_id,
-          quantity: serviceQuantities[templateOptionKey(item.id)] ?? item.quantity,
-          options: serviceOptionValues[templateOptionKey(item.id)] ?? {},
-        })),
-      ...selectedFreeServiceIds.value.map((serviceId) => ({
-        service_id: serviceId,
-        quantity: serviceQuantities[freeOptionKey(serviceId)] ?? 1,
-        options: serviceOptionValues[freeOptionKey(serviceId)] ?? {},
-      })),
+        .map((item) => {
+          const key = templateOptionKey(item.id)
+          const quantity = serviceQuantities[key] ?? item.quantity
+          return {
+            task_type_service_id: item.id,
+            service_id: item.service_id,
+            quantity,
+            options: boundServiceOptionValues(item.service, key, quantity),
+          }
+        }),
+      ...selectedFreeServiceIds.value.map((serviceId) => {
+        const key = freeOptionKey(serviceId)
+        const quantity = serviceQuantities[key] ?? 1
+        const service = catalogServices.value.find((item) => item.id === serviceId)
+        return {
+          service_id: serviceId,
+          quantity,
+          options: boundServiceOptionValues(service, key, quantity),
+        }
+      }),
     ],
     product_selections: productSelections,
     attributes,
@@ -1050,9 +1078,9 @@ useBarcodeContext({
         class="w-full"
       />
       <ServiceOptionsFields
-        v-if="row.item.service?.options?.length"
+        v-if="visibleServiceOptions(row.item.service).length"
         :model-value="serviceOptionValues[row.key] ?? {}"
-        :options="row.item.service?.options ?? []"
+        :options="visibleServiceOptions(row.item.service)"
         @update:model-value="serviceOptionValues[row.key] = $event"
       />
     </div>

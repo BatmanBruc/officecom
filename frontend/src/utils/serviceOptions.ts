@@ -65,17 +65,13 @@ export function servicePriceWithOptions(
   values: Record<string, string>,
 ): number {
   let price = service.base_price
-  let quantityMultiplier = 1
   for (const option of service.options) {
     const raw = (values[option.key] ?? '').trim()
     if (!raw) continue
     if (option.type === 'select') {
       const choice = option.choices?.find((item) => item.value === raw)
       price += choice?.price_delta ?? 0
-    } else if (option.type === 'quantity') {
-      const value = Number(raw.replace(',', '.'))
-      if (Number.isFinite(value)) quantityMultiplier *= value
     }
   }
-  return Math.round(price * quantityMultiplier * 100) / 100
+  return Math.round(price * 100) / 100
 }

@@ -26,7 +26,6 @@ func buildSelectedOptions(
 
 	selected := make(domain.SelectedOptions, 0, len(service.Options))
 	unitPrice := service.BasePrice
-	quantityMultiplier := 1.0
 
 	for _, option := range service.Options {
 		raw := strings.TrimSpace(values[option.Key])
@@ -96,7 +95,6 @@ func buildSelectedOptions(
 			if option.Max != nil && value > *option.Max {
 				return nil, 0, invalid("опция %q не может быть больше %v", option.Label, *option.Max)
 			}
-			quantityMultiplier *= value
 			selected = append(selected, domain.SelectedOption{
 				Key:        option.Key,
 				Label:      option.Label,
@@ -118,5 +116,22 @@ func buildSelectedOptions(
 		}
 	}
 
-	return selected, roundMoney(unitPrice * quantityMultiplier), nil
+	return selected, roundMoney(unitPrice), nil
+}
+
+func bindServiceQuantityOptions(
+	service *domain.Service,
+	values map[string]string,
+	quantity int,
+) map[string]string {
+	bound := make(map[string]string, len(values)+len(service.Options))
+	for key, value := range values {
+		bound[key] = value
+	}
+	for _, option := range service.Options {
+		if option.Type == domain.OptionTypeQuantity {
+			bound[option.Key] = strconv.Itoa(quantity)
+		}
+	}
+	return bound
 }
